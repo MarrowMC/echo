@@ -1,0 +1,55 @@
+namespace echo
+
+priv const PACK: str = """
+{"format":1,"subjects":[{"id":"sea:channel","kind":"sea:route","version":1}],
+ "sources":["pulse:data.json","song:data.json"]}
+"""
+
+priv fn read_source(name: str) -> Option<str> {
+    if name == "song:data.json" {
+        return .Some("""
+        [{"key":{"id":"song:verse","kind":"music:cue","version":1},
+          "target":{"id":"sea:channel","kind":"sea:route","version":1}}]
+        """)
+    }
+    if name == "pulse:data.json" {
+        return .Some("""
+        [{"key":{"id":"pulse:flash","kind":"display:effect","version":1},
+          "target":{"id":"song:verse","kind":"music:cue","version":1}}]
+        """)
+    }
+    .None
+}
+
+test "an index links separate sources, including extensions of extensions" {
+    let .Ok(c) = Catalog.load(PACK, read_source) else { assert false; return }
+    let .Ok(path) = c.trace(Ref { id: "pulse:flash", kind: "display:effect", version: 1 }) else { assert false; return }
+    assert std.text.join(path, "/") == "pulse:flash/song:verse/sea:channel"
+}
+
+test "a failed read or invalid source rejects the staged catalog" {
+    assert Catalog.load(PACK, { _ => .None }) is .Err(.Unreadable("pulse:data.json"))
+    assert Catalog.load(PACK, { _ => .Some("?") }) is .Err(.Malformed("pulse:data.json"))
+    assert Catalog.load("not JSON", read_source).is_err()
+    assert Catalog.load(PACK.replace("format\":1", "format\":2"), read_source) is .Err(.UnsupportedFormat(2))
+}
+
+test "a source may point at another publisher but cannot define its names" {
+    assert Catalog.load(PACK, { _ => read_source("song:data.json") }) is .Err(.WrongPublisher { .. })
+}
+
+test "a missing file is not the same as a deliberately absent addon" {
+    let partial = PACK.replace("\"pulse:data.json\",", "")
+    let .Ok(c) = Catalog.load(partial, read_source) else { assert false; return }
+    let .Ok(path) = c.trace(Ref { id: "song:verse", kind: "music:cue", version: 1 }) else { assert false; return }
+    assert std.text.join(path, "/") == "song:verse/sea:channel"
+    assert c.trace(Ref { id: "pulse:flash", kind: "display:effect", version: 1 }) is .Err(.Missing("pulse:flash"))
+}
+
+test "bound the index and each source, and require qualified asset names" {
+    let raw = ""
+    for i in 0..65537 { raw.push(" ") }
+    assert Catalog.load(raw, read_source) is .Err(.TooLarge("index"))
+    assert Catalog.load(PACK, { _ => .Some(raw.clone()) }) is .Err(.TooLarge("pulse:data.json"))
+    assert Catalog.load(PACK.replace("pulse:data.json", "data.json"), read_source) is .Err(.Invalid("data.json"))
+}

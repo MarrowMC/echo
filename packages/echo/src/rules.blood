@@ -1,0 +1,102 @@
+namespace echo
+
+@derive(Copy, Eq)
+pub enum Comparison { Below, AtMost, Equal, AtLeast, Above }
+
+/// A reusable predicate. A mod can supply its own ordered measurement type.
+@derive(Copy, Eq)
+pub struct Threshold<T> {
+    pub comparison: Comparison
+    pub value: T
+}
+
+/// Do not collapse unordered observations (including NaN) to true or false.
+pub fn Threshold.test<T: Ord>(rule: Threshold<T>, sample: T) -> Option<bool> {
+    if sample.unordered() || rule.value.unordered() { return .None }
+    let order = sample.cmp(rule.value)
+    .Some(match rule.comparison {
+        .Below => order is .Less,
+        .AtMost => order is .Less | .Equal,
+        .Equal => order is .Equal,
+        .AtLeast => order is .Greater | .Equal,
+        .Above => order is .Greater,
+    })
+}
+
+@derive(Copy)
+pub enum Reason { Qualifying, Failed, Unobserved, Gap, ChangedSubject }
+
+/// A snapshot, not an achievement, reward or assertion of server authority.
+@derive(Copy)
+pub struct Progress {
+    pub elapsed: u64
+    pub required: u64
+    pub reason: Reason
+}
+
+pub fn Progress.met(p: Progress) -> bool { p.elapsed == p.required }
+
+pub fn Progress.explain(p: Progress) -> str {
+    let detail = match p.reason {
+        .Qualifying => if p.met() { "met" } else { "counting" },
+        .Failed => "condition failed",
+        .Unobserved => "no observation",
+        .Gap => "restarted after a gap",
+        .ChangedSubject => "restarted for a different subject",
+    }
+    "${p.elapsed}/${p.required} ticks: $detail"
+}
+
+/// One independent use of a consecutive-tick rule on one clock. S defines
+/// continuity; callers may include an activation or owner in their subject key.
+@derive(Copy)
+pub struct Duration<S> {
+    priv required: u64
+    priv elapsed: u64
+    priv last_tick: Option<u64>
+    priv subject: Option<S>
+}
+
+pub fn Duration.new<S>(ticks: u64) -> Option<Duration<S>> {
+    if ticks == 0 { return .None }
+    .Some(Duration { required: ticks, elapsed: 0, last_tick: .None, subject: .None })
+}
+
+/// Pass the result of any predicate. None as input means no evidence and
+/// breaks the run. None as output means a stale or duplicate tick was ignored.
+pub fn Duration.observe<S: Eq + Clone>(mut d: Duration<S>, subject: S, tick: u64, result: Option<bool>) -> Option<Progress> {
+    observe_with(mut d, subject, tick, { => result })
+}
+
+/// Reconfiguration discards observations, never the clock watermark.
+priv fn restart<S>(mut d: Duration<S>, required: u64) {
+    d.required = required
+    d.elapsed = 0
+    d.subject = .None
+}
+
+priv fn observe_with<S: Eq + Clone>(mut d: Duration<S>, subject: S, tick: u64, evaluate: () -> Option<bool>) -> Option<Progress> {
+    let gap = false
+    if d.last_tick is .Some(previous) {
+        if tick <= previous { return .None }
+        gap = tick - previous > 1
+    }
+    let changed = d.subject is .Some(old) && old != subject
+    let reason: Reason = match evaluate() {
+        .None => .Unobserved,
+        .Some(false) => .Failed,
+        .Some(true) if changed => .ChangedSubject,
+        .Some(true) if gap => .Gap,
+        .Some(true) => .Qualifying,
+    }
+    if reason is .Failed | .Unobserved {
+        d.elapsed = 0
+    } else if gap || changed {
+        d.elapsed = 1
+    } else if d.elapsed < d.required {
+        d.elapsed += 1
+    }
+    if changed || d.subject.is_none() { d.subject = .Some(subject.clone()) }
+    d.last_tick = .Some(tick)
+    .Some(Progress { elapsed: d.elapsed, required: d.required, reason })
+}

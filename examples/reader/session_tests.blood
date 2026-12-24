@@ -1,0 +1,118 @@
+namespace reader
+
+// This consumer requires one valid route, but unrelated decorations may be absent.
+priv const FIRST: str = """
+{"format":1,"subjects":[{"id":"map:route","kind":"map:line","version":1}],"sources":["bells:cue.json"]}
+"""
+priv const CUE: str = """
+[{"key":{"id":"bells:depart","kind":"score:cue","version":1},"target":{"id":"map:route","kind":"map:line","version":1}}]
+"""
+priv const SECOND: str = """
+{"format":1,"subjects":[{"id":"map:route","kind":"map:line","version":1}],"sources":[]}
+"""
+
+priv fn route() -> echo.Ref {
+    echo.Ref { id: "map:route", kind: "map:line", version: 1 }
+}
+
+priv struct Run {
+    cues: u64
+    watch: echo.Watch<str, echo.Threshold<u32>, u32>
+}
+
+priv fn start_run(snapshot: echo.Snapshot) -> Result<Run, echo.Issue> {
+    let links = snapshot.discover_view(route())?
+    let rule = echo.Threshold { comparison: .AtLeast, value: 8u32 }
+    let .Some(watch) = echo.Watch.new<str, echo.Threshold<u32>, u32>(rule, 2) else {
+        return .Err(.Invalid("duration"))
+    }
+    .Ok(Run { cues: links.len(), watch: move watch })
+}
+
+priv fn prepare_run(index: str) -> Result<echo.Prepared<Run>, echo.Issue> {
+    let draft = echo.Catalog.load(index, { _ => .Some(CUE) })?
+    echo.Catalog.prepare(move draft, start_run)
+}
+
+priv fn sample(mut run: Run, tick: u64) -> Option<echo.Progress> {
+    run.watch.observe("first leg", tick, .Some(8u32))
+}
+
+test "failure after loading a good file retains all old reads, the stamp and the streak" {
+    let .Ok(initial) = prepare_run(FIRST) else { assert false; return }
+    let active = echo.Session.new(move initial)
+    let from = active.revision()
+    let .Ok(.Some(before)) = active.apply(from, { mut run => sample(mut run, 1) }) else { assert false; return }
+    assert before.elapsed == 1 && !before.met()
+    let broken = FIRST.replace("\"bells:cue.json\"", "\"bells:cue.json\",\"map:bad.json\"")
+    let bad = echo.Catalog.load(broken, { name => if name == "bells:cue.json" { .Some(CUE) } else { .Some("?") } })
+    assert bad is .Err(.Malformed("map:bad.json"))
+    assert prepare_run(SECOND.replace("map:line", "map:area")) is .Err(.Incompatible { .. })
+    assert active.revision() == from
+    assert active.state().cues == 1
+    assert active.snapshot().discover_view(route()) is .Ok(links) && links.len() == 1
+    let .Ok(.Some(after)) = active.apply(from, { mut run => sample(mut run, 2) }) else { assert false; return }
+    assert after.met()
+}
+
+test "successful replacement resets transient state and rejects old work before calling it" {
+    let .Ok(initial) = prepare_run(FIRST) else { assert false; return }
+    let active = echo.Session.new(move initial)
+    let old = active.revision()
+    let _ = active.apply(old, { mut run => sample(mut run, 1) })
+    let .Ok(next) = prepare_run(SECOND) else { assert false; return }
+    let .Ok(late) = prepare_run(FIRST) else { assert false; return }
+    let .Ok(now) = active.replace(old, move next) else { assert false; return }
+    assert now != old && active.revision() == now
+    assert active.replace(old, move late) is .Err(.Stale)
+    assert active.state().cues == 0
+    assert active.snapshot().discover_view(route()) is .Ok(links) && links.len() == 0
+    assert active.apply(old, { mut run => sample(mut run, 999) }) is .Err(.Stale)
+    let .Ok(.Some(fresh)) = active.apply(now, { mut run => sample(mut run, 2) }) else { assert false; return }
+    assert !fresh.met() && fresh.elapsed == 1
+    let .Ok(duplicate) = active.apply(now, { mut run => sample(mut run, 2) }) else { assert false; return }
+    assert duplicate.is_none()
+    let .Ok(.Some(final_step)) = active.apply(now, { mut run => sample(mut run, 3) }) else { assert false; return }
+    assert final_step.met()
+}
+
+test "restoring identical content does not revive an old subscription or a different session" {
+    let .Ok(initial) = prepare_run(FIRST) else { assert false; return }
+    let active = echo.Session.new(move initial)
+    let old = active.revision()
+    let .Ok(other) = prepare_run(FIRST) else { assert false; return }
+    let foreign = echo.Session.new(move other)
+    assert active.apply(foreign.revision(), { mut run => sample(mut run, 1) }) is .Err(.Stale)
+    let .Ok(remove) = prepare_run(SECOND) else { assert false; return }
+    let .Ok(middle) = active.replace(old, move remove) else { assert false; return }
+    let .Ok(restore) = prepare_run(FIRST) else { assert false; return }
+    let .Ok(now) = active.replace(middle, move restore) else { assert false; return }
+    assert now != old && now != middle
+    assert active.apply(old, { mut run => sample(mut run, 99) }) is .Err(.Stale)
+    assert active.apply(middle, { mut run => sample(mut run, 98) }) is .Err(.Stale)
+    assert active.state().cues == 1
+    let .Ok(.Some(fresh)) = active.apply(now, { mut run => sample(mut run, 1) }) else { assert false; return }
+    assert fresh.elapsed == 1
+}
+
+test "a failed attempt can be retried and an optional broken link stays diagnosable" {
+    let .Ok(initial) = prepare_run(SECOND) else { assert false; return }
+    let active = echo.Session.new(move initial)
+    let base = active.revision()
+    let failed = echo.Catalog.load(FIRST, { _ => .None })
+    assert failed is .Err(.Unreadable("bells:cue.json"))
+    assert active.revision() == base && active.state().cues == 0
+    let .Ok(retry) = prepare_run(FIRST) else { assert false; return }
+    let .Ok(fresh) = active.replace(base, move retry) else { assert false; return }
+    assert active.state().cues == 1
+
+    let .Ok(draft) = echo.Catalog.load(FIRST, { _ => .Some(CUE.replace("map:route", "map:removed")) }) else {
+        assert false; return
+    }
+    let .Ok(partial) = echo.Catalog.prepare(move draft, start_run) else { assert false; return }
+    assert active.replace(fresh, move partial).is_ok()
+    assert active.state().cues == 0
+    let problems = active.snapshot().read().diagnostics()
+    assert problems.len() == 1
+    assert problems[0].issue is .Missing("map:removed")
+}

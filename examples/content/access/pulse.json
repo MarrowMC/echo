@@ -1,0 +1,6 @@
+[
+  {
+    "key": {"id":"access:pulse","kind":"visual:alternative","version":1},
+    "target": {"id":"bells:ready","kind":"sound:cue","version":1}
+  }
+]

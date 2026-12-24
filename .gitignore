@@ -1,0 +1,62 @@
+# Blood and Marrow workspaces, including standalone consumers
+.blood/
+.toolchain/
+.marrow/
+/build/
+/dist/
+*.clot
+*.gbin
+*.marrow
+marrow.lock
+generated_dispatch.blood
+*.jar
+*.o
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+
+# Local exports and indexes. Keep authored JSON under each publisher.
+/catalog.json
+/lessons.json
+/*.tar.gz
+/*.zip
+*.bundle
+
+# Local Minecraft runs
+/.minecraft/
+/run/
+/saves/
+/screenshots/
+/logs/
+/crash-reports/
+*.log
+
+# Local environment and private credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+.envrc
+.secrets/
+secrets.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+
+# Python verification tools and editor state
+.venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+.pytest_cache/
+.empryo/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,24 @@
+{
+  "locales": [
+    "en_us",
+    "es_es"
+  ],
+  "shortcuts": [
+    {
+      "label": "Redstone lamp",
+      "target": {
+        "id": "minecraft:redstone_lamp",
+        "kind": "minecraft:block",
+        "version": 1
+      }
+    },
+    {
+      "label": "Quest hint",
+      "target": {
+        "id": "coast:hint",
+        "kind": "quest:hint",
+        "version": 1
+      }
+    }
+  ]
+}

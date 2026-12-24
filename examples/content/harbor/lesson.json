@@ -1,0 +1,14 @@
+[
+  {
+    "key": {"id":"harbor:signal","kind":"guide:lesson","version":1},
+    "target": {"id":"minecraft:redstone_lamp","kind":"minecraft:block","version":1}
+  },
+  {
+    "key": {"id":"harbor:signal#build","kind":"guide:step","version":1},
+    "target": {"id":"harbor:signal","kind":"guide:lesson","version":1}
+  },
+  {
+    "key": {"id":"harbor:signal#test","kind":"guide:step","version":1},
+    "target": {"id":"harbor:signal","kind":"guide:lesson","version":1}
+  }
+]

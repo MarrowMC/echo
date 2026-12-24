@@ -1,0 +1,21 @@
+{
+  "anchor": {
+    "id": "keeper:circuit",
+    "kind": "keeper:note",
+    "version": 1
+  },
+  "frames": [],
+  "editions": [
+    {
+      "locale": "en_us",
+      "title": "Lamp wiring",
+      "summary": "Run redstone dust from a lever into the side of the lamp. Flip the lever to switch the light on or off.",
+      "keywords": [
+        "wire",
+        "lever",
+        "dust"
+      ],
+      "captions": {}
+    }
+  ]
+}

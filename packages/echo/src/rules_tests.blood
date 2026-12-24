@@ -1,0 +1,50 @@
+namespace echo
+
+test "a signal needs a full consecutive window, not a sum of samples" {
+    let threshold = Threshold { comparison: .Above, value: 0u8 }
+    assert Duration.new<str>(0).is_none()
+    let .Some(t) = Duration.new<str>(100) else { assert false; return }
+    for tick in 1u64..100u64 {
+        let .Some(r) = t.observe("jetty", tick, threshold.test(15u8)) else { assert false; return }
+        assert !r.met() && r.elapsed == tick
+    }
+    assert t.observe("jetty", 99, .Some(true)).is_none()
+    assert t.observe("jetty", 1, .Some(false)).is_none()
+    let .Some(done) = t.observe("jetty", 100, .Some(true)) else { assert false; return }
+    assert done.met() && done.elapsed == 100
+    let .Some(off) = t.observe("jetty", 101, threshold.test(0u8)) else { assert false; return }
+    assert !off.met() && off.elapsed == 0 && off.reason is .Failed
+    let .Some(absent) = t.observe("jetty", 102, .None) else { assert false; return }
+    assert absent.elapsed == 0 && absent.reason is .Unobserved
+    assert absent.explain() != off.explain()
+}
+
+test "a gap restarts the clock and stale data cannot extend a streak" {
+    let .Some(t) = Duration.new<u64>(2) else { assert false; return }
+    let _ = t.observe(4, 1, .Some(true))
+    let .Some(restart) = t.observe(4, 3, .Some(true)) else { assert false; return }
+    assert restart.reason is .Gap && restart.elapsed == 1
+    assert t.observe(4, 2, .Some(true)).is_none()
+    let .Some(missing) = t.observe(4, 4, .None) else { assert false; return }
+    assert !missing.met() && missing.reason is .Unobserved
+    let .Some(after) = t.observe(4, 5, .Some(true)) else { assert false; return }
+    assert !after.met()
+    let .Some(last) = t.observe(4, 6, .Some(true)) else { assert false; return }
+    assert last.met()
+    let .Some(held) = t.observe(4, 7, .Some(true)) else { assert false; return }
+    assert held.elapsed == 2 && held.met()
+}
+
+test "comparisons distinguish inclusive bounds from unknown numbers" {
+    let upper = Threshold { comparison: .AtMost, value: 3.0f64 }
+    let low = Threshold { comparison: .Below, value: 3.0f64 }
+    let exact = Threshold { comparison: .Equal, value: 3.0f64 }
+    assert upper.test(3.0f64) == .Some(true)
+    assert low.test(3.0f64) == .Some(false)
+    assert exact.test(3.0f64) == .Some(true)
+    assert exact.test(2.0f64) == .Some(false)
+    let nan = std.f64.from_bits(0x7FF8000000000000u64)
+    assert upper.test(nan).is_none()
+    let unavailable = Threshold { comparison: .Above, value: nan }
+    assert unavailable.test(1.0f64).is_none()
+}

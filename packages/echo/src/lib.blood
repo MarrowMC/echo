@@ -1,0 +1,145 @@
+namespace echo
+
+/// A stable public name plus the contract required to use it.
+@derive(std.Json, Eq, Hash)
+pub struct Ref {
+    pub id: str
+    pub kind: str
+    pub version: u32
+}
+
+@derive(std.Json)
+pub struct Contribution {
+    pub key: Ref
+    pub target: Option<Ref>
+}
+
+/// Names are publisher:path with an optional stable #part, never list positions.
+priv fn qualified(name: str, allow_part: bool) -> bool {
+    if name.is_empty() || name.len() > 256 { return false }
+    let colon = false
+    let part = false
+    let empty = true
+    for ch in name.chars() {
+        if ch == ':' {
+            if empty || colon { return false }
+            colon = true
+            empty = true
+        } else if ch == '#' {
+            if empty || !colon || part || !allow_part { return false }
+            part = true
+            empty = true
+        } else {
+            if ch <= 32 || ch == 127 { return false }
+            empty = false
+        }
+    }
+    colon && !empty
+}
+
+priv fn Ref.valid(r: Ref) -> bool {
+    r.version != 0 && qualified(r.id, true) && qualified(r.kind, false)
+}
+
+pub enum Issue {
+    Invalid { id: str }
+    UnsupportedFormat { version: u32 }
+    Malformed { asset: str }
+    Unreadable { asset: str }
+    TooLarge { asset: str }
+    WrongPublisher { asset: str, id: str }
+    Missing { id: str }
+    Unavailable { target: str, kind: str, version: u32, requested: Option<str> }
+    Ambiguous { target: str, kind: str, version: u32, candidates: Vec<str> }
+    Duplicate { id: str }
+    Cycle { id: str }
+    Incompatible { id: str, expected: Ref, actual: Ref }
+}
+
+pub struct Catalog {
+    priv entries: Map<str, Contribution>
+    priv incoming: Map<Ref, Vec<Ref>>
+    priv origins: Map<str, Origin>
+    // Present only when all child lists are sorted and reachability was computed.
+    priv reachable: Option<Vec<bool>> = .None
+}
+
+pub fn Catalog.new() -> Catalog {
+    Catalog {
+        entries: Map.new<str, Contribution>()
+        incoming: Map.new<Ref, Vec<Ref>>()
+        origins: Map.new<str, Origin>()
+    }
+}
+
+/// Add an independent declaration. Targets need not exist yet.
+pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), Issue> {
+    if !key.valid() { return .Err(.Invalid(key.id.clone())) }
+    if target is .Some(r) {
+        if !r.valid() { return .Err(.Invalid(r.id.clone())) }
+    }
+    if c.entries.contains(key.id) {
+        return .Err(.Duplicate(key.id.clone()))
+    }
+    c.reachable = .None
+    // Index the complete target contract. A dangling link can become valid later,
+    // but a same-name target of the wrong kind or version can never satisfy it.
+    if target is .Some(parent) {
+        let links = c.incoming.remove(parent) ?? Vec.new<Ref>()
+        links.push(key.clone())
+        c.incoming.insert(parent.clone(), move links)
+    }
+    c.entries.insert(key.id.clone(), Contribution { key: key.clone(), target: target.clone() })
+    .Ok(())
+}
+
+/// Slots are private to one catalog. Only the exact public contract can resolve one.
+priv fn resolve_slot(c: Catalog, request: Ref) -> Result<u64, Issue> {
+    let .Ok(slot) = try c.entries.index_of_str(request.id) else {
+        return .Err(.Missing(request.id.clone()))
+    }
+    let key = c.entries.values_view()[slot].key
+    if key != request {
+        return .Err(.Incompatible {
+            id: request.id.clone(), expected: request.clone(), actual: key.clone()
+        })
+    }
+    .Ok(slot)
+}
+
+/// Validate without materializing a list of names just to discard it.
+priv fn require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
+    if !target.valid() { return .Err(.Invalid(target.id.clone())) }
+    let slot = resolve_slot(c, target)?
+    if c.reachable is .Some(connected) {
+        if connected[slot] { return .Ok(()) }
+    } else {
+        let entries = c.entries.values_view()
+        for _ in 0..entries.len() {
+            let .Some(parent) = entries[slot].target else { return .Ok(()) }
+            slot = resolve_slot(c, parent)?
+        }
+    }
+    // Disconnected publication or a cycle in a draft. Only pay to recover
+    // the exact failing edge on an error; never substitute a generic miss.
+    let _ = c.trace(target)?
+    .Ok(())
+}
+
+/// Follow a required reference chain from the requested contribution to its root.
+pub fn Catalog.trace(c: Catalog, request: Ref) -> Result<Vec<str>, Issue> {
+    if !request.valid() { return .Err(.Invalid(request.id.clone())) }
+    let path = Vec.new<str>()
+    let seen = Set.new<u64>()
+    let entries = c.entries.values_view()
+    let slot = resolve_slot(c, request)?
+    while true {
+        if !seen.insert(slot) {
+            return .Err(.Cycle(entries[slot].key.id.clone()))
+        }
+        path.push(entries[slot].key.id.clone())
+        let .Some(next) = entries[slot].target else { break }
+        slot = resolve_slot(c, next)?
+    }
+    .Ok(move path)
+}

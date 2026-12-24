@@ -1,0 +1,10 @@
+Mod {
+    id: "inspector"
+    name: "Echo reference inspector"
+    version: "0.1.0"
+    side: .Client
+    mc: ["26.1.2"]
+    caps: [.Hud, .Assets]
+    hooks: [.Hud2d, .ConfigReload, .Shutdown]
+    deps: ["echo"]
+}

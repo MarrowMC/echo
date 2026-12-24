@@ -1,0 +1,6 @@
+Package {
+    name: "echo_index"
+    entry: "echo_index.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "echo", caps: [] }, Dep { name: "echo_guide", caps: [] }]
+}

@@ -1,0 +1,53 @@
+namespace echo_index
+
+test "the importer discovers publisher folders and emits a deterministic index" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("content/sound")?
+        std.sys.Fs.make_dir_all("content/atlas")?
+        std.sys.Fs.write_atomic("subjects.json", "[]")?
+        std.sys.Fs.write_atomic("content/sound/cue.json", """
+        [{"key":{"id":"sound:enter","kind":"sound:cue","version":1},
+          "target":{"id":"atlas:path","kind":"atlas:route","version":1}}]
+        """)?
+        std.sys.Fs.write_atomic("content/atlas/channel.json", """
+        [{"key":{"id":"atlas:path","kind":"atlas:route","version":1},"target":null}]
+        """)?
+        std.sys.Fs.write_atomic("content/atlas/readme.txt", "not an asset")?
+        let .Ok(build) = assemble("subjects.json", "content") else { assert false; return }
+        assert build.problems.len() == 0
+        assert build.index.contains("[\"atlas:channel.json\",\"sound:cue.json\"]")
+        let .Ok(again) = assemble("subjects.json", "content") else { assert false; return }
+        assert build.index == again.index
+        std.sys.Fs.write_atomic("content/atlas/channel.json", "[]")?
+        let .Ok(partial) = assemble("subjects.json", "content") else { assert false; return }
+        assert partial.problems.len() == 1
+        assert partial.problems[0].contains("sound:cue.json[0]")
+    }
+}
+
+test "guide discovery is optional and rejects invalid additions before writing either index" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("content/skiff/guide/drafts")?
+        std.sys.Fs.write_atomic("subjects.json", "[]")?
+        std.sys.Fs.write_atomic("content/skiff/route.json", """
+        [{"key":{"id":"skiff:home","kind":"travel:stop","version":1},"target":null}]
+        """)?
+        let name = "content/skiff/guide/arrival.json"
+        let page = """
+        {"anchor":{"id":"skiff:home","kind":"travel:stop","version":1},"frames":[],
+         "editions":[{"locale":"en_us","title":"Harbor","summary":"Head north","keywords":[],"captions":{}}]}
+        """
+        std.sys.Fs.write_atomic(name, page)?
+        std.sys.Fs.write_atomic("content/skiff/guide/.secret.json", "?")?
+        std.sys.Fs.write_atomic("content/skiff/guide/drafts/invalid.json", "?")?
+        let .Ok(basic) = assemble("subjects.json", "content") else { assert false; return }
+        let .Ok(extended) = assemble("subjects.json", "content", true) else { assert false; return }
+        assert basic.guide.is_none() && basic.index == extended.index
+        assert extended.guide == .Some(echo_guide.index_json(["skiff:guide/arrival.json"]))
+        std.sys.Fs.write_atomic(name, page.replace("skiff:home", "foreign:home"))?
+        assert assemble("subjects.json", "content", true) is .Err(problem) && problem.contains("skiff:guide/arrival.json cannot publish foreign:home")
+        std.sys.Fs.write_atomic(name, page.replace("Head north", ""))?
+        assert assemble("subjects.json", "content", true) is .Err(problem) && problem.contains("skiff:home")
+        assert assemble("subjects.json", "content").is_ok()
+    }
+}

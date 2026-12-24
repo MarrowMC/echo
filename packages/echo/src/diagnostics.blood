@@ -1,0 +1,85 @@
+namespace echo
+
+/// A zero-based index in a published JSON array. Not part of identity.
+pub struct Origin {
+    pub asset: str
+    pub index: u64
+}
+
+/// A broken edge, not a copy of the same failure for each downstream consumer.
+pub struct Diagnostic {
+    pub owner: Ref
+    pub origin: Option<Origin>
+    pub expected: Ref
+    pub issue: Issue
+}
+
+pub fn Issue.describe(issue: Issue) -> str {
+    match issue {
+        .Missing(id) => "missing $id",
+        .Cycle(id) => "cycle at $id; remove a required link",
+        .Invalid(id) => "invalid reference $id",
+        .Duplicate(id) => "duplicate $id; give each definition a unique name",
+        .Incompatible { id, expected, actual } => "$id expected ${expected.kind}@${expected.version}, found ${actual.kind}@${actual.version}; update the reference or install a compatible definition",
+        .Unavailable { target, kind, version, requested } => {
+            let choice = requested.clone() ?? "any"
+            "no $kind@$version for $target (choice: $choice)"
+        },
+        .Ambiguous { target, kind, version, candidates } => {
+            let options = std.text.join(candidates, ", ")
+            "$target has multiple $kind@$version offers; choose one of: $options"
+        },
+        .UnsupportedFormat(v) => "unsupported catalog format $v",
+        .WrongPublisher { asset, id } => "$asset cannot publish $id; use the source namespace",
+        .Unreadable(asset) => "unreadable $asset",
+        .TooLarge(asset) => "catalog limit exceeded by $asset",
+        .Malformed(asset) => "malformed $asset",
+    }
+}
+
+pub fn Diagnostic.describe(d: Diagnostic) -> str {
+    let location = match d.origin {
+        .Some(o) => "${o.asset}[${o.index}] ",
+        .None => "",
+    }
+    let message = d.issue.describe()
+    let prefix = "$location${d.owner.id}: $message"
+    if d.issue is .Missing(_) {
+        return "$prefix; restore ${d.expected.kind}@${d.expected.version} or change the target"
+    }
+    prefix
+}
+
+/// Walk each required edge at most once. A second visit from the same start
+/// closes a loop; a visit from another start joins a path already checked.
+pub fn Catalog.diagnostics(c: Catalog) -> Vec<Diagnostic> {
+    let ids = c.entries.keys()
+    ids.sort()
+    let visited = Map.new<str, u64>()
+    let problems = Vec.new<Diagnostic>()
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        while !visited.contains(id) {
+            visited.insert(id.clone(), i)
+            let .Some(entry) = c.entries.get_view(id) else { break }
+            let .Some(target) = entry.target else { break }
+            let issue: Issue = match resolve_slot(c, target) {
+                .Err(error) => move error,
+                .Ok(_) => {
+                    if visited.lookup(target.id) == .Some(i) {
+                        .Cycle(target.id.clone())
+                    } else {
+                        id = target.id.clone()
+                        continue
+                    }
+                },
+            }
+            problems.push(Diagnostic {
+                owner: entry.key.clone(), origin: c.origins.lookup(id), expected: target.clone(), issue: move issue
+            })
+            break
+        }
+    }
+    problems.sort_by { a, b => a.owner.id.cmp(b.owner.id) }
+    problems
+}

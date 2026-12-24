@@ -1,0 +1,5 @@
+Package {
+    name: "reader"
+    caps: []
+    deps: [Dep { name: "echo", caps: [] }]
+}

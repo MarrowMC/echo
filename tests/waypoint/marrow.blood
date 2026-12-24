@@ -1,0 +1,11 @@
+Mod {
+    id: "waypoint"
+    name: "Waypoint"
+    version: "1.0.0"
+    mc: ["26.1.2"]
+    side: .Client
+    provides: ["route_api"]
+    hooks: [.ClientTick]
+    caps: []
+    exports: ["waypoint.current"]
+}

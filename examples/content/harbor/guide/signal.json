@@ -1,0 +1,58 @@
+{
+  "anchor": {
+    "id": "harbor:signal#test",
+    "kind": "guide:step",
+    "version": 1
+  },
+  "frames": [
+    {
+      "id": "place",
+      "visual": "harbor:place",
+      "duration_ms": 3500
+    },
+    {
+      "id": "power",
+      "visual": "harbor:power",
+      "duration_ms": 3500
+    },
+    {
+      "id": "release",
+      "visual": "harbor:release",
+      "duration_ms": 3500
+    }
+  ],
+  "editions": [
+    {
+      "locale": "en_us",
+      "title": "Harbor signal",
+      "summary": "Light the pier with a redstone lamp. Try each step here before building it in your world.",
+      "keywords": [
+        "lamp",
+        "redstone",
+        "beacon",
+        "pier"
+      ],
+      "captions": {
+        "place": "Place the lamp on a solid block. Leave one side clear for the power source.",
+        "power": "Place a redstone block beside the lamp. The lamp lights up immediately.",
+        "release": "Remove the power source. After four game ticks the lamp turns off."
+      }
+    },
+    {
+      "locale": "es_es",
+      "title": "Lámpara del puerto",
+      "summary": "Ilumina el muelle con una lámpara de redstone. Prueba los pasos antes de construir.",
+      "keywords": [
+        "faro",
+        "señal",
+        "lampara",
+        "muelle"
+      ],
+      "captions": {
+        "place": "Coloca la lámpara sobre un bloque sólido. Deja un lado libre.",
+        "power": "Pon un bloque de redstone junto a la lámpara. Se enciende de inmediato.",
+        "release": "Retira la fuente. La lámpara se apaga después de cuatro ticks."
+      }
+    }
+  ]
+}

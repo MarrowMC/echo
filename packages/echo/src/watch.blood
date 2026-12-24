@@ -1,0 +1,50 @@
+namespace echo
+
+/// A measurement predicate supplied by Echo or another package. Return None
+/// when the measurement cannot support a decision. Evaluation has no effects.
+pub trait Predicate<T> {
+    fn evaluate(rule: Self, sample: T) -> Option<bool>
+}
+
+impl<T: Ord> Predicate<T> for Threshold<T> {
+    fn evaluate(rule: Threshold<T>, sample: T) -> Option<bool> {
+        rule.test(sample)
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Configuration { Unchanged, Reset, InvalidDuration }
+
+/// One stateful use of a rule, on one clock. Unlike raw Duration, a Watch
+/// takes measurements, not independently computed truth values.
+@derive(Copy)
+pub struct Watch<S, P, T> {
+    priv rule: P
+    priv window: Duration<S>
+}
+
+pub fn Watch.new<S, P: Clone + Predicate<T>, T>(rule: P, ticks: u64) -> Option<Watch<S, P, T>> {
+    let window = Duration.new<S>(ticks)?
+    .Some(Watch { rule: rule.clone(), window: move window })
+}
+
+/// Equal definitions keep progress. A changed definition discards its old
+/// evidence but retains the high-water tick: a late packet cannot start a run.
+pub fn Watch.configure<S, P: Eq + Clone, T>(mut w: Watch<S, P, T>, rule: P, ticks: u64) -> Configuration {
+    if ticks == 0 { return .InvalidDuration }
+    if w.rule == rule && w.window.required == ticks { return .Unchanged }
+    w.rule = rule.clone()
+    restart(mut w.window, ticks)
+    .Reset
+}
+
+/// Ignore an old tick before calling a potentially expensive custom predicate.
+pub fn Watch.observe<S: Eq + Clone, P: Predicate<T>, T>(mut w: Watch<S, P, T>, subject: S, tick: u64, sample: Option<T>) -> Option<Progress> {
+    let rule = w.rule
+    observe_with(mut w.window, subject, tick) { =>
+        match sample {
+            .Some(value) => rule.evaluate(value),
+            .None => .None,
+        }
+    }
+}

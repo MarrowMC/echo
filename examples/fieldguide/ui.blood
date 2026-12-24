@@ -1,0 +1,119 @@
+namespace fieldguide
+
+priv const INK: u32 = 0xEDF3F6FF
+priv const MUTED: u32 = 0xA9BCC7FF
+priv const GOLD: u32 = 0xFFD17FFF
+priv const MINT: u32 = 0x8DE5C9FF
+priv const EDGE: u32 = 0x10171FFF
+priv const SLATE: u32 = 0x263540FF
+
+priv fn fill(x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.UiV2 } {
+    if w <= 0.0f32 || h <= 0.0f32 { return }
+    marrow.UiV2.surface(marrow.rect(x, y, w, h), marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: color, rgba1: 0,
+        radius_px: 0, border_half_px: 0, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: 0
+    })
+}
+
+priv fn bevel(x: f32, y: f32, w: f32, h: f32, face: u32, upper: u32, lower: u32) needs { marrow.UiV2 } {
+    fill(x, y, w, h, face)
+    fill(x, y, w, 1.0f32, upper)
+    fill(x, y, 1.0f32, h, upper)
+    fill(x, y + h - 1.0f32, w, 1.0f32, lower)
+    fill(x + w - 1.0f32, y, 1.0f32, h, lower)
+}
+
+priv fn label(id: str, text: str, x: f32, y: f32, color: u32) needs { marrow.UiV2 } {
+    marrow.UiV2.glyph_run(id, text, x, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+}
+
+priv fn clipped(id: str, text: str, x: f32, y: f32, w: f32, color: u32) needs { marrow.UiV2 } {
+    marrow.UiV2.push_clip(marrow.rect(x, y, w, 11.0f32))
+    label(id, text, x, y, color)
+    marrow.UiV2.pop_clip()
+}
+
+priv fn width(text: str) -> f32 needs { marrow.UiV2 } {
+    marrow.UiV2.measure_text(text, 0, 1.0f32, 0)
+}
+
+priv fn centered(id: str, text: str, x: f32, y: f32, w: f32, color: u32) needs { marrow.UiV2 } {
+    label(id, text, x + std.f32.floor((w - width(text)) / 2.0f32), y, color)
+}
+
+priv fn button(id: str, text: str, x: f32, y: f32, w: f32, primary: bool) -> bool needs { marrow.UiV2 } {
+    let r = marrow.rect(x, y, w, 20.0f32)
+    let event = marrow.UiV2.sense(id, .Button, text, r)
+    let face = if primary { 0x226650FFu32 } else { 0x3A4B5AFFu32 }
+    let edge = if primary { 0x65BC98FFu32 } else { 0x627884FFu32 }
+    fill(x - 1.0f32, y - 1.0f32, w + 2.0f32, 22.0f32, if event.hovered { INK } else { EDGE })
+    bevel(x, y, w, 20.0f32, if event.hovered { edge } else { face }, edge, EDGE)
+    marrow.UiV2.push_clip(r)
+    centered("${id}.text", text, x, y + 6.0f32, w, INK)
+    marrow.UiV2.pop_clip()
+    event.clicked
+}
+
+// Only one paragraph is visible at a time. Keep the wrapped lines across
+// frames, and remeasure only when the text or the available width changes.
+priv struct Paragraph {
+    text: str = ""
+    width_px: f32 = 0.0f32
+    rows: Vec<str> = []
+}
+
+priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32) needs { marrow.UiV2 } {
+    paragraph.text = text.to_owned()
+    paragraph.width_px = w
+    paragraph.rows.clear()
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        let boundary: u64 = start
+        let px = 0.0f32
+        while at < text.len() {
+            let ch = std.text.decode_char(text, at)
+            if ch.c == ' ' { boundary = at }
+            let advance = width(text[at..at + ch.len])
+            if px + advance > w && at > start {
+                if boundary > start { at = boundary }
+                break
+            }
+            at += ch.len
+            px += advance
+            if ch.c == '\n' { break }
+        }
+        paragraph.rows.push(text[start..at].trim())
+        while at < text.len() && text.byte(at) == ' ' { at += 1 }
+    }
+}
+
+priv fn lines(mut paragraph: Paragraph, id: str, text: view str, x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.UiV2 } {
+    if w <= 0.0f32 || h < 9.0f32 { return }
+    let changed = paragraph.width_px != w || paragraph.text != text
+    if changed { wrap(mut paragraph, text, w) }
+    let area = marrow.rect(x, y, w, h)
+    let content = paragraph.rows.len().to_f32() * 12.0f32
+    let offset = 0.0f32
+    if content > h {
+        if changed { marrow.UiV2.set_scroll_offset("body", 0.0f32) }
+        offset = marrow.UiV2.scroll_offset("body", area, content, h, 12.0f32)
+    }
+    marrow.UiV2.push_clip(area)
+    let row = std.f32.floor(offset / 12.0f32).to_u64()
+    let py = y + row.to_f32() * 12.0f32 - offset
+    while row < paragraph.rows.len() && py < y + h {
+        label("${id}.$row", paragraph.rows[row], x, py, color)
+        py += 12.0f32
+        row += 1
+    }
+    marrow.UiV2.pop_clip()
+}
+
+priv fn book_icon(x: f32, y: f32) needs { marrow.UiV2 } {
+    fill(x, y + 2.0f32, 18.0f32, 12.0f32, 0x44776FFFu32)
+    fill(x + 1.0f32, y, 7.0f32, 11.0f32, 0xCBF4DDFFu32)
+    fill(x + 9.0f32, y, 7.0f32, 11.0f32, MINT)
+    fill(x + 12.0f32, y, 2.0f32, 7.0f32, GOLD)
+    fill(x + 7.0f32, y + 11.0f32, 4.0f32, 2.0f32, MINT)
+}

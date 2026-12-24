@@ -1,0 +1,51 @@
+namespace station
+
+priv struct Report {
+    position: str
+    event: str
+    raw: str
+    clock: str
+    outcome: str
+}
+
+priv fn describe(probe: Probe, request: u64, mirror: Mirror) -> Report {
+    let event = match probe.last_event {
+        .Unknown => "none",
+        .Loaded => "load",
+        .Unloaded => "unload",
+    }
+    let clock = if probe.diverged { "Core.tick diverged from ServerTick callbacks" } else { "not verified" }
+    let outcome = match probe.meter.latest() {
+        .Some(.Evaluated(progress)) => progress.explain(),
+        .Some(.Unavailable(_)) => "Signal: temporarily unavailable",
+        .Some(.Unsupported(_)) => "Signal unsupported: zero may mean no reading",
+        .None => "Signal: awaiting a sample",
+    }
+    Report {
+        position: "Station: Overworld / ${probe.site.x} ${probe.site.y} ${probe.site.z}"
+        event: "Request $request  /  Last chunk event: $event"
+        raw: "SDK mirror: loaded=${mirror.loaded}  block=${mirror.block}  override=${mirror.signal}"
+        clock: "Clock: $clock"
+        outcome: move outcome
+    }
+}
+
+priv fn line(id: str, text: str, y: f32, color: u32) needs { marrow.UiV2 } {
+    marrow.UiV2.glyph_run(id, text, 16.0f32, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+}
+
+priv fn draw(report: Report) needs { marrow.UiV2 } {
+    let bounds = marrow.rect(8.0f32, 30.0f32, 310.0f32, 94.0f32)
+    marrow.UiV2.surface(bounds, marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: 0x111922EEu32, rgba1: 0x49626CFFu32,
+        radius_px: 0, border_half_px: 2, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: marrow.SURF_FLAG_BORDER
+    })
+    marrow.UiV2.push_clip(bounds)
+    line("title", "Echo  /  Server observation probe", 37.0f32, 0x89EBCAFFu32)
+    line("station", report.position, 52.0f32, 0xB3CFFFFFu32)
+    line("event", report.event, 65.0f32, 0xF0F4F6FFu32)
+    line("raw", report.raw, 78.0f32, 0xF0F4F6FFu32)
+    line("clock", report.clock, 91.0f32, 0xF0F4F6FFu32)
+    line("outcome", report.outcome, 108.0f32, 0xFFBE75FFu32)
+    marrow.UiV2.pop_clip()
+}

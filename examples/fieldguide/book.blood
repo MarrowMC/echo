@@ -1,0 +1,127 @@
+namespace fieldguide
+
+@derive(std.Json)
+priv struct Shortcut {
+    label: str
+    target: echo.Ref
+}
+
+@derive(std.Json)
+priv struct Book {
+    locales: Vec<str>
+    shortcuts: Vec<Shortcut>
+}
+
+priv struct Desk {
+    book: Book
+    art: Art
+    reader: echo_guide.Reader
+    paragraph: Paragraph = Paragraph {}
+    language: u64
+    last_ms: u64 = 0
+    submit: bool = false
+    focus_search: bool = false
+    message: str = ""
+}
+
+priv fn read_asset(name: str) -> Option<str> needs { marrow.Assets } {
+    let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+    let n = marrow.Assets.read_asset(std.hash.xxh64(name, 0), mut data.view_of_mut())
+    if n <= 0 || n.to_u64() > data.len() { return .None }
+    (try std.text.from_utf8_slice(data.view_of()[0..n.to_u64()])).ok()
+}
+
+priv fn document<T: std.Json>(path: str) -> Result<T, str> needs { marrow.Assets } {
+    let .Some(text) = read_asset(path) else { return .Err("Missing guide asset: $path") }
+    let .Ok(value) = try std.json.decode<T>(text) else { return .Err("Invalid guide asset: $path") }
+    .Ok(move value)
+}
+
+priv fn load_reader(book: Book, language: u64) -> Result<echo_guide.Reader, str> needs { marrow.Assets } {
+    let .Some(index) = read_asset("fieldguide:catalog.json") else { return .Err("Missing Echo catalog") }
+    let draft = match echo.Catalog.load(index, read_asset) {
+        .Ok(data) => move data,
+        .Err(error) => return .Err(error.describe()),
+    }
+    let .Some(lessons) = read_asset("fieldguide:lessons.json") else { return .Err("Missing Echo lesson index") }
+    let snapshot = echo.Catalog.publish(move draft)
+    match echo_guide.Reader.load(move snapshot, lessons, read_asset, book.locales[language]) {
+        .Ok(reader) => .Ok(move reader),
+        .Err(error) => .Err(error.describe()),
+    }
+}
+
+priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
+    let book = document<Book>("fieldguide:book.json")?
+    if book.locales.is_empty() || book.shortcuts.len() > 2 {
+        return .Err("Check languages and shortcut slots in fieldguide:book.json")
+    }
+    let locale = marrow.Core.cfg_get_str("fieldguide.language", "en_us")
+    let language = for i in 0..book.locales.len() {
+        if book.locales[i] == locale { break i }
+    } else { 0u64 }
+    let reader = load_reader(book, language)?
+    let art = document<Art>("fieldguide:diagrams.json")?
+    check_art(art)?
+    .Ok(Desk { book: move book, art: move art, reader: move reader, language })
+}
+
+priv enum Action {
+    Idle
+    Close
+    Back
+    Highlight { index: u64 }
+    Open { index: u64 }
+    Shortcut { index: u64 }
+    Language
+    Search { text: str }
+    SearchAndOpen { text: str }
+    Submit
+    Focus
+    Next
+    Previous
+    Toggle
+    Replay
+}
+
+priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
+    if action is .Idle { return }
+    desk.message = ""
+    match move action {
+        .Idle | .Close => (),
+        .Back => { let _ = desk.reader.back() },
+        .Submit => { desk.submit = true },
+        .Focus => { desk.focus_search = true },
+        .SearchAndOpen(text) => {
+            desk.reader.search(text)
+            let _ = desk.reader.enter(0)
+        },
+        .Search(text) => desk.reader.search(text),
+        .Highlight(index) => { let _ = desk.reader.highlight(index) },
+        .Open(index) => { let _ = desk.reader.enter(index) },
+        .Shortcut(index) => {
+            match desk.reader.follow(desk.book.shortcuts[index].target) {
+                .Ok(.Opened) | .Ok(.Choices) => (),
+                .Ok(.NoMatch) => { desk.message = "No linked lesson" },
+                .Err(error) => { desk.message = error.describe() },
+            }
+        },
+        .Language => {
+            let next = (desk.language + 1) % desk.book.locales.len()
+            match load_reader(desk.book, next) {
+                .Ok(reader) => {
+                    reader.search(desk.reader.query().to_owned())
+                    desk.language = next
+                    desk.reader = move reader
+                },
+                .Err(error) => { desk.message = move error },
+            }
+        },
+        .Next => { let _ = desk.reader.next() },
+        .Previous => { let _ = desk.reader.previous() },
+        .Toggle => {
+            if desk.reader.playing() { desk.reader.pause() } else { let _ = desk.reader.play() }
+        },
+        .Replay => { let _ = desk.reader.replay() },
+    }
+}

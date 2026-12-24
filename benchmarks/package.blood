@@ -1,0 +1,5 @@
+Package {
+    name: "benchmarks"
+    caps: []
+    deps: [Dep { name: "echo", caps: [] }]
+}

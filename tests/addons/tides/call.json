@@ -1,0 +1,6 @@
+[
+  {
+    "key": {"id":"tides:call","kind":"sound:cue","version":1},
+    "target": {"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1}
+  }
+]

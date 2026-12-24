@@ -1,0 +1,6 @@
+[
+  {
+    "key": {"id":"bells:ready","kind":"sound:cue","version":1},
+    "target": {"id":"harbor:signal#test","kind":"guide:step","version":1}
+  }
+]

@@ -1,0 +1,57 @@
+namespace echo
+
+/// Local to one Blood runtime. Capture this when dispatching work, never
+/// reconstruct it from a package ID, a content digest or a source tick.
+@derive(Copy, Eq)
+pub struct Revision {
+    priv serial: u64
+}
+
+@derive(Copy, Eq)
+pub enum Retired { Stale }
+
+/// The view and the consumer state derived from that exact view travel together.
+pub struct Prepared<T> {
+    priv snapshot: Snapshot
+    priv state: T
+}
+
+/// Build and validate everything before touching the active session. A consumer
+/// decides which links are required; unrelated diagnostics need not block it.
+pub fn Catalog.prepare<T, E>(move draft: Catalog, build: Snapshot -> Result<T, E>) -> Result<Prepared<T>, E> from { build } {
+    let snapshot = Catalog.publish(move draft)
+    let state = build(snapshot)?
+    .Ok(Prepared { snapshot: move snapshot, state: move state })
+}
+
+/// Single writer. Commit between reads, normally at a frame or tick boundary.
+pub struct Session<T> {
+    priv revision: Revision
+    priv active: Prepared<T>
+}
+
+pub fn Session.new<T>(move initial: Prepared<T>) -> Session<T> {
+    Session { revision: Revision { serial: std.sync.next_unique_id() }, active: move initial }
+}
+
+pub fn Session.revision<T>(s: Session<T>) -> Revision { s.revision }
+
+pub fn Session.snapshot<T>(s: Session<T>) -> view Snapshot { s.active.snapshot }
+
+pub fn Session.state<T>(s: Session<T>) -> view T { s.active.state }
+
+/// Commit against the revision that requested the replacement. Even identical
+/// content is a new activation, not a reason to reuse old observations.
+pub fn Session.replace<T>(mut s: Session<T>, base: Revision, move candidate: Prepared<T>) -> Result<Revision, Retired> {
+    if base != s.revision { return .Err(.Stale) }
+    s = Session.new(move candidate)
+    .Ok(s.revision)
+}
+
+/// A stale observation never runs user code or advances clocks. This guards
+/// freshness, not arbitrary side effects: validate before mutating. An error
+/// returned by a current callback does not roll back its writes.
+pub fn Session.apply<T, R>(mut s: Session<T>, source: Revision, update: (mut T) -> R) -> Result<R, Retired> from { update } {
+    if source != s.revision { return .Err(.Stale) }
+    .Ok(update(mut s.active.state))
+}

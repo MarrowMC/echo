@@ -1,0 +1,79 @@
+namespace echo
+
+/// One contribution reached by following incoming links. Direct children have depth 1.
+pub struct Discovered {
+    pub key: Ref
+    pub depth: u64
+    pub is_leaf: bool = false
+}
+
+priv fn Catalog.children(c: Catalog, target: Ref) -> Vec<Ref> {
+    let refs = c.incoming.lookup(target) ?? Vec.new<Ref>()
+    if c.reachable.is_none() { refs.sort_by { a, b => a.id.cmp(b.id) } }
+    refs
+}
+
+/// All directly attached contributions, in public ID order. No implicit winner.
+pub fn Catalog.discover(c: Catalog, target: Ref) -> Result<Vec<Ref>, Issue> {
+    require_path(c, target)?
+    .Ok(c.children(target))
+}
+
+/// Discover extensions of extensions in breadth-first order, excluding the subject.
+pub fn Catalog.descendants(c: Catalog, target: Ref) -> Result<Vec<Discovered>, Issue> {
+    let first = c.discover(target)?
+    let found = Vec.new<Discovered>()
+    for key in move first {
+        found.push(Discovered { key: move key, depth: 1 })
+    }
+    // Every entry has at most one parent. Once the root's path is known good,
+    // no inbound branch can revisit it or another branch. The result is the queue.
+    let i: u64 = 0
+    while i < found.len() {
+        let depth = found[i].depth + 1
+        let next = c.children(found[i].key)
+        found[i].is_leaf = next.is_empty()
+        for key in move next {
+            found.push(Discovered { key: move key, depth })
+        }
+        i += 1
+    }
+    .Ok(move found)
+}
+
+/// Return a borrowed definition. Named selections use the ID index; the entry
+/// still has to offer the requested contract on this exact, connected parent.
+pub fn Catalog.select_view(c: Catalog, target: Ref, kind: str, version: u32, choice: Option<str>) -> Result<view Ref, Issue> from { c } {
+    require_path(c, target)?
+    if choice is .Some(id) {
+        if c.entries.get_view(id) is .Some(entry) {
+            if entry.target is .Some(parent) && parent == target && entry.key.kind == kind && entry.key.version == version {
+                return .Ok(entry.key)
+            }
+        }
+    } else if c.incoming.get_view(target) is .Some(children) {
+        let first: Option<u64> = .None
+        let conflicts = Vec.new<str>()
+        for i in 0..children.len() {
+            if children[i].kind != kind || children[i].version != version { continue }
+            if first is .Some(previous) {
+                if conflicts.is_empty() { conflicts.push(children[previous].id.clone()) }
+                conflicts.push(children[i].id.clone())
+            } else {
+                first = .Some(i)
+            }
+        }
+        if !conflicts.is_empty() {
+            if c.reachable.is_none() { conflicts.sort() }
+            return .Err(.Ambiguous { target: target.id.clone(), kind: kind.clone(), version, candidates: move conflicts })
+        }
+        if first is .Some(i) { return .Ok(children[i]) }
+    }
+    .Err(.Unavailable { target: target.id.clone(), kind: kind.clone(), version, requested: choice.clone() })
+}
+
+/// Keep an owned result independent of later catalog changes.
+pub fn Catalog.select(c: Catalog, target: Ref, kind: str, version: u32, choice: Option<str>) -> Result<Ref, Issue> {
+    let selected = c.select_view(target, kind, version, choice)?
+    .Ok(selected.to_owned())
+}

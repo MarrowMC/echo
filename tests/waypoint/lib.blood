@@ -1,0 +1,14 @@
+namespace waypoint
+
+pub fn on_client_tick() needs { marrow.Core } {
+    let next = (marrow.Core.state_handle_get() + 1) % 7
+    marrow.Core.state_handle_set(next)
+}
+
+pub fn current() -> u64 needs { marrow.Core } {
+    marrow.Core.state_handle_get()
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.Core.state_handle_set(0)
+}

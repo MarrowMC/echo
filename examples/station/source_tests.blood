@@ -1,0 +1,68 @@
+namespace station
+
+// Independent SDK controls: a literal false/zero implementation would pass
+// the current game fixture but must fail here. This is not vanilla evidence.
+test "the probe reads real SDK fields at the exact block and signed chunk" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let site = Position { dimension: 0, x: -17, y: 80, z: 32 }
+    assert chunk_of(-17) == -2 && chunk_of(-16) == -1 && chunk_of(-1) == -1
+    assert chunk_of(0) == 0 && chunk_of(15) == 0 && chunk_of(16) == 1
+    marrow.sim_set_chunk_loaded(sim, 0, -2, 2, true)
+    provide { marrow.SimHost(sim) } {
+        marrow.World.set_block(0, -17, 80, 32, 71)
+        marrow.World.redstone_set(0, -17, 80, 32, 12)
+    }
+    provide { marrow.SimHostV2(sim) } {
+        let observed = read_mirror(site)
+        assert observed.loaded && observed.block == 71 && observed.signal == 12
+        let next = read_mirror(Position { x: -16, ..site })
+        assert !next.loaded && next.block == 0 && next.signal == 0
+        let other = read_mirror(Position { dimension: -1, ..site })
+        assert !other.loaded && other.block == 0 && other.signal == 0
+    }
+}
+
+test "a server refresh delivers the sampled values to the diagnostic view but not to timed progression" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let target = """
+    {"dimension":0,"x":520,"y":80,"z":520}
+    """
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("station:target.json", 0), std.bytes.of_str(target))
+    })
+    marrow.sim_set_chunk_loaded(sim, 0, 32, 32, true)
+    provide { marrow.SimHost(sim) } {
+        marrow.World.set_block(0, 520, 80, 520, 404)
+        marrow.World.redstone_set(0, 520, 80, 520, 13)
+    }
+    provide { marrow.SimHostV2(sim) } {
+        let .Some(probe) = open_probe() else { assert false; return }
+        server_step(mut probe)
+        assert probe.report is .Some(a) && a.raw == "SDK mirror: loaded=true  block=404  override=13"
+        assert probe.meter.latest() is .Some(.Unsupported(_))
+        probe.pending = .Some(9)
+        server_step(mut probe)
+        assert probe.diverged
+        assert probe.report is .Some(b) && b.event == "Request 9  /  Last chunk event: none"
+    }
+}
+
+test "a missing station is cached until world load, and shutdown retires the handle" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHostV2(sim) } {
+        on_server_tick()
+        let first = marrow.Core.state_handle_get()
+        assert first != 0
+        on_server_tick()
+        assert marrow.Core.state_handle_get() == first
+        on_world_load()
+        assert marrow.Core.state_handle_get() == 0
+        on_server_tick()
+        assert marrow.Core.state_handle_get() != 0
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
+    }
+}

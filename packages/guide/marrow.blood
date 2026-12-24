@@ -1,0 +1,10 @@
+Library {
+    id: "echo_guide"
+    name: "Echo guide library"
+    version: "0.1.0"
+    side: .Client
+    mc: ["26.1.2"]
+    caps: []
+    hooks: []
+    deps: ["echo"]
+}

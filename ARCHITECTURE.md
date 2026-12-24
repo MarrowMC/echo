@@ -1,0 +1,234 @@
+# Echo architecture
+
+**Design proposal · 23 December 2026 · [Implemented subset and build instructions](README.md)**
+
+[Implementation roadmap](ROADMAP.md) · [First proof](ROADMAP.md#0-prove-the-integration-boundary) · [Marrow evidence](#marrow-evidence)
+
+Echo is a Blood library and companion mod for Marrow. A developer should be able to build a research system, an interactive manual or an entirely new experience without adopting Echo’s guidebook. The field guide already uses the library as a client. Quest, planning and authoring tools should use it the same way.
+
+**The architectural bet:** give people a way to publish something *about* another creation without having to edit it. Give that contribution its own identity so someone else can build on it in turn. Keep the description, the source of live facts and the way those facts are presented independent.
+
+## What is settled
+
+- **Judge boundaries by what callers no longer have to get right.** Prefer an operation that owns ordering, validation or state transitions over making each mod repeat those decisions. Neither fewer lines nor more layers is a design goal. Check the contract from outside the library and measure the cost where it is paid.
+- **One public path.** Echo’s own features must succeed through the same public operations available to outside developers. No private registration shortcut for bundled features.
+- **An open set of concepts.** Contributors can introduce kinds of content, relationships, identity, conditions, interactions, presentations and editor controls. They need not ask Echo to add an enum case for their mod.
+- **No permission from the target’s codebase required.** An add-on can reference public vanilla content, another mod’s public identifiers or a published contribution even if the target’s author never used Echo. A reference grants no access to private state or power to change a world.
+- **Explicit continuity.** Authors choose whether a rule tracks an individual, a place, a team, a route or another identity supplied by an extension. Echo never silently substitutes one for another.
+- **Authoring matters.** Developers, pack makers and players should be able to contribute at different levels of trust and technical depth. An editor is not required to consume the library.
+
+The boundaries, names, formats, defaults and release order below are recommendations. They are not claims about existing Echo APIs or commitments by other Marrow projects.
+
+## One example from end to end
+
+A pack teaches players to maintain a harbor signal. The target is a vanilla redstone lamp. The following names are illustrative public identifiers, not a prescribed file syntax.
+
+| Author | Publishes | Depends on |
+| --- | --- | --- |
+| Guide writer | `harbor:signal` with a public step `#test` | The lamp’s public block identity |
+| Sound add-on | `bells:ready`, a cue at that step | The step and a published cue contract |
+| Accessibility add-on | `access:pulse`, a visual alternative | The cue, not the guide’s layout or source |
+| Pack author | `coast:night_watch`, a team milestone and a hint linking to `#test` | A verified signal at the chosen station; the hint is optional |
+| Player | A jetty lighting project, materials and a private note | The chosen build location and references to the lesson |
+
+Reorder the steps and the cue still follows `#test`. Remove the sound add-on and the visual alternative reports a missing target; the lesson, project and milestone still work. A player can finish the milestone with the guide closed. Playing the lesson in Studio cannot earn it.
+
+Now remove the lamp from the design entirely. A sailing developer publishes a route with named waypoints. A composer attaches a cue to a waypoint and the same accessibility add-on can use it. **The shared agreement is what a cue means**, not a shared understanding of sailing. A new kind of cue still needs an implementation or an explicit adapter. Echo cannot infer compatibility from matching labels.
+
+## Where the boundaries go
+
+| Project | Owns | Echo’s relationship |
+| --- | --- | --- |
+| Marrow | Loading, capabilities, game and platform access, pack assembly | Consume supported services. Send any missing general host capability upstream as a separate proposal. |
+| Vessel | Performance and rendering optimizations | No dependency for correctness. Echo still owns its own work and memory costs. |
+| EBI (Enough Bloody Items) | Item, recipe and usage discovery and recipe UI | Optional integration for deep links and recipe selection. Do not build a competing browser or require EBI to read a guide. |
+| Echo | Public composition rules, authoring and optional experiences | Keep all Echo-specific rules here. Never require another project to recognize a particular Echo feature. |
+
+### Proposed package boundaries
+
+These are responsibilities, not a demand for seven repositories, seven mods or seven separate releases. Start with the smallest buildable separation that enforces them.
+
+```mermaid
+flowchart TD
+    Authors["Pack authors and Echo Studio"] --> Build["Validate and compile content"]
+    Build --> Catalog["Versioned content catalog"]
+    Catalog --> Runtime["Echo runtime mod"]
+    Host["Marrow services"] --> Runtime
+    Providers["Opt-in live providers"] -.-> Runtime
+    Runtime --> Public["Public queries, observations and actions"]
+    Public --> First["Guide, scenes, quests and plans"]
+    Public --> Other["Independent mods and interfaces"]
+    Build --> Model["Shared Blood definitions and rules"]
+    Runtime --> Model
+    Embed["Book-free Blood consumer"] --> Model
+```
+
+Proposed flow of content and calls. The dotted live-provider connection requires a real integration test. The shared definitions do not import the runtime or any feature.
+
+| Boundary | Decisions it hides | What callers supply or receive |
+| --- | --- | --- |
+| Shared Blood library | Stable names, typed references, compatibility, composition and pure rule evaluation | Definitions and explicit inputs in; values, decisions and explanations out. No world, files, rendering or global registry. |
+| Content tools | Source formats, validation, localization, migrations, dependency ordering, indexes | Authored sources and declared packages in; reproducible catalog and source-located diagnostics out. |
+| Catalog | Lookup, reverse links, optional dependencies, overrides and visibility | Ask what applies to a target in a given context. Get matching contributions, their origins and any unresolved requirements. |
+| Runtime mod | Marrow hooks, active world, clocks, subscriptions, persistence, network authority | Supply approved observations, inspect state or request an action. Callers never have to coordinate ticks, retries or save order. |
+| Public feature libraries | Domain-specific concepts such as a timeline, a quest definition or a materials list | Reusable parts, not mandatory screens. A mod may use just one. |
+| Player experiences | Navigation, playback, layouts, input and accessibility | Render public results; send explicit intents. No direct access to another feature’s private records. |
+| Studio | Editing operations, inspection, undo, preview and export | Edit the same definitions that the runtime consumes. No editor-only gameplay semantics. |
+
+A Blood program can embed the pure library with its own inputs. A content pack uses the runtime for discovery and shared state. A native add-on can also supply code through a supported binding. Embedding the same package twice **does not** create shared memory between independently loaded mods.
+
+## Public composition model
+
+### The smallest useful contract
+
+| Part | Meaning | Example |
+| --- | --- | --- |
+| Identity | A namespaced, durable name for a published definition, or a typed key for a particular subject | `harbor:signal#test`; a station in a specific saved world |
+| Contribution | An independently owned definition with an ID, kind, schema version, payload and references | A bell cue attached to a public step |
+| Relationship | A named connection with source and target kinds, multiplicity and dependency strength | Explains, demonstrates, requires, offers an alternative to |
+| Authority | Who may assert a fact, grant a result or modify state in this context | A server-approved observation provider, not a preview widget |
+
+A **kind definition** describes fields, outgoing references, units, defaults, version and validation rules. The author may also provide a viewer, editor, evaluator or action handler. An article needs none of the live behaviors. A custom definition can be stored and referenced even when the current editor cannot render it.
+
+The **publisher of a relationship** declares which public targets it can refer to. Validate the source, the target’s public identity and the declared constraints, without requiring a reciprocal slot on the target. Adding a cue to an existing route must not require a new version of the route. Making the route perform an action would require a separately authorized operation.
+
+A **binding** connects a need to an offer. A rule can request a signal strength for a station; a provider offers that specific measurement at a particular scope and clock. Match the declared contract, version, subject, units, side and authority. Converting compatible units requires a declared conversion. Two numbers are not automatically interchangeable.
+
+A **composition** can itself be published. A pack author combines a measurement, comparison and duration into a named requirement, exposes the threshold and subject as parameters, and reuses it in multiple chapters. Its definition is shared; each use gets distinct progress unless sharing is explicitly declared. New native behavior still needs Blood. No-code composition means connecting exposed operations, not executing arbitrary code from content.
+
+### Who can extend what
+
+- **Discover:** resolve a public subject or named part; find incoming and outgoing relationships filtered for the viewer. Merely knowing an ID does not bypass a visibility rule.
+- **Publish:** own a namespace, define a contribution or a new kind, and expose only stable parts that others may target. A contribution may refer to another contribution. Text offsets, array positions, translated titles and runtime handles are not public IDs.
+- **Observe:** request a typed, read-only result for a subject and context. A view can show a value, its source, freshness and a reason when unavailable, without knowing the provider’s implementation.
+- **Compose:** connect compatible pieces and parameterize them. Validate the connection before play when possible. Dependencies used to evaluate a rule are distinct from navigational links.
+- **Present or edit:** provide an optional representation for a kind or contract. Several can coexist. A display may ask for an action; it never certifies its success.
+- **Act:** request a named operation. Its registered owner checks permissions, preconditions, current revision and duplicate requests before committing an effect.
+
+These are caller responsibilities, not six mandatory interfaces. A mod contributing one paragraph should only have to provide the paragraph, a public name and its target. A developer shipping an entirely custom research screen should not need a document tree.
+
+### Identity, resolution and change
+
+1. Distinguish **definition** (the lamp type), **subject** (this station), **use** (this rule in this quest) and **owner of progress** (this team in this save). Store all that the selected rule needs. Never carry transient numeric indexes or a live handle across sessions as proof of identity.
+2. An identity provider specifies equality, scope, lifetime and whether it can re-establish continuity after unload, movement or restart. A position can survive replacing a lamp; an individual lamp need not. If the provider cannot establish identity, report that limitation.
+3. Many annotations, scenes and plans can apply at once. Collect them in explicit order with stable ID as the tie-breaker. For an exclusive fact or handler, accept one compatible choice, an explicit binding, or a conflict diagnostic. Never choose a winner by load order.
+4. A pack can add an alternative, hide an entry in a particular view, or explicitly replace an allowed field against a named revision. Preserve origin and explain which layer won. Reject incompatible or competing replacements without a declared resolution. An overlay never elevates permissions or silently changes the owner of earned credit.
+5. Allow cycles in explanatory links; bound traversal and track visited IDs. Reject recursive template expansion and circular hard prerequisites with the full path. A feedback loop in a factory plan is a different domain with its own solver, not a quest cycle.
+6. On removal, preserve unresolved references, author data and saved history. A missing optional link affects that link. A missing required evaluator disables the dependent rule and names what is missing. A malformed required pack blocks publication. Never silently retarget by display name.
+
+## Getting content and behavior into Marrow
+
+**Start with an explicit pack-time catalog.** Offline tools accept selected sources, check namespace ownership against the pack configuration, validate declared bindings and emit a small index plus bounded assets. The runtime knows the index key and requests payloads on demand. This avoids executable code in every source, directory enumeration and a single giant read. The asset path, visibility across packages and read limits are first-proof items.
+
+Split public content from restricted server material **before** packaging, including search terms, translations, previews and reverse links. A concealed entry already in the client pack is a spoiler preference, not a secret. If server-only distribution is unavailable, do not promise confidential content.
+
+Use the same logical definitions from Markdown with structured embeds, visual editors and typed Blood builders. A first reference importer/exporter is sufficient. Do not freeze a universal on-disk syntax before testing lossless round trips. Keep editable sources separate from compiled output. Pack identity, public contract versions, individual kind schemas and save versions evolve independently.
+
+**Treat data delivery and native calls as different problems.** A catalog can describe a typed observation but cannot cause a separately loaded mod to answer it. Prefer a supported, capability-checked Marrow binding for native providers. Verify discovery, caller ownership, permitted data, reload and disposal in a real pack. Do not exchange raw pointers, assume shared globals, or repurpose client network channels as local mod calls.
+
+A live offer names a versioned contract, a stable offer ID and its expected owner. At activation, compare the owner to a trusted package binding supplied by the host or pack assembly, not to a name asserted in the payload. Check the actual provider’s side and grants, bind it to the catalog rule, and scope the binding to this activation. If provenance cannot be established, leave the offer unavailable for authoritative use.
+
+If that binding is unavailable, keep pure composition and authored data usable. For a limited pilot, a pack may explicitly build a trusted provider into a consumer with an ordinary Blood dependency and declared capabilities. Label that result **linked only**. It does not prove separate-mod interoperability. Document the smallest generic missing Marrow operation; keep the independent-mod milestone open. No Echo-specific loader patch is part of this proposal.
+
+### Publication and reload
+
+**Implemented in the library:** publication consumes a draft and produces a read-only snapshot. Reverse links are keyed by the entire reference, including the contract version. Iterative traversal from declared roots marks exactly the connected entries. The one-required-parent constraint means a cycle cannot be reached from a root. A published reader can therefore validate a connected subject without retracing its ancestry. On failure, it follows the original links to explain the problem. The index uses local slots only within the owning catalog; published names stay portable.
+
+**Implemented for local replacement:** [a session](packages/echo/src/session.blood) owns one immutable snapshot and the consumer state prepared from it. This lets a report, a rule window or a custom representation change with the catalog, without exposing a partial update. Preparation can fail without writing the active session. A successful replacement creates a new local revision. Ownership is single-writer, not a cross-thread lock. Blood rejects a borrowed view kept across a replacement. The inspector uses this path to switch prepacked indexes between frames.
+
+| Arrival at the owning boundary | Result |
+| --- | --- |
+| Import or consumer validation fails | Keep the current revision, state and observations. Show the candidate error separately. |
+| Replacement with current base revision | Swap both parts and retire the previous revision, even on identical input. |
+| Late replacement or observation from another revision | Reject before updating state. |
+| Observation from the active revision | Invoke the consumer callback. The consumer still owns tick ordering and evidence policy, for example through a watch. |
+
+Revisions use Blood’s per-runtime unique ID counter. They do not coordinate across restarts or runtime roots, and must not be used for authorization. The library guards the commit boundary, not I/O side effects in user code. Prepare new transient state apart from durable progress. A failed content update does not override a separate revocation of authority.
+
+**Still proposed for the runtime:**
+
+- Validate input sizes, field types, references, versions, execution side, declared permissions and bounded work before activation. Declarative content cannot spawn arbitrary callbacks, perform filesystem access or grant itself server powers.
+- Construct a candidate catalog off the active path. Resolve aliases, check migrations, build reverse indexes and compare to the current revision. Reject an invalid update without partially replacing the working catalog.
+- Swap at a defined tick or frame boundary. Detach subscriptions to retired providers, invalidate derived values and drop late replies from the old generation. Retain the last working definitions only where still safe; revoked authority takes effect immediately.
+- Preserve IDs across reordering and translation. Renames need explicit aliases with cycle detection. Incompatible state needs a versioned migration, a recoverable previous copy, or a visible unresolved state. Never reinterpret old progress solely because a label matches.
+
+## Live behavior, saves and multiplayer
+
+Keep four kinds of information separate: **authored definitions**, **current observations**, **recorded achievements** and **player intent**. A broken build today does not erase yesterday’s milestone. Checking a personal task does not manufacture a server achievement.
+
+An observation identifies its provider and activation, subject, contract, clock, source tick or validity interval, revision, and value or reason for absence. A stored event records something that happened; a sample describes what is known at a time. Only an explicit provider guarantee can extend a sample across unobserved time. A saved counter alone cannot prove continuity across restart, provider replacement or a reset clock.
+
+**Implemented boundary:** an [observation monitor](packages/echo/src/observation.blood) models a single provider activation. A typed measurement enters the predicate, an unavailable tick breaks a consecutive run, and loss of the source retires the activation. A new activation gets new state. A monitor never authenticates a caller, assigns a world identity or derives the server clock. Those belong to an approved adapter. The [station probe](docs/server-observations.md) demonstrates why a value-returning host function alone is insufficient.
+
+**Policy for other experiences, not a settled universal law:** distinguish a met condition, an unmet condition, missing evidence and an unavailable capability. Keep the latter two out of boolean negation. A rule needing continuous evidence may restart or suspend according to its declared semantics; a planner may show a labeled estimate. Unknown time never becomes verified time. Denied information must not reveal hidden targets through diagnostics.
+
+```mermaid
+sequenceDiagram
+    participant Provider as Approved provider
+    participant Server as Server runtime
+    participant Rule as Public rule evaluator
+    participant Store as Progress store
+    participant Client as Player interface
+    Provider->>Server: Observation with subject and tick
+    Server->>Rule: Bound inputs and prior rule state
+    Rule-->>Server: Next state and explanation
+    Server->>Store: Record verified progress and revision
+    Store-->>Server: Confirm durable revision
+    Server-->>Client: Authorized change only
+    Client->>Server: Request a reward claim
+    Server->>Store: Check eligibility and reserve claim identity
+    Store-->>Server: Existing outcome or new reservation
+```
+
+Proposed ownership of a milestone and the start of a claim. The interface can be closed during evaluation. A reservation alone is not a delivered reward.
+
+- **Offline and single-player:** static guides and local plans work without a remote service. Use the same authority rules on an integrated server as on a dedicated server. With no compatible server, label local-only state and disable authoritative actions.
+- **Multiplayer:** bind actions to the authenticated sender, world and current membership, not client-supplied identities. Server-owned scopes include individual, team and world. A team milestone belongs to the team, not to whoever happens to be online. Joining, leaving and reward eligibility need an explicit pack policy.
+- **Synchronization:** negotiate contract and catalog versions. Send permitted state and revisioned changes only. A gap requests a fresh authorized snapshot. On membership change retire old subscriptions, discard late messages from their authorization period and replace the cached view. Revocation prevents future access; it cannot recall information already disclosed.
+- **Persistence:** keep public catalog data separate from private notes, shared projects, transient observations, and durable progress. Scope saves by world, owner and stable use ID. Bound and version records; distinguish missing data from read failure. A failed read never initiates a blank overwrite.
+- **Unlocks:** derive access to Echo-owned articles from durable milestones. After restart, rebuild the view from those records rather than trying to replay a second unlock write.
+- **External effects:** key a claim by world, eligible recipient, milestone, reward and earning cycle. Persist the pending intent before delivery. Retry only against an idempotent receiver or a proven atomic transaction. If a crash leaves delivery uncertain, reconcile rather than pay again. Defer inventory payouts until recovery is demonstrated.
+
+## Experiences built on the library
+
+**Implemented example:** [`echo_guide`](packages/guide) consumes a published `echo` snapshot. It owns the selected translation, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a diagram renderer. The core has no dependency on the guide. Neither library needs a game service or a specific type of subject. A different consumer can supply its own renderer, or use text alone.
+
+The [importer](tools/echo_index) can produce a separate lesson index. Pages are anchored in the author’s namespace. Their declarations can target other publishers. The same reader validates the assembled pack offline and in the game. If a subject has several related pages and no direct match, the reader offers a choice rather than picking the first one loaded.
+
+| Experience | What it adds | What must remain optional |
+| --- | --- | --- |
+| Guide and in-game wiki | Searchable localized articles, named sections, typed embeds, contextual entry from the world or inventory, history and backlinks | A book item, a forced tutorial path, a remote website or EBI |
+| Demonstrations | Timed and interactive steps, models, layers, camera tracks, annotations, pause, seek, captions and reduced motion | A live world or permission to manipulate it |
+| Quests and progression | Reusable conditions, branches, research, team goals, discovery and explicit rewards | A fixed tree, a particular screen or obligatory rewards |
+| Project planner | Personal or shared goals, notes, dependencies, locations, pins, task ownership and materials | A quest or an automated solver |
+| Production planner | Chosen recipes, alternatives, rates, machine counts, power and byproducts where supplied | Treating chance outputs as guaranteed or inventing missing machine statistics |
+| Spatial planner | Blueprints, transforms, build order, layer views, material differences and optional ghost overlays | Automatic placement, forced chunk loads or world writes |
+| Echo Studio | Authoring, preview, validation, reusable templates and publishing | A fifth suite mod or a mandatory editor |
+
+**Scenes.** Represent a lesson as a bounded scene description and named steps. Start with schematic or authored states, local transforms and a seekable timeline. Replay from checkpoints; separate preview signals from authoritative events. A static capture does not simulate machine logic. Interactive simulation needs an explicit preview provider. Fall back to a labeled diagram and readable steps if isolated rendering is unavailable.
+
+**Plans.** Keep a player’s selection and assumptions, not just a generated answer. Record recipe identity, revision and chosen alternatives. Distinguish reusable tools from consumed inputs, totals from rates, inventory from reserved stock, and expected from guaranteed results. A changed recipe makes the affected estimate stale; offer a comparison before replacing a chosen route. A missing machine model yields a partial plan. Never claim an infeasible or cyclic chain is solved merely because traversal stopped.
+
+**Studio.** Begin with editing a document and inspecting a typed contribution. Generate simple controls from field descriptions. Native extensions can add specialized controls, preview data, validation and accessible alternatives through the public path. Preserve unknown fields and kinds when saving unrelated edits. Use explicit versions for undo and concurrent edits; reject or reconcile a stale draft. Preview uses isolated data and a separate clock, with no live rewards. A player may share a private draft only through a permitted publishing action. External editors can share definitions; native-only components need a portable fallback or an honest unavailable state.
+
+## Cost and compatibility
+
+- Index content once per catalog revision. Resolve text for the selected locale, not as identity. Load heavy scenes, search data and preview assets lazily. Never scan all contributed definitions on every tick or draw.
+- Subscribe by contract, subject and interested scope. Use change notifications or scheduled deadlines where possible. Poll only explicitly active, bounded sources with semantics that permit sampling. No background world survey. Release handles, listeners and preview resources on unload.
+- Give each workload a finite limit: expanded references, asset bytes, update queue, active instances and preview work. Report overruns. A dropped observation invalidates continuity; dropping cosmetic work must not change server truth.
+- Compare matched runs without Echo, with Echo idle, and with the feature active. Record pack load, resident memory, per-tick work, frame times, network bytes and visible correctness. Choose regression budgets from measurements before optimization. No target hardware or speed claim is implied here.
+- Start on one pinned Marrow, Blood and Minecraft combination. Isolate differences at adapters. Repeat real client and server proofs for each declared target before advertising parity. Never persist a version-specific registry index as a durable name.
+
+## Marrow evidence
+
+Source review at [Marrow `9fd808e`](https://github.com/MarrowMC/marrow/tree/9fd808efbe30e696f2ccc84730a8eae8a2171616). These links are evidence for design choices, **not** an Echo build, test run or guarantee that every internal package is distributed through the external SDK.
+
+| Inspected source | Design consequence |
+| --- | --- |
+| [Package kinds and manifests](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/core/manifest/lib.blood#L24-L71) and [resolver examples](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/core/manifest/v2_tests.blood#L204-L240) | Library, kit and mod roles exist. A requested alias with competing providers can be ambiguous. Do not use dependency resolution as a registry of every annotation. |
+| [Module boundary](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/core/abi_vtable/lib.blood#L3-L26), [SDK service slots](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/core/abi_vtable/lib.blood#L59-L98) and [network service](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L473-L485) | Host dispatch and client/server messaging are described. These sources do not establish arbitrary native calls between independently loaded mods. |
+| [Read-only assets](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L458-L471) and [persistence and data](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L846-L886) | Known-key reads, size limits, save errors and canonical definition lookup inform the catalog and save design. A blob API alone is not a transactional reward system. |
+| [Positions and handles](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/world_pool/lib.blood#L40-L83), [replacement test source](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/world_pool/tests.blood#L201-L223) and [world reads](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L646-L663) | A live handle and a position have different lifetimes. A loaded check matters before interpreting a numeric block or redstone reading. |
+| [Progress node](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/progress/dag.blood#L15-L37) and [claim operation](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/progress/state.blood#L327-L340) | The node has four parent slots and up to 64 criteria. Reuse suitable operations without imposing that layout on all Echo definitions. A claim flag cannot prove external delivery. |
+| [Recipe semantics](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/craft/recipe.blood#L143-L226) and [schematic model](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/schematic/lib.blood#L1-L12) | Tags, reusable inputs, chance outputs and schematic formats are precedents. Neither EBI integration nor interactive simulation follows automatically. |
+| [UI controls](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L505-L556), [GPU operations](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L595-L615), [studio UI kit](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/kits/studio/lib.blood#L1-L10) and [simulated host examples](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/v2_tests.blood#L38-L77) | Reuse platform primitives where available. Marrow’s `kit_studio` is a visual toolkit, not the Echo editor. Test isolated rendering and actual gameplay separately from simulated-host checks. |

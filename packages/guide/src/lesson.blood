@@ -1,0 +1,117 @@
+namespace echo_guide
+
+/// One timed step. The renderer, not the library, interprets the visual key.
+@derive(std.Json)
+pub struct Frame {
+    pub id: str
+    pub visual: str
+    pub duration_ms: u32
+}
+
+/// Captions follow stable frame IDs, even when the timeline is reordered.
+@derive(std.Json)
+pub struct Edition {
+    pub locale: str
+    pub title: str
+    pub summary: str
+    pub keywords: Vec<str>
+    pub captions: Map<str, str>
+}
+
+/// An authored lesson can attach to any public contribution, not just items.
+@derive(std.Json)
+pub struct Lesson {
+    pub anchor: echo.Ref
+    pub editions: Vec<Edition>
+    pub frames: Vec<Frame>
+}
+
+/// An immutable page in the selected locale, with its search text prepared once.
+pub struct Page {
+    pub anchor: echo.Ref
+    pub locale: str
+    pub title: str
+    pub summary: str
+    pub frames: Vec<Frame>
+    priv captions: Vec<str>
+    priv searchable: str
+}
+
+/// A loading failure. No partially bound reader escapes a failed build.
+pub enum GuideError {
+    Reference { issue: echo.Issue }
+    Duplicate { id: str }
+    Invalid { id: str, reason: str }
+}
+
+/// Render a short diagnostic suitable for a pack author.
+pub fn GuideError.describe(error: GuideError) -> str {
+    match error {
+        .Reference(issue) => issue.describe(),
+        .Duplicate(id) => "Duplicate lesson: $id",
+        .Invalid { id, reason } => "$id: $reason",
+    }
+}
+
+priv fn invalid(lesson: Lesson, reason: str) -> GuideError {
+    .Invalid { id: lesson.anchor.id.clone(), reason: reason.clone() }
+}
+
+priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
+    if lesson.editions.is_empty() { return .Err(invalid(lesson, "no translation")) }
+    let frames = Set.new<str>()
+    for frame in lesson.frames {
+        if frame.id.trim().is_empty() || !frames.insert(frame.id.clone()) {
+            return .Err(invalid(lesson, "missing or duplicate frame ID"))
+        }
+        if frame.duration_ms == 0 || frame.visual.trim().is_empty() {
+            return .Err(invalid(lesson, "each frame needs a visual and a positive duration"))
+        }
+    }
+    let languages = Set.new<str>()
+    let fallback: u64 = 0
+    let selected: Option<u64> = .None
+    for i in 0..lesson.editions.len() {
+        let edition = lesson.editions[i]
+        if edition.locale.trim().is_empty() || !languages.insert(edition.locale.clone()) {
+            return .Err(invalid(lesson, "missing or duplicate locale"))
+        }
+        if edition.title.trim().is_empty() || edition.summary.trim().is_empty() {
+            return .Err(invalid(lesson, "each edition needs a title and summary"))
+        }
+        if edition.captions.len() != lesson.frames.len() {
+            return .Err(invalid(lesson, "caption count does not match frames"))
+        }
+        for frame in lesson.frames {
+            let .Some(text) = edition.captions.get_view(frame.id) else {
+                return .Err(invalid(lesson, "missing caption for ${frame.id}"))
+            }
+            if text.trim().is_empty() { return .Err(invalid(lesson, "empty caption")) }
+        }
+        if edition.locale == "en_us" { fallback = i }
+        if edition.locale == locale { selected = .Some(i) }
+    }
+    .Ok(selected ?? fallback)
+}
+
+priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideError> {
+    let index = edition_for(lesson, locale)?
+    let text = lesson.editions[index]
+    let parts: Vec<str> = [lesson.anchor.id.clone(), text.title.clone(), text.summary.clone()]
+    for term in text.keywords { parts.push(term.clone()) }
+    let captions = Vec.new<str>()
+    for frame in lesson.frames {
+        let .Some(line) = text.captions.lookup(frame.id) else { return .Err(invalid(lesson, "missing caption")) }
+        parts.push(line.clone())
+        captions.push(move line)
+    }
+    .Ok(Page {
+        anchor: move lesson.anchor
+        locale: text.locale.clone()
+        title: text.title.clone()
+        summary: text.summary.clone()
+        frames: move lesson.frames
+        captions: move captions
+        searchable: std.text.lower(std.text.join(parts, " "))
+    })
+}

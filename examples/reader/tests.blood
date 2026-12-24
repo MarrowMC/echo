@@ -1,0 +1,22 @@
+namespace reader
+
+test "an external reader can resolve a public step without the game" {
+    let guide = echo.Ref { id: "harbor:signal", kind: "guide:lesson", version: 1 }
+    let step = echo.Ref { id: "harbor:signal#test", kind: "guide:step", version: 1 }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(guide, .None).is_ok()
+    assert catalog.add(step, .Some(guide.clone())).is_ok()
+    let .Ok(path) = catalog.trace(step) else { assert false; return }
+    assert path.len() == 2
+    assert path[0] == "harbor:signal#test"
+    assert path[1] == "harbor:signal"
+}
+
+test "a matching name cannot silently satisfy an incompatible public contract" {
+    let target = echo.Ref { id: "voyage:course#cape", kind: "voyage:waypoint", version: 1 }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(target, .None).is_ok()
+    let request = echo.Ref { version: 2, ..target }
+    let .Err(.Incompatible { id, .. }) = catalog.trace(request) else { assert false; return }
+    assert id == "voyage:course#cape"
+}

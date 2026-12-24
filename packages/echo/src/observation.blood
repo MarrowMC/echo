@@ -1,0 +1,51 @@
+namespace echo
+
+/// An adapter's report from one activation. Only measured values may enter a
+/// predicate. A temporary absence is clocked; loss of the source is terminal.
+@derive(Copy)
+pub enum Observation<T, D> {
+    Measured { tick: u64, value: T }
+    Unavailable { tick: u64, reason: D }
+    Unsupported { reason: D }
+}
+
+/// D is owned by the provider. Consumers never need a sentinel measurement.
+@derive(Copy)
+pub enum Assessment<D> {
+    Evaluated { progress: Progress }
+    Unavailable { reason: D }
+    Unsupported { reason: D }
+}
+
+/// One typed subject stream, rule and provider clock. Keep the monitor in
+/// Session state when observations can outlive the activation that issued them.
+@derive(Copy)
+pub struct Monitor<S, P, T, D> {
+    priv watch: Watch<S, P, T>
+    priv last: Option<Assessment<D>>
+}
+
+pub fn Monitor.new<S, P: Clone + Predicate<T>, T, D>(predicate: P, ticks: u64) -> Option<Monitor<S, P, T, D>> {
+    let watch = Watch.new<S, P, T>(predicate, ticks)?
+    .Some(Monitor { watch: move watch, last: .None })
+}
+
+pub fn Monitor.latest<S, P, T, D>(m: Monitor<S, P, T, D>) -> Option<view Assessment<D>> from { m } {
+    if m.last is .Some(result) { return .Some(result) }
+    .None
+}
+
+/// None means no change: late, duplicate, or from an already retired source.
+pub fn Monitor.record<S: Eq + Clone, P: Predicate<T>, T, D: Clone>(mut m: Monitor<S, P, T, D>, subject: S, move report: Observation<T, D>) -> Option<Assessment<D>> {
+    if m.last is .Some(.Unsupported(_)) { return .None }
+    let result: Assessment<D> = match move report {
+        .Measured { tick, value } => .Evaluated(m.watch.observe(subject, tick, .Some(move value))?),
+        .Unavailable { tick, reason } => {
+            let _ = m.watch.observe(subject, tick, .None)?
+            .Unavailable(move reason)
+        },
+        .Unsupported(reason) => .Unsupported(move reason),
+    }
+    m.last = .Some(result.clone())
+    .Some(move result)
+}

@@ -1,0 +1,56 @@
+namespace echo
+
+priv fn example(id: str) -> Ref {
+    Ref { id: id.clone(), kind: "demo:entry", version: 1 }
+}
+
+test "removing one source disables only references that need it" {
+    let parent = example("map:coast")
+    let child = example("music:cue")
+    let leaf = example("overlay:caption")
+    let c = Catalog.new()
+    assert c.add(leaf, .Some(child.clone())).is_ok()
+    assert c.add(parent, .None).is_ok()
+    assert c.trace(leaf) is .Err(.Missing("music:cue"))
+    assert c.trace(parent).is_ok()
+    assert c.add(child, .Some(parent.clone())).is_ok()
+    let .Ok(path) = c.trace(leaf) else { assert false; return }
+    assert std.text.join(path, " / ") == "overlay:caption / music:cue / map:coast"
+}
+
+test "cycles are errors on the affected path, not a fatal catalog error" {
+    let a = example("a:one")
+    let b = example("b:two")
+    let c = Catalog.new()
+    assert c.add(a, .Some(b.clone())).is_ok()
+    assert c.add(b, .Some(a.clone())).is_ok()
+    assert c.trace(a) is .Err(.Cycle("a:one"))
+}
+
+test "duplicate names never replace an existing definition" {
+    let key = example("a:one")
+    let c = Catalog.new()
+    assert c.add(key, .None).is_ok()
+    assert c.add(key, .Some(key.clone())) is .Err(.Duplicate("a:one"))
+    assert c.trace(key).is_ok()
+}
+
+test "verify kind on every hop, not only the first request" {
+    let a = example("a:one")
+    let b = example("b:two")
+    let c = Catalog.new()
+    assert c.add(a, .Some(Ref { kind: "a:scene", ..b.clone() })).is_ok()
+    assert c.add(b, .None).is_ok()
+    assert c.trace(a) is .Err(.Incompatible { id: "b:two", .. })
+}
+
+test "reject unqualified, empty and ambiguous references even before resolution" {
+    let c = Catalog.new()
+    let bad: Vec<str> = ["", "step", ":step", "demo:", "a:b#", "a:b#x#y", "a:b:c", "a:bad name", "a:#anchor"]
+    for id in bad {
+        assert c.add(example(id), .None).is_err()
+        assert c.add(example("a:test"), .Some(example(id))).is_err()
+    }
+    assert c.add(Ref { id: "a:test", kind: "bad", version: 1 }, .None).is_err()
+    assert c.add(Ref { id: "a:test", kind: "a:kind", version: 0 }, .None).is_err()
+}

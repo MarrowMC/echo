@@ -1,0 +1,67 @@
+namespace echo
+
+@derive(Copy, Eq)
+priv enum Loss { Unloaded, NoProvider }
+
+priv fn power() -> Option<Monitor<u64, Threshold<u8>, u8, Loss>> {
+    let threshold = Threshold { comparison: .Above, value: 0u8 }
+    Monitor.new<u64, Threshold<u8>, u8, Loss>(threshold, 100)
+}
+
+test "only 100 consecutive measured ticks on the same subject can complete the rule" {
+    let .Some(meter) = power() else { assert false; return }
+    assert meter.latest().is_none()
+    for tick in 1u64..100u64 {
+        assert meter.record(10, .Measured { tick, value: 15 }) is .Some(.Evaluated(p)) && !p.met()
+    }
+    assert meter.record(10, .Unavailable { tick: 99, reason: .Unloaded }).is_none()
+    assert meter.record(10, .Measured { tick: 100, value: 0 }) is .Some(.Evaluated(zero)) && zero.reason is .Failed
+    for tick in 101u64..200u64 {
+        assert meter.record(10, .Measured { tick, value: 15 }) is .Some(.Evaluated(p)) && !p.met()
+    }
+    assert meter.record(10, .Unavailable { tick: 200, reason: .Unloaded }) is .Some(.Unavailable(.Unloaded))
+    assert meter.record(10, .Measured { tick: 200, value: 15 }).is_none()
+    for tick in 201u64..300u64 {
+        assert meter.record(10, .Measured { tick, value: 1 }) is .Some(.Evaluated(p)) && !p.met()
+    }
+    assert meter.record(11, .Measured { tick: 300, value: 15 }) is .Some(.Evaluated(change)) && change.elapsed == 1
+    assert meter.record(11, .Measured { tick: 302, value: 1 }) is .Some(.Evaluated(gap)) && gap.reason is .Gap
+    for tick in 303u64..=401u64 {
+        let .Some(.Evaluated(p)) = meter.record(11, .Measured { tick, value: 1 }) else { assert false; return }
+        assert p.met() == (tick == 401)
+    }
+    assert meter.record(11, .Unsupported(.NoProvider)) is .Some(.Unsupported(.NoProvider))
+    assert meter.record(11, .Measured { tick: 402, value: 1 }).is_none()
+    assert meter.latest() is .Some(.Unsupported(.NoProvider))
+}
+
+test "per-tick delivery with numeric samples and a fixed fault enum does not allocate" {
+    let .Some(meter) = power() else { assert false; return }
+    let start = std.perf.heap_allocs()
+    for tick in 0u64..1024u64 {
+        if tick % 16 == 0 {
+            assert meter.record(1, .Unavailable { tick, reason: .Unloaded }) is .Some(.Unavailable(.Unloaded))
+        } else {
+            let .Some(.Evaluated(p)) = meter.record(1, .Measured { tick, value: 1 }) else { assert false; return }
+            assert p.elapsed == tick % 16
+        }
+    }
+    let cost = std.perf.heap_allocs() - start
+    assert cost == 0
+}
+
+test "only an explicit measured zero may satisfy a zero threshold" {
+    let rule = Threshold { comparison: .Equal, value: 0u32 }
+    let .Some(meter) = Monitor.new<str, Threshold<u32>, u32, str>(rule, 1) else { assert false; return }
+    let detail = "source lost its chunk during the previous update"
+    let gap = meter.record("west", .Unavailable { tick: 5, reason: detail.clone() })
+    assert gap is .Some(.Unavailable(message)) && message == detail
+    assert meter.latest() is .Some(.Unavailable(message)) && message == detail
+    assert meter.record("west", .Measured { tick: 5, value: 0 }).is_none()
+    let fresh = meter.record("west", .Measured { tick: 6, value: 0 })
+    assert fresh is .Some(.Evaluated(result)) && result.met()
+    let retired = meter.record("west", .Unsupported("no trustworthy timestamp"))
+    assert retired is .Some(.Unsupported("no trustworthy timestamp"))
+    assert meter.record("west", .Measured { tick: 7, value: 0 }).is_none()
+    assert meter.latest() is .Some(.Unsupported("no trustworthy timestamp"))
+}

@@ -1,0 +1,78 @@
+# Echo field guide
+
+A guide page is a presentation of a typed catalog entry. The entry supplies identity and links. The page supplies text and, optionally, a timeline. The [example client](../examples/fieldguide) draws the page, but it is not part of either library.
+
+## Controls
+
+Load one of the [test packs](../README.md#try-the-field-guide) in Minecraft 26.1.2 with Marrow. Release other keys and mouse buttons, then press **G** while no other screen is open. Escape closes the guide. It does not pause the game.
+
+- **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language. Search checks every word against the public ID, translated title, summary, keywords and captions.
+- **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
+- **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. The reader remembers up to 32 transitions including the highlighted result and paused frame. A changed search starts a new history.
+
+## Add a page
+
+The smallest independent add-on is a folder under [examples/content](../examples/content). Use a new publisher name. For example, the [keeper](../tests/addons/keeper) adds two articles to existing subjects without editing either original publisher or the guide.
+
+1. Declare your own public name in `<publisher>/<file>.json`. Give the entry a `key` and the exact typed `target` it describes. To create an independent root use `null`. See [notes.json](../tests/addons/keeper/notes.json).
+2. Put a lesson in `<publisher>/guide/<file>.json`. Set `anchor` to **your key**, not the target. One page may bind to each anchor. This checks names, not publisher authenticity. See [circuit.json](../tests/addons/keeper/guide/circuit.json).
+3. Supply one or more editions. Each needs a distinct locale, title, summary, keywords and captions. For an article use `frames: []` and `captions: {}`. Locale selection prefers an exact match, then `en_us`, then the first edition. The page names the fallback locale.
+4. For a demonstration add frames with distinct IDs, positive `duration_ms` and a visual key. Every edition needs exactly one nonblank caption per frame ID, not per array position. Reorder the frames without renaming the captions. The [signal lesson](../examples/content/harbor/guide/signal.json) uses the example renderer’s [diagram atlas](../examples/fieldguide/assets/fieldguide/diagrams.json). A missing visual shows “Diagram unavailable” without hiding the caption.
+
+Follow a direct anchor or a link to it, such as `coast:hint`, and the first page on that path opens. Otherwise the reader checks the subject’s descendants. It opens a single match, offers multiple matches, or reports no match. A broken typed link is an error, not a fuzzy search.
+
+## Build the indexes
+
+From the repository root, with Blood 0.0.19, no game required:
+
+```sh
+out=$(mktemp -d)
+cp -R examples/content "$out/content"
+cp -R tests/addons/keeper "$out/content/keeper"
+blood run echo_index.main -- examples/subjects.json "$out/content" \
+  "$out/catalog.json" --guide "$out/lessons.json"
+```
+
+The importer validates all four pages against the catalog before writing either file. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../scripts/verify_guide.py) does this in a private directory with `--extended`. For your own documents, put the publisher folder under `examples/content` and build with `--pack-only`. The live scenario assertions target the fixtures, not arbitrary books.
+
+The default catalog-only command skips the guide folder. Guide mode only reads directly contained JSON files there. It skips hidden entries, symlinks and deeper directories. Guide asset names are lowercase `publisher:guide/file.json`, at most 256 bytes. Use letters, digits, dots, underscores and hyphens in each name, with no leading dot. Each index lists at most 64 sources. Each source and each index is limited to 64 KiB. Failures such as a duplicate anchor, wrong publisher, missing file or incomplete translation reject the candidate guide. The core catalog does not depend on that candidate.
+
+## Embed without a game
+
+Add [echo](../packages/echo) and [echo_guide](../packages/guide) as Blood workspace members and declare both with empty capabilities. Use `Reader.new` with authored values or [`Reader.load`](../packages/guide/src/pack.blood) with a published catalog, the lesson index text, a bounded asset reader and a locale. Only the importer and client need access to files or game assets.
+
+```blood
+namespace guest
+
+test "a route author adds a text lesson without rendering or a game" {
+    let pier = echo.Ref { id: "sailing:estuary#north", kind: "sailing:stop", version: 1 }
+    let c = echo.Catalog.new()
+    assert c.add(pier, .None).is_ok()
+    let edition = echo_guide.Edition {
+        locale: "en_us", title: "North pier", summary: "Look for the green buoy.",
+        keywords: ["harbor"], captions: Map.new<str, str>()
+    }
+    let entry = echo_guide.Lesson { anchor: pier.clone(), editions: [move edition], frames: [] }
+    let snapshot = echo.Catalog.publish(move c)
+    let .Ok(reader) = echo_guide.Reader.new(move snapshot, [move entry], "en_us") else {
+        assert false
+        return
+    }
+    reader.search("HARBOR buoy")
+    assert reader.count() == 1
+    assert reader.follow(pier) is .Ok(.Opened)
+    assert reader.current() is .Some(page) && page.title == "North pier"
+    assert reader.back() && reader.query() == "HARBOR buoy"
+}
+```
+
+Save public references, never result positions. Pages and captions are borrowed from the reader. Supply elapsed milliseconds to `advance` while the UI is open. That clock is for display only, not evidence of server ticks or permission to grant a quest.
+
+## What the tests establish
+
+[Marrow 8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293), unmodified Minecraft 26.1.2, Linux ARM64, JDK 25 and Blood 0.0.19 (834b4810). See [setup](../README.md#run-the-minecraft-proof). The pack contains two libraries without hooks or capabilities and one client requesting only Input, Hud and Assets. No world-write access.
+
+- The [base run](../scripts/verify_guide.py) checked 138 steps and assertions including language fallback, translated search, direct links, playback controls, closing and reopening. The extended run checked 76 including paging, two matching articles or lessons, Back and a direct hint. Both asserted zero traps and quarantines. These are separate launches, not live installation.
+- The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, click suppression, held inputs and narrow text. A separate Xvfb window check used desktop keys and pointer input instead of agent widget IDs: hold W and tap G, release W, tap G, click Open lesson, press Right, then Backspace, Tab, type `tide`, Enter and Escape. The guide stayed closed during movement, the click advanced into the lesson without mining, and typing opened the route rather than chat.
+- **Host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.
+- The shortcut is not a crosshair inspection. The demonstration draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).
