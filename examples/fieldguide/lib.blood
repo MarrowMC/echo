@@ -57,7 +57,7 @@ priv fn dismiss(mut client: Client) needs { marrow.Ui } {
     marrow.Ui.set_focus(0)
     client.paused = true
     client.screen = .Closed
-    if client.hud is .Some(hud) && hud.data is .Ok(board) && !board.persistent && board.profile.is_empty() {
+    if client.hud is .Some(hud) && hud.data is .Ok(board) && !board.persistent && board.lens.slot.is_none() && board.profile.is_empty() {
         client.hud = .None
     }
 }
@@ -93,10 +93,13 @@ priv fn shortcut() -> Option<u32> needs { marrow.Core, marrow.Input, marrow.Ui }
     .Some(pressed)
 }
 
-priv fn open_screen(key: u32) -> Screen needs { marrow.Assets, marrow.Core } {
+priv fn open_screen(client: Client, key: u32) -> Screen needs { marrow.Assets, marrow.Core } {
     if key == marrow.KEY_H { return .OpenLayout(current_scope()) }
     match open_desk() {
-        .Ok(desk) => .Guide(App { desk: move desk }),
+        .Ok(desk) => {
+            desk.inspected = inspection_link(client, desk.reader)
+            .Guide(App { desk: move desk })
+        },
         .Err(reason) => .Invalid(move reason),
     }
 }
@@ -106,7 +109,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow
     let key = shortcut()
     with_client(key.is_some(), |mut client: Client| {
         if client.screen is .Closed {
-            if client.return_to.is_none() && key is .Some(code) { client.screen = open_screen(code) }
+            if client.return_to.is_none() && key is .Some(code) { client.screen = open_screen(client, code) }
             return
         }
         if hidden() { close_all(mut client); return }

@@ -1,0 +1,230 @@
+namespace fieldguide
+
+priv fn point_at(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, kind: u8) {
+    let v = marrow.player_vitals_empty()
+    v.target_kind = kind
+    v.target_bx = -17
+    v.target_by = 80
+    v.target_bz = 32
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(v))
+}
+
+test "a pack can combine a property translation and another author's tip on the same target" {
+    let index = """
+    {"format":1,"subjects":[{"id":"mill:wheel","kind":"minecraft:block","version":1}],"sources":["mill:details.json","advice:help.json"]}
+    """
+    let a = """
+    [{"key":{"id":"mill:power","kind":"echo:block_detail","version":1},
+      "target":{"id":"mill:wheel","kind":"minecraft:block","version":1},
+      "payload":{"label":"Speed","property":"speed","values":{"0":"Stopped","1":"Turning"}}}]
+    """
+    let b = """
+    [{"key":{"id":"advice:help","kind":"echo:block_detail","version":1},
+      "target":{"id":"mill:wheel","kind":"minecraft:block","version":1},
+      "payload":{"label":"Drive","text":"Flowing water"}}]
+    """
+    let .Ok(catalog) = echo.Catalog.load(index, { name => if name == "mill:details.json" { .Some(a.clone()) } else { .Some(b.clone()) } }) else { assert false; return }
+    let .Ok(lens) = prepare_lens(echo.Catalog.publish(move catalog)) else { assert false; return }
+    let .Some(wheel) = echo.BlockState.parse("mill:wheel[speed=0]") else { assert false; return }
+    let card = block_card(lens, 12, wheel)
+    assert card.rows.len() == 2 && card.rows[0].text == "Drive: Flowing water" && card.rows[1].text == "Speed: Stopped"
+    let .Some(changed) = echo.BlockState.parse("mill:wheel[speed=1]") else { assert false; return }
+    assert block_card(lens, 13, changed).rows[1].text == "Speed: Turning"
+    let .Some(unknown) = echo.BlockState.parse("mill:wheel[facing=east]") else { assert false; return }
+    assert block_card(lens, 14, unknown).rows.len() == 1
+    let .Some(other) = echo.BlockState.parse("other:wheel[speed=0]") else { assert false; return }
+    assert block_card(lens, 15, other).rows.is_empty()
+    lens.style.max_details = 1
+    assert block_card(lens, 16, wheel).rows.len() == 1
+    lens.style.max_details = 0
+    assert block_card(lens, 17, wheel).rows.is_empty()
+}
+
+test "pack placement is a default and the player's hidden override wins until reset" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let config = """
+    {"locales":["en_us"], "shortcuts":[], "inspection":{"max_details":1,
+    "widget":{"horizontal":"End","vertical":"Start","scale":150,"visible":true}}}
+    """
+    let catalog = echo.index_json([], [])
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/book.json", 0), std.bytes.of_str(config))
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), std.bytes.of_str(catalog))
+    })
+    let board = test_dashboard(true)?
+    provide { marrow.SimHost(sim) } {
+        inspect_block(mut board, false)
+        assert board.meters.len() == 4 && board.lens.style.max_details == 1
+        let fallback = board.meters[3].widget
+        assert fallback.horizontal == .End && fallback.scale == 150 && fallback.visible
+        let key = board.meters[3].signal.key().to_owned()
+        assert board.profile.set(key, echo.Widget {}).is_ok()
+        resolve_widgets(mut board)
+        assert !board.meters[3].widget.visible
+        assert board.profile.reset(key).is_ok()
+        resolve_widgets(mut board)
+        assert board.meters[3].widget == fallback
+    }
+}
+
+test "the smallest editor keeps the fourth widget selectable without spilling its second line" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let board = test_dashboard(true)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        inspect_block(mut board, false)
+        marrow.sim_click(sim, "widget.3")
+        assert edit_hud(mut editor, board) is .Stay
+        assert editor.selected == 3 && shown(sim, "widget.3.label") && shown(sim, "widget.3.state")
+        assert !shown(sim, "widget.3.value")
+    }
+}
+
+priv fn inspecting_frame() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.WorldRead } {
+    draw_client(false, session_frame, { _ => .Ok(.None) }, { _, _ => false }, true, inspect_block)
+}
+
+test "inspection is opt-in and uses the same passive HUD and player visibility control" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_register_block_state(sim, 81, "demo:mill", true, 0, 1.0f32, [])
+        marrow.sim_set_chunk_loaded(sim, 0, -2, 2, true)
+        marrow.WorldWrite.set_block(0, -17, 80, 32, 81)
+        point_at(sim, marrow.TARGET_BLOCK)
+        draw_session()
+        assert !shown(sim, "inspect.title") && !captured(sim)
+        inspecting_frame()
+        assert shown(sim, "inspect.title") && shown(sim, "inspect.id") && !captured(sim)
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 60 })
+        inspecting_frame()
+        with_client(false, |mut client: Client| {
+            assert client.hud is .Some(h) && h.data is .Ok(board) && !board.lens.displayed
+        })
+        assert !shown(sim, "inspect.title")
+        bind_world(sim, "coast")
+        marrow.sim_advance_frame(sim)
+        point_at(sim, marrow.TARGET_NONE)
+        inspecting_frame()
+        assert !shown(sim, "inspect.title")
+        point_at(sim, marrow.TARGET_BLOCK)
+        marrow.sim_tap_key(sim, marrow.KEY_H)
+        on_client_tick()
+        inspecting_frame()
+        assert shown(sim, "widget.2") && !shown(sim, "inspect.title")
+        for id in ["widget.2", "hud_toggle", "hud_apply"] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, id)
+            inspecting_frame()
+        }
+        marrow.sim_advance_frame(sim)
+        inspecting_frame()
+        assert !shown(sim, "inspect.title") && !captured(sim)
+        on_shutdown()
+    }
+}
+
+test "an inspected subject opens the same reader and Back returns to the saved search" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    desk.reader.search("map")
+    let target = echo.Ref { id: "demo:signal", kind: "demo:text", version: 1 }
+    desk.inspected = .Some(Shortcut { label: "About: Signal", target })
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_click(sim, "inspect_page")
+        assert session_frame(mut app)
+        assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+        assert app.desk.reader.back() && app.desk.reader.query() == "map"
+    }
+}
+
+test "a changed world retires the captured guide link before clicks are dispatched" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    let desk = reading_fixture()?
+    desk.inspected = .Some(desk.book.shortcuts[0].clone())
+    let board = test_dashboard(false)?
+    provide { marrow.SimHost(sim) } {
+        let client = Client {
+            screen: .Guide(App { desk: move desk }),
+            hud: .Some(HudBinding { scope: current_scope(), data: .Ok(move board) })
+        }
+        bind_world(sim, "elsewhere")
+        marrow.sim_click(sim, "inspect_page")
+        guide_pass(mut client, session_frame)
+        assert !shown(sim, "inspect_page")
+        assert client.screen is .Guide(app) && app.desk.reader.current().is_none()
+    }
+}
+
+test "an undersized viewport drops rows before the block identity and never links an invisible card" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let row = DetailLine { id: "detail.test", text: "State: working" }
+    let card = BlockCard { state: 1, subject: echo.Ref { id: "demo:wheel", kind: "minecraft:block", version: 1 }, title: "Wheel", rows: [move row] }
+    let widget = echo.Widget { visible: true }
+    let occupied = Vec.new<echo.Bounds>()
+    provide { marrow.SimHost(sim) } {
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_h = 36 })
+        assert draw_card(card, widget, echo.Insets {}, mut occupied)
+        assert shown(sim, "inspect.title") && !shown(sim, "detail.test")
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_h = 35 })
+        occupied.clear()
+        assert !draw_card(card, widget, echo.Insets {}, mut occupied)
+        assert !shown(sim, "inspect.title") && occupied.is_empty()
+    }
+}
+
+test "inspection follows the exact crosshair and drops stale, missing and unloaded states" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    let lens = Lens {}
+    provide { marrow.SimHost(sim) } {
+        observe(mut lens)
+        assert lens.card.is_none()
+        point_at(sim, marrow.TARGET_BLOCK)
+        observe(mut lens)
+        assert lens.card.is_none()
+        marrow.sim_set_chunk_loaded(sim, 0, -2, 2, true)
+        marrow.WorldWrite.set_block(0, -17, 80, 32, 80)
+        observe(mut lens)
+        assert lens.card.is_none()
+        marrow.sim_register_block_state(sim, 80, "demo:iron_press[on=false]", true, 0, 1.0f32, [])
+        observe(mut lens)
+        assert lens.card is .Some(card) && card.subject.id == "demo:iron_press" && card.title == "Iron Press"
+        let before = std.perf.heap_allocs()
+        for _ in 0..256 { observe(mut lens) }
+        assert std.perf.heap_allocs() == before
+        marrow.sim_register_block_state(sim, 81, "demo:mill", true, 0, 1.0f32, [])
+        marrow.WorldWrite.set_block(0, -17, 80, 32, 81)
+        observe(mut lens)
+        assert lens.card is .Some(next) && next.subject.id == "demo:mill"
+        point_at(sim, marrow.TARGET_ENTITY)
+        observe(mut lens)
+        assert lens.card.is_none()
+        point_at(sim, marrow.TARGET_BLOCK)
+        observe(mut lens)
+        assert lens.card.is_some()
+        marrow.sim_set_chunk_loaded(sim, 0, -2, 2, false)
+        observe(mut lens)
+        assert lens.card.is_none()
+        point_at(sim, marrow.TARGET_NONE)
+        observe(mut lens)
+        assert lens.card.is_none()
+    }
+}

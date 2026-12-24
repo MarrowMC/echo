@@ -46,30 +46,42 @@ class SourceChecks(unittest.TestCase):
         self.assertCountEqual(seen, [*POLICY["mods"], *POLICY["test_mods"]])
         self.assertTrue(POLICY["mods"].keys().isdisjoint(POLICY["test_mods"]))
 
-    def test_one_library_and_one_fieldguide_with_only_storage_binding_different(self):
-        packages = sorted(
-            p.parent.name for p in (ROOT / "packages").rglob("package.blood")
+    def test_one_guide_selects_only_the_requested_host_permissions(self):
+        self.assertEqual(
+            sorted(p.parent.name for p in (ROOT / "packages").rglob("package.blood")),
+            ["echo"],
         )
-        self.assertEqual(packages, ["echo"])
+        source = ROOT / "examples/fieldguide"
         with tempfile.TemporaryDirectory() as tmp:
-            source = ROOT / "examples/fieldguide"
-            for persistent in (False, True):
-                mods = Path(tmp) / str(persistent)
-                app = verify_guide.stage_guide(mods, persistent)
-                self.assertEqual(
-                    sorted(p.name for p in mods.iterdir()), ["echo", "fieldguide"]
-                )
-                manifest = (app / "marrow.blood").read_text()
-                self.assertIn('deps: ["echo"]', manifest)
-                self.assertEqual(".Save" in manifest, persistent)
-                self.assertNotIn(".WorldWrite", manifest)
-                disabled = "session_entry.blood" if persistent else "world_entry.blood"
-                self.assertIn(disabled, (app / "package.blood").read_text())
-                for path in source.glob("*.blood"):
-                    if path.name not in ("package.blood", "marrow.blood"):
+            for inspect in (False, True):
+                for save in (False, True):
+                    with self.subTest(inspect=inspect, save=save):
+                        root = Path(tmp) / f"{inspect}-{save}"
+                        mod = verify_guide.stage_guide(root, save, inspect=inspect)
                         self.assertEqual(
-                            (app / path.name).read_bytes(), path.read_bytes()
+                            sorted(p.name for p in root.iterdir()),
+                            ["echo", "fieldguide"],
                         )
+                        manifest = (mod / "marrow.blood").read_text()
+                        self.assertIn('deps: ["echo"]', manifest)
+                        self.assertNotIn(".WorldWrite", manifest)
+                        self.assertEqual(".WorldRead" in manifest, inspect)
+                        self.assertEqual(".Save" in manifest, save)
+                        package = (mod / "package.blood").read_text()
+                        active = [
+                            p
+                            for p in mod.glob("*_entry.blood")
+                            if f'/{p.name}"' not in package
+                        ]
+                        self.assertEqual(len(active), 1)
+                        hook = active[0].read_text()
+                        self.assertEqual("marrow.WorldRead" in hook, inspect)
+                        self.assertEqual("marrow.Save" in hook, save)
+                        for path in source.glob("*.blood"):
+                            if path.name not in ("package.blood", "marrow.blood"):
+                                self.assertEqual(
+                                    (mod / path.name).read_bytes(), path.read_bytes()
+                                )
 
     def test_staging_does_not_copy_inputs_into_themselves(self):
         with tempfile.TemporaryDirectory() as temp:

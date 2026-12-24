@@ -5,6 +5,7 @@ priv enum Measurement {
     Millis { ms: u64 }
     Seconds { elapsed: u64 }
     Materials { ready: u64, total: u64 }
+    Block { state: u32 }
 }
 
 @derive(Copy)
@@ -19,7 +20,7 @@ priv fn interval(mut clock: FrameClock, now: u64) -> Option<Measurement> {
 }
 
 @derive(Copy)
-priv enum Source { FrameTime, Timer, Materials }
+priv enum Source { FrameTime, Timer, Materials, Block }
 
 priv struct Meter {
     source: Source
@@ -38,6 +39,7 @@ priv fn meter(source: Source) -> Result<Meter, str> {
         .FrameTime => ("interval", "Frame time", "ms", echo.Widget {}),
         .Timer => ("timer", "Timer", "s", echo.Widget { horizontal: .End }),
         .Materials => ("materials", "Materials", "ready", echo.Widget { vertical: .End }),
+        .Block => ("inspection", "Block info", "", echo.Widget {}),
     }
     let key = echo.Ref { id: "fieldguide:$id", kind: "fieldguide:readout", version: 1 }
     let .Some(signal) = echo.Signal.new<Measurement>(key, label, unit) else { return .Err("Invalid HUD signal.") }
@@ -52,8 +54,12 @@ priv fn update_meter(mut meter: Meter, frame: u64, next: Option<Measurement>) {
     if !meter.signal.sample(frame, { => next }) { return }
     if meter.shown == next { return }
     meter.shown = next
-    let .Some(value) = meter.signal.read(frame) else { meter.text = "Unavailable"; return }
+    let .Some(value) = meter.signal.read(frame) else {
+        meter.text = if meter.source is .Block { "Aim at a block" } else { "Unavailable" }
+        return
+    }
     meter.text = match value {
+        .Block(_) => "In view",
         .Millis(ms) => "$ms ${meter.signal.unit()}",
         .Seconds(time) => {
             let seconds = time % 60
@@ -74,6 +80,7 @@ priv struct Dashboard {
     started: Option<u64> = .None
     refresh_plans: bool = true
     occupied: Vec<echo.Bounds> = []
+    lens: Lens = Lens {}
 }
 
 priv fn dashboard(owner: str, persistent: bool, saved: Option<str>) -> Result<Dashboard, str> {
@@ -121,6 +128,7 @@ priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Resul
     for meter in mut board.meters {
         if !editing && !meter.widget.visible { continue }
         let next: Option<Measurement> = match meter.source {
+            .Block => if board.lens.card is .Some(card) { .Some(.Block(card.state)) } else { .None },
             .FrameTime => interval(mut board.clock, now),
             .Timer => {
                 if board.started is .Some(start) && now >= start {
@@ -146,6 +154,12 @@ priv fn overlay(mut board: Dashboard) needs { marrow.Ui } {
     for meter in board.meters {
         let widget = meter.widget
         if !widget.visible || meter.signal.read(board.frame).is_none() { continue }
+        if meter.source is .Block {
+            if board.lens.card is .Some(card) {
+                board.lens.displayed = draw_card(card, widget, safe, mut board.occupied)
+            }
+            continue
+        }
         let .Some(r) = widget.place(sw, sh, panel, safe, board.occupied.view_of()) else { continue }
         board.occupied.push(r)
         let scale = widget.scale.to_f32() / 100.0f32

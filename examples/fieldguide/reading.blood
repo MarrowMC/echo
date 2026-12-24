@@ -39,8 +39,8 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
         if marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
         if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
         if marrow.Input.key_just_pressed(marrow.KEY_DELETE) { return .Search("") }
-        if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(266) { return .Shortcut(0) }
-        if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(267) { return .Shortcut(1) }
+        if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(266) { return .Follow(desk.book.shortcuts[0].target.clone()) }
+        if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(267) { return .Follow(desk.book.shortcuts[1].target.clone()) }
         let selected = desk.reader.selected()
         if marrow.Input.key_just_pressed(marrow.KEY_DOWN) && selected + 1 < desk.reader.count() {
             return .Highlight(selected + 1)
@@ -54,6 +54,6 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
 
 priv fn guide_keys(mut desk: Desk) needs { marrow.Input, marrow.Assets, marrow.Ui } {
     let action = keyboard(desk)
-    if action is .Shortcut(_) { marrow.Ui.set_focus(0) }
+    if action is .Follow(_) { marrow.Ui.set_focus(0) }
     apply(mut desk, move action)
 }

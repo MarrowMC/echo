@@ -1,0 +1,6 @@
+namespace fieldguide
+
+/// Inspection uses client reads, never a save or a world write.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.WorldRead } {
+    draw_client(false, session_frame, { _ => .Ok(.None) }, { _, _ => false }, true, inspect_block)
+}

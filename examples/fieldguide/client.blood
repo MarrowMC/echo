@@ -102,8 +102,9 @@ priv fn take_dashboard(
 
 priv fn draw_dashboard(
     mut client: Client, persistent: bool,
-    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool
-) from { read, write } needs { marrow.Core, marrow.Ui } {
+    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
+    inspection: bool, inspect: (mut Dashboard, bool) -> ()
+) from { read, write, inspect } needs { marrow.Core, marrow.Ui } {
     let scope = current_scope()
     if client.screen is .OpenLayout(requested) && requested != scope {
         close_all(mut client)
@@ -118,15 +119,18 @@ priv fn draw_dashboard(
         if client.screen is .OpenLayout(_) { client.screen = .Invalid("Open a local world to edit the HUD.") }
         return
     }
-    if client.hud.is_none() && !persistent && client.screen is .Closed { return }
+    let keep = persistent || inspection
+    if client.hud.is_none() && !keep && client.screen is .Closed { return }
     let .Some(board) = take_dashboard(mut client, scope, persistent, read) else { return }
     if client.paused {
         board.clock = FrameClock {}
+        board.lens.card = .None
         board.refresh_plans = true
         client.paused = false
     }
+    if inspection { inspect(mut board, client.screen is .Closed) }
     dashboard_pass(mut board, mut client, scope, read, write)
-    if persistent || !board.profile.is_empty() || client.screen is .Layout(_) {
+    if keep || !board.profile.is_empty() || client.screen is .Layout(_) {
         client.hud = .Some(HudBinding { scope: move scope, data: .Ok(move board) })
     }
 }
@@ -151,6 +155,10 @@ priv fn guide_pass(mut client: Client, draw_app: (mut App) -> bool) from { draw_
     let screen = std.mem.replace(mut client.screen, Screen.Closed)
     match move screen {
         .Guide(app) => {
+            if app.desk.inspected.is_some() {
+                let active = client.hud is .Some(hud) && hud.scope == current_scope()
+                if !active { app.desk.inspected = .None }
+            }
             if !draw_app(mut app) { marrow.Ui.set_focus(0); return }
             if app.view is .Layout {
                 marrow.Ui.set_focus(0)
@@ -171,7 +179,15 @@ priv fn draw(
     persistent: bool, draw_app: (mut App) -> bool,
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool
 ) from { draw_app, read, write } needs { marrow.Core, marrow.Ui } {
-    with_client(persistent, |mut client: Client| {
+    draw_client(persistent, draw_app, read, write, false, |mut _: Dashboard, _: bool| {})
+}
+
+priv fn draw_client(
+    persistent: bool, draw_app: (mut App) -> bool,
+    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
+    inspection: bool, inspect: (mut Dashboard, bool) -> ()
+) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
+    with_client(persistent || inspection, |mut client: Client| {
         if hidden() { close_all(mut client); return }
         // Restore on the next draw so the same Escape cannot close both layers.
         if client.screen is .Closed && client.return_to.is_some() {
@@ -180,7 +196,7 @@ priv fn draw(
         if client.screen is .Guide(_) || client.screen is .Invalid(_) {
             guide_pass(mut client, draw_app)
         } else {
-            draw_dashboard(mut client, persistent, read, write)
+            draw_dashboard(mut client, persistent, read, write, inspection, inspect)
         }
     })
 }

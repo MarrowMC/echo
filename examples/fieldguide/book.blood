@@ -22,6 +22,7 @@ priv struct Desk {
     submit: bool = false
     focus_search: bool = false
     message: str = ""
+    inspected: Option<Shortcut> = .None
 }
 
 priv fn read_asset(name: str, mut data: Vec<u8>) -> Option<str> needs { marrow.Assets } {
@@ -74,7 +75,7 @@ priv enum Action {
     Back
     Highlight { index: u64 }
     Open { index: u64 }
-    Shortcut { index: u64 }
+    Follow { target: echo.Ref }
     Language
     Search { text: str }
     SearchAndOpen { text: str }
@@ -101,8 +102,8 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
         .Search(text) => desk.reader.search(text),
         .Highlight(index) => { let _ = desk.reader.highlight(index) },
         .Open(index) => { let _ = desk.reader.enter(index) },
-        .Shortcut(index) => {
-            match desk.reader.follow(desk.book.shortcuts[index].target) {
+        .Follow(target) => {
+            match desk.reader.follow(target) {
                 .Ok(.Opened) | .Ok(.Choices) => (),
                 .Ok(.NoMatch) => { desk.message = "No linked lesson" },
                 .Err(error) => { desk.message = error.describe() },

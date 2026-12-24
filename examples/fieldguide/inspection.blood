@@ -1,0 +1,187 @@
+namespace fieldguide
+
+priv struct DetailLine { id: str, text: str }
+
+priv struct BlockCard {
+    state: u32
+    subject: echo.Ref
+    title: str
+    rows: Vec<DetailLine>
+}
+
+@derive(Copy, std.Json)
+priv struct InspectionStyle {
+    widget: echo.Widget = echo.Widget { visible: true, horizontal: .Center }
+    max_details: u64 = 3
+}
+
+// Decode only this feature's settings from the book. A bad optional setting
+// must not keep the rest of the guide from opening.
+@derive(std.Json)
+priv struct OverlaySettings { inspection: InspectionStyle = InspectionStyle {} }
+
+priv struct Lens {
+    style: InspectionStyle = InspectionStyle {}
+    slot: Option<u64> = .None
+    details: Option<echo.BlockDetails> = .None
+    card: Option<BlockCard> = .None
+    displayed: bool = false
+}
+
+priv fn prepare_lens(snapshot: echo.Snapshot) -> Result<Lens, str> {
+    match snapshot.block_details() {
+        .Ok(details) => .Ok(Lens { details: .Some(move details) }),
+        .Err(issue) => .Err(issue.describe()),
+    }
+}
+
+priv fn load_lens(mut data: Vec<u8>) -> Result<Lens, str> needs { marrow.Assets } {
+    let .Some(index) = read_asset("fieldguide:catalog.json", mut data) else { return .Err("Missing Echo catalog") }
+    match echo.Catalog.load(index, { name => read_asset(name, mut data) }) {
+        .Ok(catalog) => prepare_lens(echo.Catalog.publish(move catalog)),
+        .Err(issue) => .Err(issue.describe()),
+    }
+}
+
+// Use the engine's actual crosshair hit, not an approximate ray or a nearby
+// block. A missing section is distinct from air; neither has a tooltip.
+priv fn aimed_state() -> Option<u32> needs { marrow.WorldRead } {
+    let id = marrow.LOCAL_PLAYER_ID
+    let hit = marrow.WorldRead.player_vitals(id)?
+    if hit.target_kind != marrow.TARGET_BLOCK { return .None }
+    let dim = marrow.WorldRead.player_dim(id)
+    let out: [u32; 1] = [marrow.BLOCK_UNLOADED]
+    let count = marrow.WorldRead.get_blocks(dim, hit.target_bx, hit.target_by, hit.target_bz, 1, 1, 1, mut out)
+    if count != 1 || out[0] == 0 || out[0] == marrow.BLOCK_UNLOADED { return .None }
+    .Some(out[0])
+}
+
+priv fn registry_state(state: u32) -> Option<echo.BlockState> needs { marrow.WorldRead } {
+    let small: [u8; 256] = [0u8; 256]
+    let size = marrow.WorldRead.block_state_name(state, mut small)
+    if size <= 0 || size.to_u64() > echo.ASSET_LIMIT { return .None }
+    let n = size.to_u64()
+    let name = if n <= small.len() {
+        (try std.text.from_utf8_slice(small[0..n])).ok()?
+    } else {
+        let buffer = Vec.filled<u8>(n, 0)
+        if marrow.WorldRead.block_state_name(state, mut buffer.view_of_mut()) != size { return .None }
+        (try std.text.from_utf8_slice(buffer.view_of())).ok()?
+    }
+    echo.BlockState.parse(name)
+}
+
+// A readable fallback, not a guess at the publisher's localized display name.
+priv fn block_title(id: str) -> str {
+    let .Ok(colon) = try id.find(":") else { return id.clone() }
+    let text = std.bytes.of_str(id)
+    let initial = true
+    for i in colon + 1..text.len() {
+        let ch = text[i]
+        if ch == '_' || ch == '/' {
+            text[i] = ' '
+            initial = true
+        } else {
+            if initial && ch >= 'a' && ch <= 'z' { text[i] = ch - 32 }
+            initial = false
+        }
+    }
+    (try std.text.from_utf8_slice(text.view_of()[colon + 1..text.len()])).ok() ?? id.clone()
+}
+
+priv fn inspect_block(mut board: Dashboard, passive: bool) needs { marrow.Assets, marrow.Core, marrow.WorldRead } {
+    if board.lens.slot.is_none() {
+        let .Ok(slot) = meter(.Block) else { return }
+        let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+        board.lens = match load_lens(mut data) {
+            .Ok(lens) => move lens,
+            .Err(reason) => { marrow.Core.log(.Warn, reason); Lens {} },
+        }
+        match document<OverlaySettings>("fieldguide:book.json", mut data) {
+            .Ok(settings) => {
+                let scale = settings.inspection.widget.scale
+                if scale >= echo.MIN_WIDGET_SCALE && scale <= echo.MAX_WIDGET_SCALE {
+                    board.lens.style = settings.inspection
+                } else { marrow.Core.log(.Warn, "Invalid inspection scale; using default") }
+            },
+            .Err(reason) => marrow.Core.log(.Warn, reason),
+        }
+        slot.fallback = board.lens.style.widget
+        slot.text = "Aim at a block"
+        board.lens.slot = .Some(board.meters.len())
+        board.meters.push(move slot)
+        resolve_widgets(mut board)
+    }
+    board.lens.displayed = false
+    let .Some(i) = board.lens.slot else { return }
+    if !passive || !board.meters[i].widget.visible { board.lens.card = .None; return }
+    observe(mut board.lens)
+}
+
+// Capture the last displayed subject when opening the guide. Never follow
+// automatically, and never carry a target across a world or profile change.
+priv fn inspection_link(client: Client, reader: echo.Reader) -> Option<Shortcut> needs { marrow.Core } {
+    if client.paused { return .None }
+    let .Some(hud) = client.hud else { return .None }
+    let .Ok(board) = hud.data else { return .None }
+    if !board.lens.displayed { return .None }
+    let .Some(card) = board.lens.card else { return .None }
+    if hud.scope != current_scope() || !reader.snapshot().has_path(card.subject) { return .None }
+    .Some(Shortcut { label: "About: ${card.title}", target: card.subject.clone() })
+}
+
+priv fn observe(mut lens: Lens) needs { marrow.WorldRead } {
+    let .Some(state) = aimed_state() else { lens.card = .None; return }
+    if lens.card is .Some(current) && current.state == state { return }
+    let .Some(block) = registry_state(state) else { lens.card = .None; return }
+    lens.card = .Some(block_card(lens, state, block))
+}
+
+priv fn block_card(lens: Lens, state: u32, block: echo.BlockState) -> BlockCard {
+    let subject = block.subject().to_owned()
+    let title = block_title(subject.id)
+    let rows = Vec.new<DetailLine>()
+    if lens.style.max_details > 0 && lens.details is .Some(index) {
+        index.visit(block, { source, label, value =>
+            rows.push(DetailLine { id: "detail.${source.id}", text: "$label: $value" })
+            if rows.len() >= lens.style.max_details { .Stop } else { .Continue }
+        })
+    }
+    BlockCard { state, subject: move subject, title: move title, rows: move rows }
+}
+
+priv fn draw_card(card: BlockCard, widget: echo.Widget, safe: echo.Insets, mut occupied: Vec<echo.Bounds>) -> bool needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
+    let scale = widget.scale.to_f32() / 100.0f32
+    // Fit the identity first. Only measure and draw whole rows that can fit.
+    let room = echo.Panel {
+        width: 128.0f32, height: 36.0f32 + card.rows.len().to_f32() * 13.0f32,
+        min_width: 88.0f32, min_height: 36.0f32
+    }
+    let .Some(space) = widget.place(sw, sh, room, safe) else { return false }
+    let extra = std.num.max(0.0f32, space.h / scale - room.min_height)
+    let count = std.num.min(card.rows.len(), std.f32.floor(extra / 13.0f32).to_u64())
+    let w = std.num.max(width(card.title), width(card.subject.id))
+    let rows = card.rows.view_of()[0..count]
+    for row in rows { w = std.num.max(w, width(row.text)) }
+    let panel = echo.Panel {
+        width: std.num.max(room.width, w + 20.0f32), height: room.min_height + count.to_f32() * 13.0f32,
+        ..room
+    }
+    let .Some(r) = widget.place(sw, sh, panel, safe, occupied.view_of()) else { return false }
+    occupied.push(r)
+    let h = r.h - 3.0f32 * scale
+    fill(r.x, r.y, r.w, h, 0x101D29EDu32)
+    fill(r.x, r.y, 2.0f32 * scale, h, MINT)
+    let x = r.x + 9.0f32 * scale
+    marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, h))
+    marrow.Ui.glyph_run("inspect.title", card.title, x, r.y + 6.0f32 * scale, 0, scale, MINT, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.glyph_run("inspect.id", card.subject.id, x, r.y + 18.0f32 * scale, 0, scale, MUTED, marrow.GLYPH_FLAG_SHADOW)
+    let y = r.y + 31.0f32 * scale
+    for row in rows {
+        marrow.Ui.glyph_run(row.id, row.text, x, y, 0, scale, INK, marrow.GLYPH_FLAG_SHADOW)
+        y += 13.0f32 * scale
+    }
+    marrow.Ui.pop_clip()
+    true
+}

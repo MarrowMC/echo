@@ -57,28 +57,39 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
     if !desk.book.shortcuts.is_empty() { label("links", "Quick links", x + 9.0f32, links, GOLD) }
     for i in 0..desk.book.shortcuts.len() {
         if button("shortcut.$i", desk.book.shortcuts[i].label, x + 7.0f32, links + 13.0f32 + i.to_f32() * 24.0f32, nav - 14.0f32, false) {
-            choice = .Shortcut(i)
+            choice = .Follow(desk.book.shortcuts[i].target.clone())
         }
     }
     let px = x + nav + 12.0f32
     let pw = w - nav - 16.0f32
+    let inset = 0.0f32
+    if desk.inspected is .Some(link) && !desk.reader.can_back() {
+        let text = if width(link.label) <= pw - 10.0f32 { link.label.clone() } else { "About block" }
+        if button("inspect_page", text, px, y + 3.0f32, pw, false) { return .Follow(link.target.clone()) }
+        inset = 27.0f32
+    }
+    if preview(mut desk, cursor, px, y + inset, pw, h - inset) { return .Open(cursor) }
+    move choice
+}
+
+priv fn preview(mut desk: Desk, cursor: u64, px: f32, y: f32, pw: f32, h: f32) -> bool needs { marrow.Ui } {
     if !desk.message.is_empty() {
         lines(mut desk.paragraph, "message", desk.message, px, y + 18.0f32, pw, h - 26.0f32, GOLD)
     } else if desk.reader.result(cursor) is .Some(page) {
         clipped("preview", page.title, px, y + 8.0f32, pw, GOLD)
-        let show_picture = !page.frames.is_empty() && (h >= 192.0f32 || pw >= 204.0f32)
+        let show_picture = !page.frames.is_empty() && (h >= 192.0f32 || (pw >= 204.0f32 && h >= 154.0f32))
         if show_picture {
             picture(desk.art, page.frames[0].visual, px, y + 24.0f32, pw)
         }
         let py = if show_picture { y + 115.0f32 } else { y + 30.0f32 }
         lines(mut desk.paragraph, "summary", page.summary, px, py, pw, y + h - 28.0f32 - py, INK)
         let open = if page.frames.is_empty() { "Read article" } else { "Open lesson" }
-        if button("open", open, px, y + h - 23.0f32, pw, true) { choice = .Open(cursor) }
+        return button("open", open, px, y + h - 23.0f32, pw, true)
     } else {
         label("empty", "No lessons found", px, y + 18.0f32, GOLD)
         lines(mut desk.paragraph, "advice", "Try a different term or clear the search.", px, y + 38.0f32, pw, h - 66.0f32, MUTED)
     }
-    choice
+    false
 }
 
 priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {

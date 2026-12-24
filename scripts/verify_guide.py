@@ -138,7 +138,7 @@ def layout(run: Run, progress: str | None = None) -> None:
     run.shot("hud")
 
 
-def projects(first: Run, again: Run, extended: bool) -> None:
+def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -> None:
     empty = "Open a lesson and press F6 to pin it."
     note = "Keep the east pier lit"
     first.click("projects")
@@ -173,6 +173,11 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     again.steps.append({"type": "tree"})
     again.expect("Frame time", "Timer", "Materials", progress)
     again.shot("hud-restored")
+    if inspect:
+        again.key("H", until="hud_apply")
+        again.click("widget.3")
+        again.expect("Block info", "125%", "Hide")
+        again.click("hud_cancel")
     again.key("G", until="search")
     again.key(295, until="note")  # F6
     again.expect(
@@ -310,8 +315,81 @@ def lessons(r: Run) -> None:
     r.expect("voyage:channel#jetty")
 
 
-def scenario(extended: bool, persistent: bool, mc: str) -> dict:
+def inspection(run: Run, extended: bool, persistent: bool) -> None:
+    # Only the driver sets up the disposable world. The mod gets no commands,
+    # positions or expected state through its configuration.
+    def command(text: str, frames: int = 0) -> None:
+        run.steps.append({"type": "cmd", "text": "/" + text})
+        if frames:
+            run.steps.extend([{"type": "wait", "frames": frames}, {"type": "tree"}])
+
+    def absent(prefix: str) -> None:
+        run.steps.append(
+            {"type": "tree_absent", "id_prefix": "mod:fieldguide/" + prefix}
+        )
+
+    command("forceload add 8 8", 50)
+    command("fill 4 78 3 12 78 11 minecraft:stone")
+    command("setblock 8 80 8 minecraft:redstone_lamp")
+    command("tp @p 8.5 79 5.5 0 0", 140)
+    run.expect("Redstone Lamp", "minecraft:redstone_lamp", "Light: Off")
+    if extended:
+        run.expect("Tip: Try a lever")
+    else:
+        absent("detail.keeper:")
+    run.shot("inspection-off")
+    command("setblock 9 80 8 minecraft:redstone_block", 50)
+    run.expect("Redstone Lamp", "Light: On")
+    run.shot("inspection-on")
+    run.key("G", until="inspect_page")
+    absent("inspect.")
+    run.expect("About: Redstone Lamp")
+    run.shot("inspection-guide")
+    run.click("inspect_page")
+    if extended:
+        run.expect("Related pages", "2 results", "Lamp wiring", "Harbor signal")
+        run.shot("inspection-choices")
+        run.click("result.1")
+    run.expect("harbor:signal#test", "Step 1 / 3")
+    run.shot("inspection-lesson")
+    run.key("Escape", until="inspect.title")
+    slot = "widget.3" if persistent else "widget.2"
+    run.key("H", until="hud_apply")
+    absent("inspect.")
+    run.click(slot)
+    run.expect("Block info", "Hide")
+    run.click("hud_toggle")
+    run.click("hud_apply")
+    absent("inspect.")
+    absent("detail.")
+    run.key("H", until="hud_apply")
+    run.click(slot)
+    run.expect("Show")
+    run.click("hud_toggle")
+    run.click("anchor.0")
+    run.click("hud_grow")
+    run.expect("125%")
+    run.shot("inspection-layout")
+    run.key("Enter", until="inspect.title")
+    run.expect("Light: On")
+    run.shot("inspection-moved")
+    command("setblock 8 80 8 minecraft:stone", 40)
+    run.expect("Stone", "minecraft:stone")
+    absent("detail.")
+    run.shot("inspection-stone")
+    command("tp @p 8.5 79 5.5 0 -65", 35)
+    absent("inspect.")
+    absent("detail.")
+    run.shot("inspection-clear")
+    command("forceload remove 8 8")
+
+
+def scenario(
+    extended: bool, persistent: bool, mc: str, *, inspect: bool = False
+) -> dict:
     first = Run()
+    if inspect:
+        inspection(first, extended, persistent)
     first.key("G", until="search")
     game = {
         "version": 1,
@@ -324,7 +402,7 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     }
     if persistent:
         again = Run()
-        projects(first, again, extended)
+        projects(first, again, extended, inspect=inspect)
         game["relaunch"] = {
             "reuse_game_dir": True,
             "expected_msav_files": ["saves/guide/data/marrow/fieldguide.msav"],
@@ -355,32 +433,50 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     return game
 
 
-def stage_guide(mods: Path, persistent: bool) -> Path:
-    """One source tree. Only the host hook signature and its capability grant differ."""
+def stage_guide(mods: Path, persistent: bool, *, inspect: bool = False) -> Path:
+    """Select one Blood entry point. The default has no world or save access."""
     copy_sources(ROOT / "packages/echo", mods / "echo")
     client = copy_sources(ROOT / "examples/fieldguide", mods / "fieldguide")
-    if persistent:
+    if persistent or inspect:
+        if inspect:
+            entry = "inspect_saved_entry" if persistent else "inspection_entry"
+        else:
+            entry = "world_entry"
+        grants = [".Hud", ".Input"]
+        if persistent:
+            grants.append(".Save")
+        if inspect:
+            grants.append(".WorldRead")
         for name, before, after in (
-            ("package.blood", "world_entry.blood", "session_entry.blood"),
-            ("marrow.blood", ".Hud, .Input]", ".Hud, .Input, .Save]"),
+            ("package.blood", f"/{entry}.blood", "/session_entry.blood"),
+            ("marrow.blood", ".Hud, .Input]", ", ".join(grants) + "]"),
         ):
             path = client / name
             text = path.read_text(encoding="utf-8")
             if text.count(before) != 1:
-                raise ValueError(f"Unexpected storage binding in {name}")
+                raise ValueError(f"Unexpected guide binding in {name}")
             path.write_text(text.replace(before, after), encoding="utf-8")
     return client
 
 
 def verify(
-    runtime: Runtime, work: Path, mode: str, extended: bool, persistent: bool
+    runtime: Runtime,
+    work: Path,
+    mode: str,
+    extended: bool,
+    persistent: bool,
+    *,
+    inspect: bool = False,
 ) -> None:
     work.mkdir(parents=True, exist_ok=False)
-    client = stage_guide(work / "mods", persistent)
+    client = stage_guide(work / "mods", persistent, inspect=inspect)
     check_consumer(runtime, client)
     content = ROOT / "examples/content"
-    if extended:
+    if extended or inspect:
         content = copy_sources(content, work / "content")
+    if inspect:
+        copy_sources(ROOT / "tests/addons/meter", content / "meter")
+    if extended:
         copy_sources(ROOT / "tests/addons/keeper", content / "keeper")
     index = work / "index.json"
     lessons = work / "lessons.json"
@@ -412,9 +508,13 @@ def verify(
     caps = {"Input", "Hud", "Assets"}
     if persistent:
         caps.add("Save")
+    if inspect:
+        caps.add("WorldRead")
     pack = fuse(runtime, work, "guide", expected_assets, grants={"fieldguide": caps})
     if mode != "pack":
-        path = prepare(runtime, work, scenario(extended, persistent, runtime.mc))
+        path = prepare(
+            runtime, work, scenario(extended, persistent, runtime.mc, inspect=inspect)
+        )
         if mode == "live":
             drive(runtime, work, pack, path)
 
@@ -423,6 +523,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     run_modes(parser)
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="enable read-only crosshair details and exercise the block tooltip",
+    )
     parser.add_argument(
         "--extended",
         action="store_true",
@@ -442,4 +547,5 @@ if __name__ == "__main__":
             args.mode,
             args.extended,
             args.persistent,
+            inspect=args.inspect,
         )
