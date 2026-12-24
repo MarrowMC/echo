@@ -21,6 +21,7 @@ priv struct Declaration {
     key: Ref
     target: Option<Ref>
     recipe: Option<RecipeData> = .None
+    payload: Option<std.json.Value> = .None
 }
 
 /// Bound the initial, in-memory catalog. Hosts must also cap reads before allocating.
@@ -66,11 +67,21 @@ pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Iss
                 return .Err(.WrongPublisher { asset: name.clone(), id: entry.key.id.clone() })
             }
             let id = entry.key.id.clone()
-            if entry.recipe is .Some(data) {
+            let origin = Origin { asset: name.clone(), index: i }
+            if entry.payload is .Some(data) {
+                if entry.recipe.is_none() && entry.target is .Some(parent) {
+                    c.add_payload(entry.key, parent, data)?
+                } else {
+                    return .Err(.InvalidExtension {
+                        id: move id, origin: .Some(move origin),
+                        reason: "payload requires a target and cannot also define a recipe"
+                    })
+                }
+            } else if entry.recipe is .Some(data) {
                 let .Some(anchor) = entry.target else { return .Err(.InvalidRecipe(move id)) }
                 register_recipe(mut c, anchor, Recipe { key: move entry.key, name: move data.name, materials: move data.materials })?
             } else { c.add(entry.key, entry.target)? }
-            c.origins.insert(move id, Origin { asset: name.clone(), index: i })
+            c.origins.insert(move id, move origin)
             i += 1
         }
     }

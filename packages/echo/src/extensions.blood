@@ -1,0 +1,65 @@
+namespace echo
+
+/// Implement in the consuming mod. The type chooses the exact kind and version;
+/// publishers supply data, never executable code. All game effects stay with the caller.
+pub trait Extension<Input, Decision, View> {
+    fn contract() -> (str, u32)
+    fn validate(definition: Self, target: Ref) -> Result<(), str>
+    fn evaluate(definition: Self, input: Input) -> Decision
+    fn present(definition: Self, decision: Decision) -> View
+}
+
+/// Add an ordinary typed edge with an application-defined JSON payload.
+/// Validate its shape and semantics when the consumer binds that contract.
+pub fn Catalog.add_payload<T: std.Json>(mut c: Catalog, key: Ref, target: Ref, payload: T) -> Result<(), Issue> {
+    let data = std.json.encode(payload)
+    if data.len() > ASSET_LIMIT { return .Err(.TooLarge(key.id.clone())) }
+    c.add(key, .Some(target.clone()))?
+    c.payloads.insert(key.id.clone(), move data)
+    .Ok(())
+}
+
+/// An owned, validated selection from one snapshot. Keep it in a Session
+/// for live replacement. It cannot see future catalogs or silently rebind.
+pub struct Binding<T, Input, Decision, View> {
+    priv key: Ref
+    priv target: Ref
+    priv definition: T
+}
+
+/// Select a direct offer before decoding any payload. No choice requires
+/// exactly one compatible offer. A bad selection never falls back to another.
+pub fn Snapshot.bind<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapshot, target: Ref, choice: Option<str> = .None) -> Result<Binding<T, I, D, V>, Issue> {
+    let (kind, version) = Extension.contract<T>()
+    let key = s.data.select_view(target, kind, version, choice)?
+    let .Some(data) = s.data.payloads.get_view(key.id) else {
+        return .Err(binding_error(s, key, "missing extension payload"))
+    }
+    let .Ok(definition) = try std.json.decode<T>(data) else {
+        return .Err(binding_error(s, key, "invalid payload for $kind@$version"))
+    }
+    if definition.validate(target) is .Err(reason) {
+        return .Err(binding_error(s, key, move reason))
+    }
+    .Ok(Binding { key: key.to_owned(), target: target.clone(), definition: move definition })
+}
+
+priv fn binding_error(s: Snapshot, key: Ref, move reason: str) -> Issue {
+    .InvalidExtension { id: key.id.clone(), origin: s.data.origins.lookup(key.id), reason: move reason }
+}
+
+/// Exact contribution chosen by this binding.
+pub fn Binding.key<T, I, D, V>(b: Binding<T, I, D, V>) -> view Ref { b.key }
+
+/// Exact subject to which this contribution was attached.
+pub fn Binding.target<T, I, D, V>(b: Binding<T, I, D, V>) -> view Ref { b.target }
+
+/// Evaluate a sample without parsing assets, resolving names or drawing a UI.
+pub fn Binding.evaluate<T: Extension<I, D, V>, I, D, V>(b: Binding<T, I, D, V>, input: I) -> D {
+    b.definition.evaluate(input)
+}
+
+/// Produce a consumer-defined view model, independently of the host renderer.
+pub fn Binding.present<T: Extension<I, D, V>, I, D, V>(b: Binding<T, I, D, V>, decision: D) -> V {
+    b.definition.present(decision)
+}

@@ -61,6 +61,7 @@ pub fn Ref.valid(r: Ref) -> bool {
 pub enum Issue {
     Invalid { id: str }
     InvalidRecipe { id: str }
+    InvalidExtension { id: str, origin: Option<Origin>, reason: str }
     UnsupportedFormat { version: u32 }
     Malformed { asset: str }
     Unreadable { asset: str }
@@ -79,6 +80,8 @@ pub struct Catalog {
     priv incoming: Map<Ref, Vec<Ref>>
     priv origins: Map<str, Origin>
     priv recipes: Map<Ref, Vec<Recipe>>
+    // Only payload-bearing declarations pay for data. IDs are unique within this catalog.
+    priv payloads: Map<str, str>
     // Empty in drafts. Published entries point into Snapshot.order; zero means disconnected.
     priv child_starts: Vec<u64> = []
 }
@@ -89,6 +92,7 @@ pub fn Catalog.new() -> Catalog {
         incoming: Map.new<Ref, Vec<Ref>>()
         origins: Map.new<str, Origin>()
         recipes: Map.new<Ref, Vec<Recipe>>()
+        payloads: Map.new<str, str>()
     }
 }
 

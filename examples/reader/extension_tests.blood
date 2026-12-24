@@ -1,0 +1,130 @@
+namespace reader
+
+@derive(Copy, std.Json)
+priv struct KilnAlarm {
+    limit: u32
+    lamp: u32
+}
+
+@derive(Copy)
+priv struct KilnSample {
+    degrees: u32
+}
+
+@derive(Copy)
+priv enum KilnDecision {
+    Safe
+    Overheat
+}
+
+@derive(Copy)
+priv struct KilnPanel {
+    lit: u32
+}
+
+impl echo.Extension<KilnSample, KilnDecision, KilnPanel> for KilnAlarm {
+    fn contract() -> (str, u32) { ("gauges:alarm", 1) }
+
+    fn validate(record: KilnAlarm, target: echo.Ref) -> Result<(), str> {
+        if target.kind != "works:kiln" || target.version != 1 { return .Err("expected a kiln") }
+        if record.limit == 0 { return .Err("expected a positive limit") }
+        .Ok(())
+    }
+
+    fn evaluate(record: KilnAlarm, input: KilnSample) -> KilnDecision {
+        if input.degrees >= record.limit { .Overheat } else { .Safe }
+    }
+
+    fn present(record: KilnAlarm, decision: KilnDecision) -> KilnPanel {
+        KilnPanel { lit: if decision is .Overheat { record.lamp } else { 0 } }
+    }
+}
+
+priv fn kiln_target() -> echo.Ref {
+    echo.Ref { id: "works:oven", kind: "works:kiln", version: 1 }
+}
+
+priv fn kiln_key(id: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: "gauges:alarm", version: 1 }
+}
+
+test "a typed contribution binds once and drives the kiln panel without allocations" {
+    let catalog = echo.Catalog.new()
+    let target = kiln_target()
+    let key = kiln_key("gauges:high_temperature_warning")
+    assert catalog.add(target, .None).is_ok()
+    assert catalog.add_payload(key, target, KilnAlarm { limit: 500, lamp: 7 }).is_ok()
+    let snapshot = echo.Catalog.publish(move catalog)
+    let .Ok(alarm) = snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .None) else {
+        assert false; return
+    }
+    assert alarm.key() == key && alarm.target() == target
+    let before = std.perf.heap_allocs()
+    for i in 0u32..1000u32 {
+        let decision = alarm.evaluate(KilnSample { degrees: i })
+        let panel = alarm.present(decision)
+        if i < 500 { assert panel.lit == 0 } else { assert panel.lit == 7 }
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "binding selects a direct exact contract before checking the chosen payload" {
+    let catalog = echo.Catalog.new()
+    let target = kiln_target()
+    let good = kiln_key("gauges:good")
+    let bare = kiln_key("gauges:bare")
+    let nested = kiln_key("gauges:child")
+    let newer = echo.Ref { version: 2, ..kiln_key("gauges:newer") }
+    let config = KilnAlarm { limit: 300, lamp: 5 }
+    assert catalog.add(target, .None).is_ok()
+    assert catalog.add_payload(good, target, config).is_ok()
+    assert catalog.add(bare, .Some(target.clone())).is_ok()
+    assert catalog.add_payload(nested, good, config).is_ok()
+    assert catalog.add_payload(newer, target, config).is_ok()
+    let snapshot = echo.Catalog.publish(move catalog)
+    let .Err(.Ambiguous { candidates, .. }) = snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .None) else { assert false; return }
+    assert std.text.join(candidates, ",") == "gauges:bare,gauges:good"
+    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(good.id.clone())) is .Ok(b) && b.key() == good
+    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(bare.id.clone())) is .Err(.InvalidExtension { .. })
+    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(nested.id.clone())) is .Err(.Unavailable { .. })
+    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(newer.id.clone())) is .Err(.Unavailable { .. })
+}
+
+priv const KILN_SOURCE: str = """
+[{"key":{"id":"gauges:warning","kind":"gauges:alarm","version":1},
+  "target":{"id":"works:oven","kind":"works:kiln","version":1},
+  "payload":{"limit":500,"lamp":7}}]
+"""
+
+priv fn kiln_load(source: str) -> Result<echo.Catalog, echo.Issue> {
+    let index = echo.index_json([kiln_target()], ["gauges:alarms.json"])
+    echo.Catalog.load(index, { _ => .Some(source.clone()) })
+}
+
+priv fn kiln_bind(snapshot: echo.Snapshot) -> Result<echo.Binding<KilnAlarm, KilnSample, KilnDecision, KilnPanel>, echo.Issue> {
+    snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(kiln_target(), .None)
+}
+
+test "source ownership is checked at load but payload shape belongs to the extension" {
+    assert kiln_load(KILN_SOURCE.replace("gauges:warning", "other:warning")) is .Err(.WrongPublisher { .. })
+    let .Ok(draft) = kiln_load(KILN_SOURCE.replace("500", "false")) else { assert false; return }
+    assert echo.Catalog.prepare(move draft, kiln_bind) is .Err(.InvalidExtension { .. })
+}
+
+test "a rejected kiln config preserves the binding and a late candidate cannot undo replacement" {
+    let .Ok(first) = kiln_load(KILN_SOURCE) else { assert false; return }
+    let .Ok(initial) = echo.Catalog.prepare(move first, kiln_bind) else { assert false; return }
+    let active = echo.Session.new(move initial)
+    let old = active.revision()
+    let sample = KilnSample { degrees: 450 }
+    let .Ok(bad) = kiln_load(KILN_SOURCE.replace("500", "0")) else { assert false; return }
+    assert echo.Catalog.prepare(move bad, kiln_bind) is .Err(.InvalidExtension { .. })
+    assert active.revision() == old && active.state().evaluate(sample) is .Safe
+    let .Ok(slow) = kiln_load(KILN_SOURCE) else { assert false; return }
+    let .Ok(late) = echo.Catalog.prepare(move slow, kiln_bind) else { assert false; return }
+    let .Ok(fresh) = kiln_load(KILN_SOURCE.replace("500", "400")) else { assert false; return }
+    let .Ok(next) = echo.Catalog.prepare(move fresh, kiln_bind) else { assert false; return }
+    let .Ok(now) = active.replace(old, move next) else { assert false; return }
+    assert now != old && active.replace(old, move late) is .Err(.Stale)
+    assert active.revision() == now && active.state().evaluate(sample) is .Overheat
+}
