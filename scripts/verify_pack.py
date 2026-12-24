@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from versions import ROOT, Runtime, arguments, write_lock
+from versions import POLICY, ROOT, Runtime, arguments, write_lock
 
 CASES = (
     "baseline",
@@ -21,6 +21,8 @@ CASES = (
     "mismatch",
     "reload",
 )
+# Stress fixtures run only by explicit request. Never add them to the default matrix.
+INTERNAL_CASES = ("wayfinder",)
 
 
 def replace_label(scenario: dict, prefix: str, expected: str) -> None:
@@ -30,7 +32,7 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
     node["label"] = expected
 
 
-def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
+def copy_sources(source: Path, target: Path) -> Path:
     """Stage only authored Blood and JSON, never local caches, links or saves."""
 
     if target.resolve().is_relative_to(source.resolve()):
@@ -48,10 +50,10 @@ def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
             )
         }
 
-    return shutil.copytree(source, target, ignore=skip, dirs_exist_ok=overlay)
+    return shutil.copytree(source, target, ignore=skip)
 
 
-def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
+def check_consumer(runtime: Runtime, source: Path) -> None:
     """Build and test an out-of-tree consumer against the distributed SDK."""
     with tempfile.TemporaryDirectory(prefix="echo-sdk-") as directory:
         root = Path(directory) / "sdk"
@@ -59,11 +61,11 @@ def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
             [runtime.cli, "sdk", "install", "--from", runtime.sdk, "--dest", root],
             check=True,
         )
-        client = Path("examples") / source.name
+        # Manifest exclusions use workspace-relative paths, even for staged sources.
+        folder = "tests" if source.name in INTERNAL_CASES else "examples"
+        client = Path(folder) / source.name
         copy_sources(source, root / client)
-        for library in libraries:
-            package = Path("packages") / library
-            copy_sources(ROOT / package, root / package)
+        copy_sources(ROOT / "packages/echo", root / "packages/echo")
         members = sorted(
             file.parent.relative_to(root).as_posix()
             for file in root.rglob("package.blood")
@@ -75,6 +77,32 @@ def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
         subprocess.run(["blood", "lint", client], cwd=root, check=True)
 
 
+def world_ready() -> list[dict]:
+    return [
+        {
+            "method": "POST",
+            "path": "/wait",
+            "body": {"splash_done": True, "timeout_ms": 90000},
+        },
+        {
+            "method": "POST",
+            "path": "/wait",
+            "body": {
+                "state_eq": {"field": "in_world", "value": True},
+                "timeout_ms": 90000,
+            },
+        },
+    ]
+
+
+def health() -> list[dict]:
+    return [
+        {"type": "state_eq", "field": "in_world", "value": True},
+        {"type": "state_eq", "field": "trap_count", "value": 0},
+        {"type": "state_eq", "field": "quarantined_count", "value": 0},
+    ]
+
+
 def text_node(label: str) -> dict:
     return {"type": "tree_has", "role": "Text", "nonzero_bounds": True, "label": label}
 
@@ -82,7 +110,7 @@ def text_node(label: str) -> dict:
 def with_tides(scenario: dict) -> None:
     replace_label(scenario, "voyage:", "voyage:channel  /  3 contributions")
     replace_label(
-        scenario, "Echo  /", "Echo  /  Extension explorer    5 paths    0 issues"
+        scenario, "Echo  /", "Echo  /  Extension explorer    7 paths    0 issues"
     )
     scenario["assertions"].append(
         text_node("tides:call / voyage:channel#jetty / voyage:channel")
@@ -91,16 +119,27 @@ def with_tides(scenario: dict) -> None:
 
 def without_bell(scenario: dict) -> None:
     replace_label(scenario, "access:pulse /", "access:pulse / missing bells:ready")
-    replace_label(scenario, "minecraft:", "minecraft:redstone_lamp  /  4 contributions")
+    replace_label(scenario, "minecraft:", "minecraft:redstone_lamp  /  6 contributions")
     replace_label(
-        scenario, "Echo  /", "Echo  /  Extension explorer    3 paths    1 issue"
+        scenario, "Echo  /", "Echo  /  Extension explorer    5 paths    1 issue"
     )
 
 
-def stage_reloads(assets: Path, index: dict) -> None:
-    inspector = assets / "inspector"
-    copy_sources(ROOT / "tests/addons/tides", assets / "tides")
-    (inspector / "invalid.json").write_text("[")
+def checked_index(data: bytes) -> bytes:
+    if len(data) > 64 * 1024:
+        raise ValueError(f"Index exceeds 64 KiB ({len(data)} bytes)")
+    return data
+
+
+def with_sources(index: dict, sources: list[str]) -> bytes:
+    text = json.dumps(
+        {**index, "sources": sources}, ensure_ascii=False, separators=(",", ":")
+    )
+    return checked_index(text.encode("utf-8"))
+
+
+def reload_indexes(index: dict) -> dict[str, bytes]:
+    files = {"invalid.json": b"["}
     original = index["sources"]
     for name, sources in [
         ("tides", [*original, "tides:call.json"]),
@@ -108,9 +147,8 @@ def stage_reloads(assets: Path, index: dict) -> None:
         ("incomplete", [s for s in original if s != "voyage:channel.json"]),
         ("quiet", [s for s in original if s != "bells:cue.json"]),
     ]:
-        (inspector / f"{name}.json").write_text(
-            json.dumps({**index, "sources": sources})
-        )
+        files[f"{name}.json"] = with_sources(index, sources)
+    return files
 
 
 def reload_steps(scenario: dict) -> None:
@@ -149,14 +187,33 @@ def reload_steps(scenario: dict) -> None:
     # The scenario's original assertions run after the final restoration.
 
 
+def consumer_source(case: str) -> Path:
+    if case in INTERNAL_CASES:
+        return ROOT / "tests" / case
+    return ROOT / "examples/inspector"
+
+
 def stage(work: Path, case: str, indexer: Path) -> None:
     mods = work / "mods"
     copy_sources(ROOT / "packages/echo", mods / "echo")
-    copy_sources(ROOT / "examples/inspector", mods / "inspector")
-    assets = mods / "inspector/assets"
-    content = copy_sources(ROOT / "examples/content", work / "content")
+    source = consumer_source(case)
+    owner = source.name
+    client = copy_sources(source, mods / owner)
+    assets = client / "assets"
+    content = work / "content"
+    if case == "wayfinder":
+        # Only the external waypoint and its two publishers. No guide or inspector.
+        copy_sources(ROOT / "examples/content/voyage", content / "voyage")
+        for publisher in ("pilots", "ferries"):
+            copy_sources(ROOT / "tests/addons" / publisher, content / publisher)
+        subjects = work / "subjects.json"
+        subjects.write_bytes(b"[]")
+        (assets / owner).mkdir(parents=True)
+    else:
+        copy_sources(ROOT / "examples/content", content)
+        subjects = ROOT / "examples/subjects.json"
     index_file = work / "index.json"
-    command = [indexer, ROOT / "examples/subjects.json", content, index_file]
+    command = [indexer, subjects, content, index_file]
     if case in ("reordered", "missing", "restored"):
         guide = content / "harbor/lesson.json"
         entries = json.loads(guide.read_text())
@@ -167,7 +224,7 @@ def stage(work: Path, case: str, indexer: Path) -> None:
         if case == "restored":
             # Observe the gap before restoring, then refresh the same index.
             subprocess.run(command, check=True)
-            if "bells:cue.json" in json.loads(index_file.read_text())["sources"]:
+            if "bells:cue.json" in json.loads(index_file.read_bytes())["sources"]:
                 raise RuntimeError("The removed cue survived reindexing")
             shutil.copyfile(ROOT / "examples/content/bells/cue.json", bell)
     if case == "extended":
@@ -180,16 +237,84 @@ def stage(work: Path, case: str, indexer: Path) -> None:
         pulse.write_text(json.dumps(data))
 
     subprocess.run(command, check=True)
-    index = json.loads(index_file.read_text())
-    if case == "reordered":
-        # Exercise the runtime independently of the importer's canonical ordering.
-        index["sources"].reverse()
-    stage_index(content, assets, "inspector", "catalog.json", index)
-    if case == "reload":
-        stage_reloads(assets, index)
+    stage_indexes(content, assets, owner, index_file.read_bytes(), case=case)
+
+
+def wayfinder_scenario(mc: str) -> dict:
+    steps = world_ready()
+
+    def observe(action: dict, shot: str, *labels: str) -> None:
+        steps.extend([action, {"type": "wait", "frames": 45}, {"type": "tree"}])
+        steps.extend(text_node(label) for label in labels)
+        steps.append(
+            {
+                "type": "screenshot",
+                "stage": "final",
+                "save": f"{shot}.png",
+                "non_blank": True,
+            }
+        )
+
+    def dock(value: str, *labels: str) -> None:
+        observe(
+            {"type": "config", "key": "wayfinder.placement", "value": value},
+            value,
+            *labels,
+        )
+
+    # Only the driver can move the player. Exercise both horizontal axes.
+    observe(
+        {"type": "cmd", "text": "/tp @p 0.5 80 0.5"},
+        "approach",
+        "East Pier",
+        "Head east",
+    )
+    dock("right", "East Pier", "Head east")
+    observe(
+        {"type": "cmd", "text": "/tp @p 24.5 80 12.5"},
+        "north",
+        "East Pier",
+        "Head north",
+    )
+    observe(
+        {"type": "cmd", "text": "/tp @p 24.5 80 0.5"}, "arrival", "East Pier", "Arrived"
+    )
+    dock("above_bar", "East Pier", "Arrived")
+    for marker, shot, labels in [
+        (
+            "ferries:closed",
+            "rejected",
+            ["East Pier", "Arrived", "Radius must be 1-128", "Previous marker kept"],
+        ),
+        ("ferries:west", "alternate", ["West Landing", "Head west"]),
+    ]:
+        observe(
+            {"type": "config", "key": "wayfinder.marker", "value": marker},
+            shot,
+            *labels,
+        )
+    observe(
+        {"type": "cmd", "text": "/tp @p -23.5 80 0.5"},
+        "landed",
+        "West Landing",
+        "Arrived",
+    )
+    dock("hidden")
+    dock("left", "West Landing", "Arrived")
+    return {
+        "version": 1,
+        "id": "echo_wayfinder",
+        "mc_versions": [mc],
+        "timeout_ms": 90000,
+        "world": {"name": "wayfinder", "preset": "superflat"},
+        "steps": steps,
+        "assertions": health(),
+    }
 
 
 def scenario_for(case: str, mc: str) -> dict:
+    if case == "wayfinder":
+        return wayfinder_scenario(mc)
     scenario = json.loads((ROOT / "tests/harbor.json").read_text())
     scenario["mc_versions"] = [mc]
     if case == "missing":
@@ -200,7 +325,7 @@ def scenario_for(case: str, mc: str) -> dict:
         reload_steps(scenario)
     elif case == "mismatch":
         replace_label(
-            scenario, "minecraft:", "minecraft:redstone_lamp  /  5 contributions"
+            scenario, "minecraft:", "minecraft:redstone_lamp  /  7 contributions"
         )
         replace_label(
             scenario, "access:pulse /", "access:pulse / incompatible bells:ready"
@@ -211,23 +336,67 @@ def scenario_for(case: str, mc: str) -> dict:
             )
         )
         replace_label(
-            scenario, "Echo  /", "Echo  /  Extension explorer    4 paths    1 issue"
+            scenario, "Echo  /", "Echo  /  Extension explorer    6 paths    1 issue"
         )
 
     return scenario
 
 
-def stage_index(
-    content: Path, assets: Path, owner: str, filename: str, index: dict
-) -> None:
-    for name in index["sources"]:
+def stage_indexes(
+    content: Path,
+    assets: Path,
+    owner: str,
+    catalog: bytes,
+    *,
+    lessons: bytes | None = None,
+    case: str = "baseline",
+) -> int:
+    """Keep the publisher's bytes unless the scenario deliberately changes sources."""
+    index = json.loads(checked_index(catalog))
+    sources = index["sources"]
+    files = {"catalog.json": catalog}
+    if lessons is not None:
+        files["lessons.json"] = checked_index(lessons)
+        sources = [*sources, *json.loads(lessons)["sources"]]
+    if case == "reordered":
+        files["catalog.json"] = with_sources(index, index["sources"][::-1])
+    elif case == "reload":
+        files.update(reload_indexes(index))
+
+    # Check the entire batch before staging any assets.
+    for filename in files:
+        path = assets / owner / filename
+        if os.path.lexists(path):
+            raise FileExistsError(path)
+
+    copies = {}
+    for name in sources:
         namespace, source = name.split(":")
-        destination = assets / namespace / source
-        if namespace == owner or destination.exists():
+        relative = Path(namespace) / source
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or not relative.parts
+            or relative.parts[0] != namespace
+        ):
+            raise ValueError(f"Invalid source {name}")
+        destination = assets / relative
+        if namespace == owner or destination in copies or os.path.lexists(destination):
             raise ValueError(f"Source {name} conflicts with {owner} assets")
+        if not (content / relative).is_file():
+            raise FileNotFoundError(content / relative)
+        copies[destination] = content / relative
+
+    if case == "reload":
+        copy_sources(ROOT / "tests/addons/tides", assets / "tides")
+    for destination, source in copies.items():
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(content / namespace / source, destination)
-    (assets / owner / filename).write_text(json.dumps(index))
+        with source.open("rb") as src, destination.open("xb") as dest:
+            shutil.copyfileobj(src, dest)
+    for filename, data in files.items():
+        with (assets / owner / filename).open("xb") as dest:
+            dest.write(data)
+    return len(copies)
 
 
 def run_modes(parser: argparse.ArgumentParser) -> None:
@@ -275,13 +444,18 @@ def verify(runtime: Runtime, work: Path, case: str, mode: str, indexer: Path) ->
     print(f"{case}: {work}", flush=True)
     work.mkdir(parents=True, exist_ok=False)
     stage(work, case, indexer)
-    expected_assets = {"missing": 7, "extended": 9, "reload": 14}.get(case, 8)
+    expected_assets = {"missing": 7, "extended": 9, "reload": 14, "wayfinder": 4}.get(
+        case, 8
+    )
+    caps = {"Hud", "Assets"}
+    if case == "wayfinder":
+        caps.add("WorldRead")
     pack = fuse(
         runtime,
         work,
-        "harbor",
+        "wayfinder" if case == "wayfinder" else "harbor",
         expected_assets,
-        grants={"inspector": {"Hud", "Assets"}},
+        grants={consumer_source(case).name: caps},
     )
     if mode != "pack":
         path = prepare(runtime, work, scenario_for(case, runtime.mc))
@@ -319,7 +493,9 @@ def fuse(
         check=True,
     )
     metadata = runtime.inspect(pack)
-    pins = runtime.lock(pack, metadata)
+    # Only an explicitly tested consumer can bring its fixture pin into a new pack.
+    fixtures = {k: v for k, v in POLICY["test_mods"].items() if k in grants}
+    pins = runtime.lock(pack, metadata, mod_versions=POLICY["mods"] | fixtures)
     check_contents(pack, metadata, expected_assets, grants)
     write_lock(lock, pins)
     return pack
@@ -409,7 +585,7 @@ def fresh_output(path: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=CASES)
+    parser.add_argument("--case", choices=CASES + INTERNAL_CASES)
     run_modes(parser)
     parser.add_argument(
         "--out", type=Path, help="keep packs and results under a fresh directory"
@@ -419,11 +595,24 @@ def main() -> None:
         tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
     ):
         out = fresh_output(args.out) if args.out else Path(tmp)
+        cases = [args.case] if args.case else CASES
+        for source in sorted({consumer_source(case) for case in cases}):
+            check_consumer(runtime, source)
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
-            ["blood", "build", "echo_index.main", "-o", indexer], cwd=ROOT, check=True
+            [
+                "blood",
+                "--db",
+                Path(tmp) / "db",
+                "build",
+                "echo_index.main",
+                "-o",
+                indexer,
+            ],
+            cwd=ROOT,
+            check=True,
         )
-        for case in [args.case] if args.case else CASES:
+        for case in cases:
             verify(runtime, out / case, case, args.mode, indexer)
         if not args.case:
             expected = (out / "baseline/index.json").read_bytes()

@@ -1,6 +1,0 @@
-Package {
-    name: "echo_plan"
-    src: "src"
-    caps: []
-    deps: [Dep { name: "echo", caps: [] }]
-}

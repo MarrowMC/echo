@@ -1,0 +1,82 @@
+namespace echo
+
+@derive(Copy, std.Json)
+priv struct Gate { minimum: u32 }
+
+impl Extension<u32, bool, u32> for Gate {
+    fn contract() -> (str, u32) { ("test:gate", 1) }
+    fn validate(g: Gate, parent: Ref) -> Result<(), str> {
+        if parent.kind != "test:lane" { return .Err("expected a lane") }
+        if g.minimum == 0 { return .Err("minimum must be positive") }
+        .Ok(())
+    }
+    fn evaluate(g: Gate, n: u32) -> bool { n >= g.minimum }
+    fn present(g: Gate, decision: bool) -> u32 { if decision { g.minimum } else { 0u32 } }
+}
+
+priv fn lane() -> Ref { Ref { id: "road:west", kind: "test:lane", version: 1 } }
+
+priv fn gated(input: str) -> Result<Catalog, Issue> {
+    let index = index_json([lane()], ["bridge:rules.json"])
+    let raw = """
+    [{"key":{"id":"bridge:note","kind":"text:label","version":1},"target":null},
+     {"key":{"id":"bridge:entry","kind":"test:gate","version":1},
+      "target":{"id":"road:west","kind":"test:lane","version":1},"payload":DATA}]
+    """
+    Catalog.load(index, { _ => .Some(raw.replace("DATA", input)) })
+}
+
+test "typed bindings decode the selected definition and preserve the source of rejected records" {
+    let .Ok(draft) = gated("{\"minimum\":7}") else { assert false; return }
+    let snapshot = Catalog.publish(move draft)
+    let .Ok(gate) = snapshot.bind<Gate, u32, bool, u32>(lane(), .None) else { assert false; return }
+    assert gate.key().id == "bridge:entry" && gate.target() == lane()
+    assert !gate.evaluate(6) && gate.present(gate.evaluate(7)) == 7
+    assert snapshot.bind<Gate, u32, bool, u32>(Ref { version: 2, ..lane() }, .None) is .Err(.Incompatible { .. })
+    for data in ["null", "{}", "false", "{\"minimum\":0}", "{\"minimum\":-1}"] {
+        let .Ok(bad) = gated(data) else { assert false; return }
+        let result = Catalog.publish(move bad).bind<Gate, u32, bool, u32>(lane(), .None)
+        let .Err(.InvalidExtension { id, origin, reason }) = result else { assert false; return }
+        assert id == "bridge:entry" && !reason.is_empty()
+        assert origin is .Some(o) && o.asset == "bridge:rules.json" && o.index == 1
+    }
+}
+
+test "duplicate fields are never resolved by their order during payload conversion" {
+    for raw in ["{\"minimum\":1,\"minimum\":2}", "{\"minimum\":2,\"minimum\":1}"] {
+        match gated(raw) {
+            .Err(error) => assert error is .Malformed("bridge:rules.json"),
+            .Ok(draft) => {
+                let result = Catalog.publish(move draft).bind<Gate, u32, bool, u32>(lane(), .None)
+                assert result is .Err(.InvalidExtension { .. })
+            },
+        }
+    }
+}
+
+test "payloads require a parent and cannot compete with a recipe on the same key" {
+    let index = index_json([lane()], ["bridge:rules.json"])
+    let raw = """
+    [{"key":{"id":"bridge:entry","kind":"test:gate","version":1},"target":null,"payload":{"minimum":1}}]
+    """
+    assert Catalog.load(index, { _ => .Some(raw.clone()) }) is .Err(.InvalidExtension { .. })
+    let both = raw.replace("null", "{\"id\":\"road:west\",\"kind\":\"test:lane\",\"version\":1},\"recipe\":{\"name\":\"Bridge\",\"materials\":[]}")
+    assert Catalog.load(index, { _ => .Some(both.clone()) }) is .Err(.InvalidExtension { .. })
+}
+
+test "a failed payload does not reserve its name or leak through a detached subject" {
+    let subject = lane()
+    let key = Ref { id: "gate:west", kind: "test:gate", version: 1 }
+    let draft = Catalog.new()
+    let huge = ""
+    for _ in 0..ASSET_LIMIT { huge.push("a") }
+    assert draft.add_payload(key, subject, huge) is .Err(.TooLarge("gate:west"))
+    assert draft.add_payload(key, subject, Gate { minimum: 1 }).is_ok()
+    assert draft.add_payload(key, subject, Gate { minimum: 2 }) is .Err(.Duplicate("gate:west"))
+    let detached = Catalog.publish(move draft)
+    assert detached.bind<Gate, u32, bool, u32>(subject, .None) is .Err(.Missing("road:west"))
+    let restored = detached.read().to_owned()
+    assert restored.add(subject, .None).is_ok()
+    let .Ok(active) = Catalog.publish(move restored).bind<Gate, u32, bool, u32>(subject, .None) else { assert false; return }
+    assert active.evaluate(1)
+}

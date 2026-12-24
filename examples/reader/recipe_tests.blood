@@ -1,0 +1,167 @@
+namespace reader
+
+priv fn build_pier() -> echo.Ref {
+    echo.Ref { id: "port:pier", kind: "port:build", version: 1 }
+}
+
+priv fn timber() -> echo.Ref {
+    echo.Ref { id: "port:timber", kind: "port:item", version: 1 }
+}
+
+priv fn decking(id: str, quantity: u32) -> echo.Recipe {
+    echo.Recipe {
+        key: echo.Ref { id: id.clone(), kind: "port:recipe", version: 1 }, name: "Decking",
+        materials: [echo.Material { item: .Some(timber()), name: "Timber", quantity }],
+    }
+}
+
+priv fn yard() -> echo.Catalog {
+    let catalog = echo.Catalog.new()
+    assert catalog.add(build_pier(), .None).is_ok()
+    assert catalog.add(timber(), .None).is_ok()
+    move catalog
+}
+
+priv fn stock(recipe: echo.Recipe) -> echo.Snapshot {
+    let catalog = yard()
+    assert catalog.add_recipe(build_pier(), recipe).is_ok()
+    echo.Catalog.publish(move catalog)
+}
+
+test "removed recipe stays editable across saves and returns with the player's marks" {
+    let recipe = decking("port:oak", 2)
+    let plan = echo.Plan { anchor: build_pier() }
+    assert plan.choose(stock(recipe), recipe.key).is_ok()
+    let .Ok(book) = echo.Projects.open("builder", .None) else { assert false; return }
+    let saved = ""
+    assert book.put(plan, { bytes => saved = bytes.clone(); true }).is_ok()
+
+    let empty = yard()
+    let missing = echo.Catalog.publish(move empty)
+    let .Ok(offline) = echo.Projects.open("builder", .Some(saved.clone())) else { assert false; return }
+    let edit = offline.entries()[0].clone()
+    assert edit.recipe_status(missing) is .Unavailable
+    assert edit.toggle(0)
+    edit.note = "Cut to length"
+    assert offline.put(edit, { bytes => saved = bytes.clone(); true }).is_ok()
+
+    let .Ok(reopened) = echo.Projects.open("builder", .Some(saved)) else { assert false; return }
+    let restored = reopened.entries()[0].clone()
+    assert restored == edit && restored.recipe_status(missing) is .Unavailable
+    assert restored.recipe_status(stock(recipe)) is .Available
+    assert restored.row(0) is .Some(row) && row.ready && row.quantity == 2 && row.item == .Some(timber())
+}
+
+test "exact recipe reselection preserves marks without allocations or a host write" {
+    let recipe = decking("port:long_boardwalk_decking", 2)
+    let snapshot = stock(recipe)
+    let plan = echo.Plan { anchor: build_pier() }
+    assert plan.choose(snapshot, recipe.key).is_ok() && plan.toggle(0)
+    let .Ok(book) = echo.Projects.open("builder", .None) else { assert false; return }
+    assert book.put(plan, { _ => true }).is_ok()
+    let before = std.perf.heap_allocs()
+    assert plan.choose(snapshot, recipe.key).is_ok()
+    assert std.perf.heap_allocs() == before
+    assert plan.row(0) is .Some(row) && row.ready
+    assert book.put(plan, { _ => assert false; false }).is_ok()
+}
+
+test "same name and id cannot substitute a different recipe version, kind or parent" {
+    let recipe = decking("port:oak", 2)
+    let plan = echo.Plan { anchor: build_pier() }
+    assert plan.choose(stock(recipe), recipe.key).is_ok() && plan.toggle(0)
+    let original = plan.clone()
+    let newer = recipe.clone()
+    newer.key.version = 2
+    let other = recipe.clone()
+    other.key.kind = "port:repair"
+    let catalog = yard()
+    assert catalog.add_recipe(timber(), recipe).is_ok()
+    let moved = echo.Catalog.publish(move catalog)
+    for snapshot in [stock(newer), stock(other), move moved] {
+        assert plan.recipe_status(snapshot) is .Unavailable
+        assert plan.choose(snapshot, recipe.key) is .Err(_)
+        assert plan == original
+    }
+}
+
+test "explicit switch resets only recipe marks and a rejected save keeps the previous selection" {
+    let oak = decking("port:oak", 2)
+    let ash = decking("port:ash", 2)
+    let catalog = yard()
+    assert catalog.add_recipe(build_pier(), oak).is_ok()
+    assert catalog.add_recipe(build_pier(), ash).is_ok()
+    let snapshot = echo.Catalog.publish(move catalog)
+    let plan = echo.Plan { anchor: build_pier(), step: .Some("deck"), note: "West pier",
+        materials: [echo.Material { name: "Rope", quantity: 1, ready: true }] }
+    let manual = plan.clone()
+    assert plan.choose(snapshot, oak.key).is_ok() && plan.toggle(0)
+    let .Ok(book) = echo.Projects.open("builder", .None) else { assert false; return }
+    assert book.put(plan, { _ => true }).is_ok()
+    let previous = plan.clone()
+    assert plan.choose(snapshot, ash.key).is_ok()
+    assert plan.recipe is .Some(selected) && selected.key == ash.key
+    assert plan.recipe_rows() == 1 && plan.row_count() == 2 && !plan.remove_manual(0)
+    assert previous.ready_count() == 2 && plan.ready_count() == 1
+    assert plan.row(0) is .Some(row) && !row.ready
+    assert plan.row(1) is .Some(row) && row.ready && row.name == "Rope"
+    assert book.put(plan, { _ => false }) is .Err(.Rejected)
+    assert book.entries()[0] == previous
+
+    let changed = stock(decking("port:ash", 4))
+    assert plan.toggle(0) && plan.recipe_status(changed) is .Changed
+    assert plan.row(0) is .Some(row) && row.ready && row.quantity == 2
+    assert plan.choose(changed, ash.key).is_ok()
+    assert plan.row(0) is .Some(row) && !row.ready && row.quantity == 4
+    plan.clear_recipe()
+    assert plan == manual && plan.recipe_status(changed) is .Manual
+}
+
+test "recipe reads do not rebuild checklists or allocate errors when a publisher is absent" {
+    let anchor = echo.Ref { id: "port:far_away_landing_with_a_missing_owner", ..build_pier() }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(anchor, .None).is_ok()
+    for i in 0..1000 {
+        assert catalog.add_recipe(anchor, decking("port:long_decking_offer_${10000 - i}", 2)).is_ok()
+    }
+    let snapshot = echo.Catalog.publish(move catalog)
+    let missing = echo.Catalog.publish(echo.Catalog.new())
+    let pending = echo.Catalog.new()
+    assert pending.add(anchor, .Some(build_pier())).is_ok()
+    assert pending.add_recipe(anchor, decking("port:spare", 2)).is_ok()
+    let detached = echo.Catalog.publish(move pending)
+    let .Ok(options) = snapshot.recipes(anchor) else { assert false; return }
+    assert options.len() == 1000 && options[0].key.id == "port:long_decking_offer_10000"
+    let plan = echo.Plan { anchor: anchor.clone() }
+    let key = options[731].key.clone()
+    assert plan.choose(snapshot, key).is_ok()
+    let start = std.perf.heap_allocs()
+    for _ in 0..128 {
+        assert plan.recipe_status(snapshot) is .Available
+        assert plan.recipe_status(missing) is .Unavailable
+        assert plan.recipe_status(detached) is .Unavailable
+        assert plan.choose(snapshot, key).is_ok()
+        assert plan.row(0) is .Some(row) && row.quantity == 2
+        assert plan.ready_count() == 0
+    }
+    assert std.perf.heap_allocs() == start
+}
+
+test "renamed and reordered ingredients do not move the player's checkmarks" {
+    let offer = decking("port:quay", 3)
+    let nail = echo.Ref { id: "port:nail", kind: "port:item", version: 1 }
+    offer.materials.push(echo.Material { name: "Nail", item: .Some(nail), quantity: 4 })
+    let plan = echo.Plan { anchor: build_pier() }
+    assert plan.choose(stock(offer), offer.key).is_ok() && plan.toggle(0)
+    let original = plan.clone()
+    let swap = offer.materials[0].clone()
+    offer.materials[0] = offer.materials[1].clone()
+    offer.materials[1] = move swap
+    offer.materials[1].name = "Lumber"
+    let revised = stock(offer)
+    assert plan.recipe_status(revised) is .Available && plan.choose(revised, offer.key).is_ok()
+    assert plan == original
+    offer.materials[0].quantity = 5
+    assert plan.recipe_status(stock(offer)) is .Changed
+    assert plan == original
+}

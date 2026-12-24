@@ -1,0 +1,61 @@
+namespace echo
+
+/// Alignment in the space left after subtracting both reserved edges.
+@derive(Copy, Eq, std.Json)
+pub enum Align { Start, Center, End }
+
+/// Reserved logical pixels. The host owns these values, including any
+/// space occupied by vanilla controls, another overlay or a screen margin.
+@derive(Copy)
+pub struct Insets {
+    pub left: f32 = 0.0f32
+    pub right: f32 = 0.0f32
+    pub top: f32 = 0.0f32
+    pub bottom: f32 = 0.0f32
+}
+
+/// A panel's preferred and minimum readable size, in logical pixels.
+@derive(Copy)
+pub struct Panel {
+    pub width: f32
+    pub height: f32
+    pub min_width: f32 = 1.0f32
+    pub min_height: f32 = 1.0f32
+    pub horizontal: Align = .Start
+    pub vertical: Align = .Start
+}
+
+/// Use this same rectangle for drawing, clipping and hit testing.
+@derive(Copy)
+pub struct Bounds {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+}
+
+priv fn fit_axis(viewport: f32, before: f32, after: f32, preferred: f32, minimum: f32, align: Align) -> Option<(f32, f32)> {
+    if !std.f32.is_finite(viewport) || !std.f32.is_finite(before) || !std.f32.is_finite(after) { return .None }
+    if !std.f32.is_finite(preferred) || !std.f32.is_finite(minimum) { return .None }
+    if before < 0.0f32 || after < 0.0f32 || minimum <= 0.0f32 || preferred < minimum { return .None }
+    // Round inward so even a fractional reservation remains untouched.
+    let start = std.f32.ceil(before)
+    let available = std.f32.floor(viewport - after) - start
+    if available < minimum { return .None }
+    let size = std.num.min(available, std.f32.ceil(preferred))
+    let offset = match align {
+        .Start => 0.0f32,
+        .Center => std.f32.floor((available - size) * 0.5f32),
+        .End => available - size,
+    }
+    .Some((start + offset, size))
+}
+
+/// Fit without crossing the reserved edges. None lets the caller choose a
+/// compact layout, show a scale prompt or skip a nonessential overlay.
+@budget(max_heap_allocs: 0)
+pub fn Panel.place(panel: Panel, width: f32, height: f32, safe: Insets = Insets {}) -> Option<Bounds> {
+    let (x, w) = fit_axis(width, safe.left, safe.right, panel.width, panel.min_width, panel.horizontal)?
+    let (y, h) = fit_axis(height, safe.top, safe.bottom, panel.height, panel.min_height, panel.vertical)?
+    .Some(Bounds { x, y, w, h })
+}

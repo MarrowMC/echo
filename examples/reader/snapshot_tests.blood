@@ -30,7 +30,7 @@ test "published reads preserve sort order, invalid paths and existing ownership"
     let .Err(.Ambiguous { candidates, .. }) = reader.select_view(root, a.kind, 1, .None) else { assert false; return }
     assert std.text.join(candidates, ",") == "a:note,b:note"
 
-    // A new draft may be edited, but it cannot reuse the old connectivity bits.
+    // A new draft may be edited, but it cannot reuse the old traversal index.
     let edit = reader.to_owned()
     let early = item("a:earlier")
     assert edit.add(early, .Some(root.clone())).is_ok()
@@ -64,4 +64,53 @@ test "borrowed reads on a deep published branch allocate nothing" {
     assert named is .Ok(n) && n.id == key.id
     assert implicit is .Ok(v) && v.id == key.id
     assert cost == 0
+}
+
+priv fn chain(depth: u64) -> (echo.Catalog, echo.Ref, echo.Ref) {
+    let draft = echo.Catalog.new()
+    let root = item("extension:the_first_public_contribution")
+    assert draft.add(root, .None).is_ok()
+    let tail = root.clone()
+    for i in 0..depth {
+        let point = item("extension:public_step_with_a_long_name_$i")
+        assert draft.add(point, .Some(tail)).is_ok()
+        tail = move point
+    }
+    (move draft, move root, move tail)
+}
+
+priv fn publication_allocations(depth: u64) -> u64 {
+    let (draft, _, parent) = chain(depth)
+    let start = std.perf.heap_allocs()
+    let snapshot = echo.Catalog.publish(move draft)
+    let cost = std.perf.heap_allocs() - start
+    assert snapshot.read().require_path(parent).is_ok()
+    cost
+}
+
+test "publishing a chain reserves its traversal index once" {
+    assert publication_allocations(1024) == publication_allocations(16)
+}
+
+test "published walkers visit a deep chain without allocating a stack or result list" {
+    let (draft, root, tail) = chain(2048)
+    let snapshot = echo.Catalog.publish(move draft)
+    let up = 0u64
+    let down = 0u64
+    let start = std.perf.heap_allocs()
+    let path = snapshot.visit_path(tail, { key =>
+        up += 1
+        if up == 2049 { assert key == root }
+        .Continue
+    })
+    let branch = snapshot.visit_descendants(root, { key, depth, leaf =>
+        down += 1
+        assert depth == down && leaf == (down == 2048)
+        if leaf { assert key == tail }
+        .Continue
+    })
+    let allocations = std.perf.heap_allocs() - start
+    assert path.is_ok() && branch.is_ok()
+    assert up == 2049 && down == 2048
+    assert allocations == 0
 }

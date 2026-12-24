@@ -1,12 +1,61 @@
-# Echo catalog measurements
+# Echo measurements
+
+## HUD preferences and sampling
+
+The [lookup workload](../benchmarks/hud.blood) reads the last inserted widget and one absent contract per iteration. First implementation: linear scan of saved entries. Current implementation: exact-key map, scanning its dense keys for four or fewer entries. The [round-trip test](../examples/reader/hud_tests.blood) checks every remaining value after deleting an early key and inserting a replacement.
+
+| Overrides | Linear scan | Indexed profile | Heap allocations per pair |
+| ---: | ---: | ---: | ---: |
+| 3 | 16.93 ns | 18.58 ns | 0 in both |
+| 64 | 342.37 ns | 26.84 ns | 0 in both |
+
+Blood 0.0.22, Linux ARM64, one performance core. Median of five run medians per version, alternating order. Command: `taskset -c 15 blood --json bench --samples 25 --warmup-ms 200 --min-ms 300 -k hud benchmarks`. The full profile is about 12.8 times faster for this pair. The three-entry case costs about 1.65 ns **more**. This excludes profile load, edits, save, host calls and rendering.
+
+The [field guide](../examples/fieldguide/dashboard.blood) resolves preferences on load and successful Apply, not every draw. A [simulator test](../examples/fieldguide/dashboard_tests.blood) holds measurements steady for 128 sampling passes and checks for zero additional heap allocations or notebook reads. This is not a claim about drawing, changing text, or game FPS.
+
+## Guide loading and extension dispatch
+
+[Guide loading](../examples/fieldguide/book.blood) now reuses one local 64 KiB buffer for the entire open or language change. Every read still checks its own length and UTF-8 validity. The [regression](../examples/fieldguide/asset_tests.blood) alternates full, short, invalid, empty, missing and oversized assets. An earlier returned string must survive later reads.
+
+Blood 0.0.22, Linux ARM64, Marrow SDK simulator at `7a1e8ba3`. Each measurement uses 15 samples of the same `open_desk` call and the same fixture bytes. Asset setup happens outside the measured loop. Values are allocations / cumulative heap bytes per open, including the SDK simulator.
+
+| Pack | Before (`cd0e742`) | With buffer reuse and typed payload support |
+| --- | ---: | ---: |
+| Base, 12 assets | 195 / 843,392 | 184 / 124,456 |
+| Keeper, 15 assets | 252 / 1,059,920 | 238 / 144,608 |
+
+These counters do not measure peak memory, elapsed time or FPS. The [standalone kiln alarm](../examples/reader/extension_tests.blood) binds once and performs 1,000 evaluation and presentation pairs with zero measured allocations. Other extensions control their own costs. The [panel placement test](../examples/reader/layout_tests.blood) also checks that repeated layout across all nine alignment pairs performs no heap allocations. This does not include text measurement or drawing.
+
+## Guide navigation and borrowed walks
+
+Blood 0.0.22 (8172ba85), native release, Linux ARM64, CPUs 15–19. The [same workloads](../benchmarks/guide.blood) ran against `c3fc25d` and the traversal change. Each iteration follows a link, checks the exact page and returns. Setup and the first history allocation happen before measurement.
+
+Each cell reports heap allocations / cumulative bytes per operation. The wide fixture has one matching page among the listed children. The hint points to a page at the end of a 1,000-link chain.
+
+| Operation | Before | With visitors |
+| --- | ---: | ---: |
+| Subject, 1 child | 12 / 1,120 | 0 / 0 |
+| Subject, 64 children | 80 / 28,432 | 0 / 0 |
+| Subject, 1,000 children | 1,019 / 269,288 | 0 / 0 |
+| Hint, deep page | 1,035 / 153,764 | 0 / 0 |
+| Exact page, 1,000 children | 0 / 0 | 0 / 0 |
+| Build and publish 1,000 children | 4,049 / 711,861 | 4,041 / 710,436 |
+
+The reader used to clone every path ID and build a list of every descendant. It now stops on the nearest page or walks the subject’s descendants, creating a chooser list only on the second match. **Wide lookups still inspect the branch.** The [index](../ARCHITECTURE.md#publication-and-reload) stores one 64-bit child offset per declaration. When at least one root exists it also reserves one 64-bit queue slot per declaration. A [rootless catalog](../packages/echo/src/publication_tests.blood) retains no queue. The old implementation retained a reachability flag and discarded its queue. Reserving the queue once reduced cumulative build traffic, not necessarily resident memory.
+
+Run `blood --json bench --samples 15 --warmup-ms 100 --min-ms 100 benchmarks` with the same benchmark files on both revisions. The [seeded oracle](../examples/reader/traversal_tests.blood) compares order, depth and leaf status to owned results. A deliberately truncated walk failed on seed 0. The [guide test](../packages/echo/src/guide_tests.blood) covers warmed opens, misses and Back. The paired timing control refused a busy machine, so these results support allocation claims only. Recheck latency on an idle machine before quoting a speedup.
+
+## Recipe selection
+
+With Blood 0.0.22, the [external consumer](../examples/reader/recipe_tests.blood) publishes 1,000 recipes on one subject, then checks an exact selection, an absent publisher, a disconnected branch and a borrowed material row. Over 128 repetitions these reads and identical reselections allocate nothing. Previously, requesting a detailed error for the disconnected branch allocated 768 times in this test. The status query now reads the connectivity index directly. Explicit choices still copy the selected requirements, so they survive removal of the publisher.
 
 ## Binding and project edits
 
 Blood 0.0.19 (834b4810), native release mode, Linux ARM64. Measured heap allocations, not elapsed time or retained bytes.
 
-- Binding one guide page used to construct and discard its entire ancestry. With 1,000 intermediate links the reader setup used 1,055 allocations, versus 27 directly attached. Checking the published reachability index instead took **21 in both cases**. The [test](../packages/guide/src/tests.blood) compares the two costs, not a compiler-specific constant. Broken paths still report the failed reference.
+- Binding one guide page used to construct and discard its entire ancestry. With 1,000 intermediate links the reader setup used 1,055 allocations, versus 27 directly attached. Checking the published reachability index instead took **21 in both cases**. The [test](../packages/echo/src/guide_tests.blood) compares the two costs, not a compiler-specific constant. Broken paths still report the failed reference.
 - Following that page directly used to rebuild the same ancestry. The first open measured 1,035 allocations in the deep case and seven in the shallow one. Resolving an exact, already validated page first took **one allocation in each case**. Indirect hints still follow the catalog. The same depth test checks both binding and opening.
-- Repeating the same edit on a 32-pin notebook with four rows per pin copied the document before checking equality. The provisional implementation allocated 330,000 times over 10,000 retries. Checking the stored value first measured **zero** in two runs with the order reversed. New or changed drafts still stage and encode a bounded copy. The [regression tests](../packages/plan/src/tests.blood) also check rejected writes. A timing control refused the busy host. These measurements do not imply an FPS improvement.
+- Repeating the same edit on a 32-pin notebook with four rows per pin copied the document before checking equality. The provisional implementation allocated 330,000 times over 10,000 retries. Checking the stored value first measured **zero** in two runs with the order reversed. New or changed drafts still stage and encode a bounded copy. The [regression tests](../packages/echo/src/project_tests.blood) also check rejected writes. A timing control refused the busy host. These measurements do not imply an FPS improvement.
 
 ```sh
 blood test --release -k "binding a page"

@@ -1,0 +1,155 @@
+namespace echo
+
+/// An authored bill of materials attached to a public subject. A saved copy
+/// keeps both ingredient identities and their readable names across removals.
+@derive(std.Json, Eq)
+pub struct Recipe {
+    pub key: Ref
+    pub name: str
+    pub materials: Vec<Material>
+}
+
+/// Availability is a read of this snapshot, never an edit to a saved plan.
+@derive(Copy, Eq)
+pub enum RecipeStatus { Manual, Available, Unavailable, Changed }
+
+priv fn valid_recipe(recipe: Recipe, saved: bool) -> bool {
+    if !recipe.key.valid() || !text_ok(recipe.name, NAME_LIMIT) || recipe.name.trim().is_empty() { return false }
+    if recipe.materials.is_empty() || recipe.materials.len() > MATERIAL_LIMIT { return false }
+    for i in 0..recipe.materials.len() {
+        let row = recipe.materials[i]
+        if row.item.is_none() || !valid_material(row) || (row.ready && !saved) { return false }
+        // At most 32 rows. Do not build a set of cloned item IDs per edit.
+        for j in 0..i { if recipe.materials[j].item == row.item { return false } }
+    }
+    true
+}
+
+/// Register the recipe as a normal typed edge. A missing parent may arrive later.
+pub fn Catalog.add_recipe(mut c: Catalog, anchor: Ref, recipe: Recipe) -> Result<(), Issue> {
+    register_recipe(mut c, anchor, recipe.clone())
+}
+
+// The asset decoder can transfer its ingredient list without a second copy.
+priv fn register_recipe(mut c: Catalog, anchor: Ref, move recipe: Recipe) -> Result<(), Issue> {
+    if !valid_recipe(recipe, false) { return .Err(.InvalidRecipe(recipe.key.id.clone())) }
+    c.add(recipe.key, .Some(anchor.clone()))?
+    let group = c.recipes.remove(anchor) ?? Vec.new<Recipe>()
+    group.push(move recipe)
+    c.recipes.insert(anchor.clone(), move group)
+    .Ok(())
+}
+
+/// Direct offers only, ordered by ID. No implicit winner, including for a single offer.
+pub fn Snapshot.recipes(s: Snapshot, anchor: Ref) -> Result<[Recipe], Issue> from { s } {
+    s.data.require_path(anchor)?
+    if s.data.recipes.get_view(anchor) is .Some(group) { return .Ok(group.view_of()) }
+    .Ok(s.no_recipes[0..0])
+}
+
+priv fn offered(s: Snapshot, anchor: Ref, key: Ref) -> Option<view Recipe> from { s } {
+    if !s.has_path(anchor) { return .None }
+    let .Some(rows) = s.data.recipes.get_view(anchor) else { return .None }
+    let lo = 0u64
+    let hi = rows.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if rows[mid].key.id < key.id { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < rows.len() && rows[lo].key == key { .Some(rows[lo]) } else { .None }
+}
+
+// Translation and display order aren't ingredient identity. Only a change
+// to an exact item contract or required count needs explicit acceptance.
+priv fn same_requirements(saved: Recipe, offer: Recipe) -> bool {
+    if saved.key != offer.key || saved.materials.len() != offer.materials.len() { return false }
+    for i in 0..saved.materials.len() {
+        let row = saved.materials[i]
+        let other = offer.materials[i]
+        if other.item == row.item {
+            if other.quantity != row.quantity { return false }
+            continue
+        }
+        let found = for candidate in offer.materials {
+            if candidate.item == row.item { break candidate.quantity == row.quantity }
+        } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+/// Check the exact parent, recipe contract and requirements without copying the list.
+pub fn Plan.recipe_status(plan: Plan, snapshot: Snapshot) -> RecipeStatus {
+    let .Some(saved) = plan.recipe else { return .Manual }
+    let .Some(offer) = offered(snapshot, plan.anchor, saved.key) else { return .Unavailable }
+    if same_requirements(saved, offer) { .Available } else { .Changed }
+}
+
+/// Adopt an exact offer. Never replace manual rows or transfer completion
+/// marks to new requirements. Reselecting the same recipe is a no-op.
+pub fn Plan.choose(mut plan: Plan, snapshot: Snapshot, key: Ref) -> Result<(), ProjectError> {
+    let .Some(offer) = offered(snapshot, plan.anchor, key) else { return .Err(.Unavailable) }
+    if plan.recipe is .Some(saved) {
+        if same_requirements(saved, offer) { return .Ok(()) }
+    }
+    plan.recipe = .Some(offer.to_owned())
+    .Ok(())
+}
+
+/// Return to a manual list without removing any personal rows.
+pub fn Plan.clear_recipe(mut plan: Plan) { plan.recipe = .None }
+
+/// Recipe rows come first and can be checked but never individually deleted.
+pub fn Plan.recipe_rows(plan: Plan) -> u64 {
+    if plan.recipe is .Some(recipe) { recipe.materials.len() } else { 0u64 }
+}
+
+/// Count both sections of the checklist without joining their storage.
+pub fn Plan.row_count(plan: Plan) -> u64 { plan.recipe_rows() + plan.materials.len() }
+
+priv fn marked(rows: [Material]) -> u64 {
+    let count = 0u64
+    for row in rows {
+        if row.ready { count += 1 }
+    }
+    count
+}
+
+/// Count player-marked rows, not item quantities or inventory matches.
+@budget(max_heap_allocs: 0)
+pub fn Plan.ready_count(plan: Plan) -> u64 {
+    let manual = marked(plan.materials.view_of())
+    if plan.recipe is .Some(recipe) { return manual + marked(recipe.materials.view_of()) }
+    manual
+}
+
+/// Borrow a row, even when its publisher is absent.
+pub fn Plan.row(plan: Plan, index: u64) -> Option<view Material> from { plan } {
+    if plan.recipe is .Some(recipe) {
+        if index < recipe.materials.len() { return recipe.materials.get_view(index) }
+        return plan.materials.get_view(index - recipe.materials.len())
+    }
+    plan.materials.get_view(index)
+}
+
+/// Change a player's checkmark, never a declaration in the catalog.
+pub fn Plan.toggle(mut plan: Plan, index: u64) -> bool {
+    let first = plan.recipe_rows()
+    if index < first {
+        let .Some(recipe) = std.mem.replace(mut plan.recipe, .None) else { return false }
+        recipe.materials[index].ready = !recipe.materials[index].ready
+        plan.recipe = .Some(move recipe)
+        return true
+    }
+    let i = index - first
+    if i >= plan.materials.len() { return false }
+    plan.materials[i].ready = !plan.materials[i].ready
+    true
+}
+
+/// Only a manual row may be removed by its visible checklist position.
+pub fn Plan.remove_manual(mut plan: Plan, index: u64) -> bool {
+    let first = plan.recipe_rows()
+    if index < first || index >= plan.row_count() { return false }
+    (try plan.materials.remove(index - first)).is_ok()
+}

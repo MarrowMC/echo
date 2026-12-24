@@ -1,0 +1,59 @@
+namespace fieldguide
+
+priv fn read_frame(mut app: App) -> bool needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    advance_reader(mut app.desk)
+    let action = render(mut app.desk)
+    app.desk.submit = false
+    match move action {
+        .Close => return false,
+        .Layout => { app.view = .Layout },
+        .Projects => { app.view = .Opening },
+        other => {
+            let was_open = app.desk.reader.current().is_some()
+            apply(mut app.desk, move other)
+            if !was_open && app.desk.reader.current().is_some() { marrow.Ui.set_focus(0) }
+        },
+    }
+    true
+}
+
+priv fn advance_reader(mut desk: Desk) needs { marrow.Core, marrow.Ui } {
+    let now = marrow.Core.wall_time_ns() / 1000000u64
+    if desk.last_ms > 0 && now >= desk.last_ms { desk.reader.advance(now - desk.last_ms) }
+    desk.last_ms = now
+    if desk.focus_search {
+        marrow.Ui.set_focus(std.hash.xxh64("mod:fieldguide/search", 0))
+        desk.focus_search = false
+    }
+}
+
+priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
+    if desk.reader.can_back() && marrow.Input.key_just_pressed(marrow.KEY_BACKSPACE) { return .Back }
+    if desk.reader.current().is_some() {
+        if marrow.Input.key_just_pressed(marrow.KEY_RIGHT) { return .Next }
+        if marrow.Input.key_just_pressed(marrow.KEY_LEFT) { return .Previous }
+        if marrow.Input.key_just_pressed(marrow.KEY_SPACE) { return .Toggle }
+        if marrow.Input.key_just_pressed(marrow.KEY_R) { return .Replay }
+    } else {
+        if marrow.Input.key_just_pressed(marrow.KEY_TAB) { return .Focus }
+        if marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
+        if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
+        if marrow.Input.key_just_pressed(marrow.KEY_DELETE) { return .Search("") }
+        if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(266) { return .Shortcut(0) }
+        if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(267) { return .Shortcut(1) }
+        let selected = desk.reader.selected()
+        if marrow.Input.key_just_pressed(marrow.KEY_DOWN) && selected + 1 < desk.reader.count() {
+            return .Highlight(selected + 1)
+        }
+        if marrow.Input.key_just_pressed(marrow.KEY_UP) && selected > 0 {
+            return .Highlight(selected - 1)
+        }
+    }
+    .Idle
+}
+
+priv fn guide_keys(mut desk: Desk) needs { marrow.Input, marrow.Assets, marrow.Ui } {
+    let action = keyboard(desk)
+    if action is .Shortcut(_) { marrow.Ui.set_focus(0) }
+    apply(mut desk, move action)
+}

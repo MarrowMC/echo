@@ -1,6 +1,6 @@
 # Echo implementation roadmap
 
-**Preview:** the libraries, guide and projects build for the [pinned Minecraft target](README.md#versions-and-upgrades). [Live controls](docs/field-guide.md#what-the-tests-establish) still require host fixes. Server-verified progress and independent native providers remain open.
+**Preview:** the unified library and field guide build for the [pinned Minecraft target](README.md#versions-and-upgrades). [Live controls](docs/field-guide.md#what-the-tests-establish) still require host fixes. Server-verified progress and independent native providers remain open.
 
 [Architecture and agreed principles](ARCHITECTURE.md) · [What Marrow already exposes](ARCHITECTURE.md#marrow-evidence)
 
@@ -118,6 +118,15 @@ Give a pack maker only the published content documentation and templates. Have t
 - Freeze representative workload sizes and acceptance budgets from prior measurements. Compare equivalent outputs under the same game settings and pack. Require measured overhead to fit those budgets; never depend on Vessel masking extra work.
 - Re-run the relevant canaries after a Blood, SDK or Minecraft upgrade. A compatibility claim names the targets actually exercised; it is not inferred from a shared source tree.
 
+## Shared interface foundation
+
+One Blood API serves the guide, mod interfaces and HUDs. Each step needs an independent consumer and a failure case before the next one depends on it.
+
+1. **Panel placement (implemented).** Share viewport, alignment and reserved-edge rules. Test odd resolutions, exact fits, tiny screens and resizing. An internal stress fixture changes placement at runtime. It is not a player-facing mod.
+2. **Information and player layouts (implemented for linked consumers).** [Signals and profiles](docs/library.md#share-a-live-value) support frame-local measurements and scoped overrides. Players [edit the HUD](docs/field-guide.md#player-hud) by mouse or keyboard. The restart check covers saved placement and checklist progress; missing publishers and invalid data are tested separately. This does not discover running code in unrelated mods.
+3. **Settings and pack menus.** Build searchable settings from Marrow’s types and scopes, with validation, defaults and explicit restart requirements. Compose title, pause, mod list and custom mod screens through the same controls. Preserve a safe route back to the default interface.
+4. **Vanilla integration.** Use supported host hooks for hotbar presentation, world creation, multiplayer, loading and joining. Test cancellation, errors, UI scale and reduced motion. Marrow retains inventory, network, world and permission decisions.
+
 ## Expansion without a second framework
 
 Start each track once its dependencies are ready. These are intended directions, not prerequisites for the first release.
@@ -134,8 +143,9 @@ Start each track once its dependencies are ready. These are intended directions,
 ## Current results and next work
 
 - **Library and data composition (A and B):** the [external reader](examples/reader) exercises typed contracts, discovery, stable choices, catalog replacement and observation lifetimes. The [Minecraft inspector](scripts/verify_pack.py) covers order, absence, restoration, add-ons, mismatched versions and six in-place reload attempts (three accepted and three rejected). The [research example](examples/research) uses the rules without a guide.
+- **Typed behavior (linked):** An external [kiln alarm](examples/reader/extension_tests.blood) and an internal stress fixture each define a payload, validation, evaluation and presentation. Echo resolves their public contracts. This does not establish native provider interoperability (C).
 - **Find and understand:** [translated search](docs/field-guide.md), a lamp shortcut and a hint open the same lesson. [Keeper](tests/addons/keeper) adds two articles with JSON. The preview uses diagrams, not crosshair inspection or an isolated 3D simulation.
-- **Plan and return:** [local projects](docs/field-guide.md#local-projects) restore a named frame, note, quantities and checkmarks across a real game restart. A missing target keeps its data. Location pins, recipe alternatives and team access are not implemented.
+- **Plan and return:** [local projects](docs/field-guide.md#local-projects) store the named frame, note, personal rows, exact recipe, ingredient counts and marks. Recipes are authored choices, not inventory scans or automatic production plans. Location pins and team access remain open.
 - **Still open:** the [server probe](docs/server-observations.md) cannot distinguish powered, unpowered and unloaded positions on the tested loader. The [native provider experiment](README.md#native-provider-limit) does not establish C. Neither result supports quest credit.
 
-**Next:** repeat the live suite on an unmodified stable host with the input and lifecycle fixes. Revalidate server observations separately before enabling quest credit. Future location pins and recipe choices must remain usable when a referenced mod is absent.
+**Next:** use the [interface foundation](#shared-interface-foundation) for a settings screen backed by real Marrow option types and scopes. Check reset, rejected writes and restart requirements before attempting menu replacement. Repeat the live suite on a stable release with the input and lifecycle fixes. Revalidate server observations before enabling quest credit.

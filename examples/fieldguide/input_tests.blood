@@ -6,14 +6,14 @@ priv fn reading_fixture() -> Desk fails { std.Malformed } {
     let draft = echo.Catalog.new()
     assert draft.add(reference, .None).is_ok()
     assert draft.add(other, .None).is_ok()
-    let chapters = Vec.new<echo_guide.Lesson>()
+    let chapters = Vec.new<echo.Lesson>()
     for key in [reference.clone(), other.clone()] {
-        let edition = echo_guide.Edition {
+        let edition = echo.Edition {
             locale: "en_us", title: key.id.clone(), summary: "An article", keywords: [], captions: Map.new<str, str>()
         }
-        chapters.push(echo_guide.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
+        chapters.push(echo.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
     }
-    let .Ok(reader) = echo_guide.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
         fail std.Malformed { at: 0 }
     }
     let art = Art { tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>() }
@@ -32,13 +32,13 @@ test "text and Enter in the same frame open the filtered result, not the old sel
         let _ = st.submitted_inputs.insert("search")
     })
     marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+    let app = App { desk: move desk }
     provide { marrow.SimHost(sim) } {
-        let action = keyboard(desk)
-        apply(mut desk, move action)
-        assert tick(mut desk)
+        handle_keys(mut app)
+        assert session_frame(mut app)
     }
-    assert desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
-    assert desk.reader.back() && desk.reader.query() == "signal"
+    assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+    assert app.desk.reader.back() && app.desk.reader.query() == "signal"
 }
 
 test "the guide stays closed when another screen has focus, then releases resources on escape" {
@@ -133,4 +133,31 @@ test "physical input is only consumed while the guide owns focus" {
         on_input()
         assert !marrow.sim_event_cancelled(sim)
     }
+}
+
+test "the guide centers on odd sizes and keeps a tiny close control reachable" {
+    let .Some(panel) = bounds(641.0f32, 361.0f32) else { assert false; return }
+    assert panel.x == 122.0f32 && panel.y == 56.0f32 && panel.w == 396.0f32 && panel.h == 248.0f32
+    assert bounds(292.0f32, 228.0f32) is .Some(r) && r.w == 280.0f32 && r.h == 218.0f32
+    assert bounds(291.0f32, 228.0f32).is_none() && bounds(292.0f32, 227.0f32).is_none()
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 50
+        st.viewport_h = 30
+    })
+    provide { marrow.SimHost(sim) } { assert !small_window() }
+    let fits = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+        for node in st.tree {
+            if node.id == "close" {
+                let b = node.bounds
+                return b.x >= 1.0f32 && b.y >= 1.0f32 && b.x + b.w <= 49.0f32 && b.y + b.h <= 29.0f32
+            }
+        }
+        false
+    })
+    assert fits
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, "close")
+    provide { marrow.SimHost(sim) } { assert small_window() }
 }

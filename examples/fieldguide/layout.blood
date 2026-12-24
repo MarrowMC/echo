@@ -123,17 +123,29 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
 }
 
 priv fn bounds(sw: f32, sh: f32) -> Option<marrow.Rect> {
-    if sw < 292.0f32 || sh < 228.0f32 { return .None }
-    let w = std.num.min(sw - 12.0f32, 396.0f32)
-    let h = std.num.min(sh - 10.0f32, 248.0f32)
-    let x = std.f32.floor((sw - w) / 2.0f32)
-    let y = std.f32.floor((sh - h) / 2.0f32)
-    .Some(marrow.rect(x, y, w, h))
+    let frame = echo.Panel {
+        width: 396.0f32, height: 248.0f32, min_width: 280.0f32, min_height: 218.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let margins = echo.Insets { left: 6.0f32, right: 6.0f32, top: 5.0f32, bottom: 5.0f32 }
+    let r = frame.place(sw, sh, margins)?
+    .Some(marrow.rect(r.x, r.y, r.w, r.h))
 }
 
 priv fn small_window() -> bool needs { marrow.Ui } {
-    label("small", "Reduce GUI scale to read Echo", 8.0f32, 45.0f32, GOLD)
-    button("close", "Close", 8.0f32, 61.0f32, 60.0f32, false)
+    let (sw, sh) = marrow.Ui.viewport()
+    let prompt = "Reduce GUI scale to read Echo"
+    let show_prompt = width(prompt) + 4.0f32 <= sw && sh >= 40.0f32
+    let compact = echo.Panel {
+        width: 60.0f32, height: 20.0f32, min_width: 20.0f32, min_height: 20.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let top = if show_prompt { 18.0f32 } else { 1.0f32 }
+    let safe = echo.Insets { left: 1.0f32, right: 1.0f32, top, bottom: 1.0f32 }
+    let .Some(r) = compact.place(sw, sh, safe) else { return false }
+    if show_prompt { centered("small", prompt, 0.0f32, r.y - 16.0f32, sw, GOLD) }
+    let text = if r.w < 44.0f32 { "X" } else { "Close" }
+    button("close", text, r.x, r.y, r.w, false)
 }
 
 priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {
@@ -150,6 +162,22 @@ priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { m
     button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false)
 }
 
+priv fn navigation(reader: echo.Reader, r: marrow.Rect) -> Action needs { marrow.Ui } {
+    let page = reader.current().is_some()
+    let reserve = if page { 128.0f32 } else if reader.can_back() { 139.0f32 } else { 84.0f32 }
+    let space = r.w - reserve - 160.0f32
+    let x = r.x + 154.0f32
+    let y = r.y + 7.0f32
+    if space >= 24.0f32 {
+        let text = if space < 62.0f32 { "F6" } else if page { "Pin   F6" } else { "Plans  F6" }
+        if button("projects", text, x, y, std.num.min(space, 64.0f32), false) { return .Projects }
+    }
+    if !page && space >= 108.0f32 && button("hud_layout", "HUD", x + 70.0f32, y, 38.0f32, false) {
+        return .Layout
+    }
+    .Idle
+}
+
 priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
     let (sw, sh) = marrow.Ui.viewport()
     let .Some(r) = bounds(sw, sh) else { return if small_window() { .Close } else { .Idle } }
@@ -157,6 +185,8 @@ priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
     let chooser = desk.reader.current().is_none() && desk.reader.can_back()
     let heading = if chooser { "Related pages" } else { "Field guide" }
     if window(r, heading, sw, sh) { return .Close }
+    let nav = navigation(desk.reader, r)
+    if !(nav is .Idle) { return move nav }
     if sh >= h + 45.0f32 {
         let hint = if desk.reader.frame().is_some() {
             "Left / Right: Step    Space: Play    R: Replay    Backspace: Back    Esc: Close"

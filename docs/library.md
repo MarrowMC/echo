@@ -2,6 +2,13 @@
 
 Run the examples from the repository root. [Game setup](../README.md#run-the-minecraft-proof) is only needed for the client and host probes.
 
+## Upgrading from 0.2.x
+
+Version 0.3.0 consolidates the catalog, guide and projects into one [Blood package](../packages/echo) and one Marrow library ID, `echo`. This is a source change, not a world migration.
+
+- Remove `echo_guide` and `echo_plan` from new workspace and manifest dependencies. Keep only `echo`. Replace those namespace prefixes with `echo.`. The old guide `index_json` is now `echo.lesson_index_json`, distinct from the catalog’s `echo.index_json`. Use `echo.ProjectError` for the former project `Problem` type.
+- Build a separate pack. Do not edit existing locks or install both versions into one instance. The [verifier](../scripts/versions.py) still accepts old packs with their original pins. The field guide keeps the same mod ID, world path and profile key. The first save of a recipe or a typed personal row requires project format 2. Keep backups for older clients.
+
 ## Use the library
 
 With the [pinned toolchain](../README.md#versions-and-upgrades), run from the repository root:
@@ -12,7 +19,7 @@ blood test
 blood lint
 ```
 
-Copy [packages/echo](../packages/echo) into a Blood workspace, list its directory in the workspace members and add `Dep { name: "echo", caps: [] }` to the consuming package. See the [standalone reader](../examples/reader) for a complete example. The library itself requires no game, UI or filesystem capability.
+Copy [packages/echo](../packages/echo) into a Blood workspace, list its directory in the workspace members and add `Dep { name: "echo", caps: [] }` to the consuming package. See the [standalone consumer tests](../examples/reader/tests.blood) for a complete example. The library itself requires no game, UI or filesystem capability.
 
 ```blood
 let lamp = echo.Ref { id: "minecraft:redstone_lamp", kind: "minecraft:block", version: 1 }
@@ -53,6 +60,33 @@ assert selected.id == guide.id
 
 This continues the example above. Publication sorts siblings once and records which entries connect to a valid root. A successful named selection looks up the ID directly, then checks the parent and contract. The borrowed form does not copy the result. To keep an answer beyond the snapshot lifetime, use the original owned operations. Automatic selection still inspects the matching sibling group to detect ambiguity. Broken paths retain their precise diagnostics.
 
+### Visit links without building lists
+
+Use a [snapshot visitor](../packages/echo/src/snapshot.blood) to find a nearby definition, count matches or stop when a view is full. Both operations validate the entire requested path **before** calling your code. A broken path returns the same issue as `trace` and calls nothing. Return `.Continue` to keep reading or `.Stop` to finish successfully.
+
+- `visit_path(target, visit)` passes each key from the target through the root. Stop at the first match for the nearest definition.
+- `visit_descendants(target, visit)` passes the key, depth and leaf flag in the same order as `descendants`. It excludes the target. Direct children have depth 1. A valid leaf makes no calls.
+
+This continues the lamp example. The caller chooses what to keep, not Echo.
+
+```blood
+let leaves = 0u64
+assert snapshot.visit_descendants(lamp, { _, _, leaf =>
+    if leaf { leaves += 1 }
+    .Continue
+}).is_ok()
+assert leaves == 1
+
+let found = false
+assert snapshot.visit_path(guide, { key =>
+    found = key.kind == "minecraft:block"
+    if found { .Stop } else { .Continue }
+}).is_ok()
+assert found
+```
+
+Successful walks borrow keys and need no heap storage of their own. Clone a key inside the callback if you need to keep it. Callbacks, diagnostics and owned results can still allocate. The [field guide](../packages/echo/src/reader.blood) keeps page indices only. The [inspector](../examples/inspector/lib.blood) stops on the first excess leaf, before formatting any paths. See the [downstream tests](../examples/reader/traversal_tests.blood) for mixed publishers and early exits.
+
 ## Replace a catalog safely
 
 The [session API](../packages/echo/src/session.blood) keeps one published snapshot and its dependent state together. Use it for a live view, a set of watches or another consumer-defined value. Plain snapshots remain sufficient for static queries.
@@ -90,13 +124,117 @@ Choose distinct output files outside the content directory. Neither output can r
 
 The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. Each [source](../examples/content) is an array of typed declarations with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
 
-The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
+The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. The pack verifier preserves validated index bytes. Only deliberate test variants change the source list, and they must still fit the byte limit. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
 
 A malformed or unreadable listed file prevents publication. A missing or incompatible relationship instead leaves unrelated content usable. The importer reports the publishing asset, zero-based entry, expected and observed contracts, and a possible repair. For example, requesting an unsupported cue version yields:
 
 ```text
 access:pulse.json[0] access:pulse: bells:ready expected sound:cue@2, found sound:cue@1; update the reference or install a compatible definition
 ```
+
+## Define an extension
+
+Use [`echo.Extension<Input, Decision, View>`](../packages/echo/src/extensions.blood) for behavior supplied by a Blood consumer. The record type owns validation, the decision and its presentation. Echo owns exact selection and the lifetime of the decoded data. No renderer, game service or global registration is required.
+
+```blood
+namespace guest
+
+@derive(Copy, std.Json)
+priv struct Level { minimum: u32 }
+
+impl echo.Extension<u32, bool, str> for Level {
+    fn contract() -> (str, u32) { ("mill:level", 1) }
+
+    fn validate(level: Level, target: echo.Ref) -> Result<(), str> {
+        if target.kind != "mill:tank" || target.version != 1 { return .Err("Expected a v1 tank") }
+        if level.minimum > 100 { return .Err("Invalid percentage") }
+        .Ok(())
+    }
+
+    fn evaluate(level: Level, percent: u32) -> bool { percent >= level.minimum }
+
+    fn present(_level: Level, ready: bool) -> str {
+        if ready { "Ready" } else { "Refill" }
+    }
+}
+
+test "a linked extension needs no game or renderer" {
+    let tank = echo.Ref { id: "plant:coolant", kind: "mill:tank", version: 1 }
+    let key = echo.Ref { id: "yard:gauge", kind: "mill:level", version: 1 }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(tank, .None).is_ok()
+    assert catalog.add_payload(key, tank, Level { minimum: 35 }).is_ok()
+    let snapshot = echo.Catalog.publish(move catalog)
+    let .Ok(gauge) = snapshot.bind<Level, u32, bool, str>(tank, .None) else { assert false; return }
+    assert gauge.present(gauge.evaluate(34)) == "Refill"
+    assert gauge.present(gauge.evaluate(35)) == "Ready"
+}
+```
+
+Instead of `add_payload`, a publisher can put the same contribution in `yard/gauge.json`. The target must already exist in the catalog or arrive from another source before binding.
+
+```json
+[
+  {
+    "key": {"id":"yard:gauge","kind":"mill:level","version":1},
+    "target": {"id":"plant:coolant","kind":"mill:tank","version":1},
+    "payload": {"minimum":35}
+  }
+]
+```
+
+- **Load:** The importer checks the publisher and link structure, not the rules of every downstream mod. A payload needs a parent and cannot share a declaration with `recipe`. A plain link can still be discovered. JSON cannot install code or grant access to another mod.
+- **Bind:** The linked type supplies its own kind and version. `.None` requires exactly one compatible direct offer. Use `.Some("yard:gauge")` to choose by ID. Multiple matches return `Ambiguous`. A missing, malformed or rejected payload returns `InvalidExtension` with the selected ID, reason and source location when loaded from a pack. Echo never tries a different provider after rejection.
+- **Run:** The binding owns its key, target and validated definition. Evaluation and presentation take no asset callbacks. The consumer supplies the sample, decides whether to use the result and renders the view. A decision is not proof of an authoritative event.
+- **Reload:** Build a replacement before dropping the working binding. An owned binding does not automatically follow a changed catalog. For asynchronous work, use `Catalog.prepare` and [session revisions](#replace-a-catalog-safely) as in the [kiln alarm tests](../examples/reader/extension_tests.blood). A stored binding alone does not protect a queued task from stale delivery.
+
+## Place a panel
+
+Use [`Panel.place`](../packages/echo/src/layout.blood) with a logical viewport, not framebuffer pixels. For example, center a status panel above a reserved 48-pixel strip. The caller supplies the reservation; Echo does not assume a particular hotbar or GUI scale.
+
+```blood
+let status = echo.Panel {
+    width: 122.0f32, height: 36.0f32, min_height: 36.0f32,
+    horizontal: .Center, vertical: .End
+}
+let safe = echo.Insets { left: 8.0f32, right: 8.0f32, bottom: 48.0f32 }
+let .Some(rect) = status.place(427.0f32, 240.0f32, safe) else { assert false; return }
+assert rect.x == 152.0f32 && rect.y == 156.0f32
+assert rect.y + rect.h == 192.0f32
+```
+
+Set `horizontal` and `vertical` independently to `.Start` (default), `.Center` or `.End`. Insets default to zero. Echo rounds the available space inward to whole pixels and fits the preferred dimensions, down to the minimums (one pixel by default). It returns `.None` for invalid dimensions, negative insets, non-finite values or too little space. The caller chooses whether to switch to a compact design or omit the panel.
+
+Use the returned `x`, `y`, `w` and `h` for both clipping and interaction. Recompute on resize. This function has no renderer, persistent state or heap allocation. It does not detect other overlays or replace vanilla screens.
+
+## Share a live value
+
+A [signal](../packages/echo/src/signal.blood) belongs to the caller. Sample it once per increasing frame number and borrow the result from the screen or overlay. A duplicate or older frame returns false without running the callback. A missing measurement is a real update: it clears the previous value. Reading any other frame returns `.None`. Use one frame clock per signal; recreate it when the clock resets. This is a linked API, not a global runtime registry.
+
+```blood
+let key = echo.Ref { id: "mill:power", kind: "mill:readout", version: 1 }
+let .Some(power) = echo.Signal.new<u64>(key, "Output", "W") else { assert false; return }
+assert power.sample(12, { => .Some(80) })
+assert power.read(12) is .Some(watts) && watts == 80
+assert power.sample(13, { => .None })
+assert power.read(13).is_none()
+
+let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+let draft = profile.clone()
+let right = echo.Widget { visible: true, horizontal: .End, scale: 125 }
+assert draft.set(power.key(), right).is_ok()
+let bytes = ""
+assert draft.save({ json => bytes = json.clone(); true }).is_ok()
+let .Ok(restored) = echo.HudProfile.open("pilot", .Some(bytes)) else { assert false; return }
+let widget = restored.get(power.key(), echo.Widget {})
+let size = echo.Panel { width: 80.0f32, height: 24.0f32 }
+assert widget.place(400.0f32, 240.0f32, size) is .Some(r) && r.x == 300.0f32
+```
+
+- **Publisher:** provide a valid reference, a nonblank label (96 UTF-8 bytes maximum) and a unit (32 bytes maximum, empty for unitless). A [noncopy reading](../examples/reader/signal_tests.blood) can contain a name and quantity. The consumer decides how to format it.
+- **Player:** a [HUD profile](../packages/echo/src/hud.blood) holds up to 64 overrides and 64 KiB encoded. The lookup matches ID, kind and version. A missing key uses the current publisher default. `reset(key)` removes only that override. Do not rebuild the profile from available publishers: their absent peers may return.
+- **Host:** pass `.None` only for a confirmed missing document. Keep the active profile while editing a clone. Adopt the draft only after the save callback accepts the complete replacement. The owner label detects a mismatch; it does not authenticate the user. Keep world and profile selection outside the library.
+- **Placement:** widgets default to hidden, top left and 100%. Scale applies to the preferred size and readability floor, not insets. Supply earlier rectangles as the final argument to `Widget.place` to avoid overlap. A widget shifts vertically within its column, or returns `.None` if hidden, outside 75–200%, or unable to fit. The host scales the contents and chooses priority. See the [dashboard](../examples/fieldguide/dashboard.blood) and [edge cases](../examples/reader/hud_tests.blood).
 
 ## Use rules without Minecraft
 
@@ -146,29 +284,47 @@ An observation is **not** a credential. Only the host adapter decides whether it
 
 [Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
 
-- **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the libraries and client, independently from the save schema and content contract versions.
+- **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the library and client, independently from the save schema and content contract versions.
 - **Build once per directory.** Set `MARROW_SDK` to the intended clean Git source checkout. The scripts compile a temporary CLI and record the exact Git revision. The compiler emits `marrow.lock` with each mod’s source digest. Echo adds a create-only `marrow.lock.json` with those exact IDs, versions and digests, the verified pack digest, channel and runtime pins. Empty `layers` describe a local build, not a registry download. Keep both files next to the `.clot`. Live runs rebuild the CLI, native library and Java host together from a temporary copy of the same Git revision. Ignored output from earlier checkouts is not part of the build.
 - **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. We rechecked a 0.3.2 planner pack and its world lock using the original compiler and SDK after moving the build default to 0.3.3. Make a separate build if you intentionally change the target.
 - **World check.** `--world` reads an existing `.marrow/pack.lock.json` under the supplied world directory. It compares schema, Minecraft version and code, world data version, Marrow version, host and mod ABI, and required pack hash. Missing metadata or differences fail the check in either direction. The host’s required pack hash does not cover every client-only change. This is a local compatibility check, not authenticity verification, backup creation or a launcher-wide policy.
 
 ## Save local projects
 
-Add [echo_plan](../packages/plan) to the workspace alongside `echo`. A project can target any well-formed `echo.Ref`. It does not need a guide, a catalog or a running quest. One project belongs to each exact ID, kind and version in a notebook. A step is a stable name within the target, not a frame offset.
+Use `echo.Projects` from the same dependency. A project can target any well-formed `echo.Ref`. It does not need a guide, a catalog or a running quest. One project belongs to each exact ID, kind and version in a notebook. A step is a stable name within the target, not a frame offset.
 
 ```blood
-let .Ok(book) = echo_plan.Projects.open("player", .None) else { assert false; return }
+let .Ok(book) = echo.Projects.open("player", .None) else { assert false; return }
 let dock = echo.Ref { id: "sailing:route#pier", kind: "sailing:stop", version: 1 }
-let project = echo_plan.Plan {
+let project = echo.Plan {
     anchor: dock.clone(), step: .Some("footing"), note: "Start at the north end",
-    materials: [echo_plan.Material { name: "Oak slab", quantity: 12 }]
+    materials: [echo.Material { name: "Oak slab", quantity: 12 }]
 }
 let saved = ""
 assert book.put(project, { bytes => saved = bytes.clone(); true }).is_ok()
-let .Ok(restored) = echo_plan.Projects.open("player", .Some(saved)) else { assert false; return }
+let .Ok(restored) = echo.Projects.open("player", .Some(saved)) else { assert false; return }
 assert restored.index(dock) == .Some(0) && restored.entries()[0] == project
 ```
 
 - The host chooses one writer and a separate storage location for each world and owner. The owner label is checked on load, not authenticated. Pass `.None` **only** for a missing document. Never turn a read error into an empty notebook.
 - The callback receives the complete versioned JSON document. Return true only if the host accepted the replacement. A refusal keeps the previous state. Repeating an unchanged `put` or removing an absent anchor skips the callback. Never store a position from `index` as identity.
-- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes) and up to 32 rows with names up to 48 bytes, positive counts and manual checkmarks. The total byte limit applies even below the row limits.
-- To reopen a guide pin, use `reader.open_exact(plan.anchor, plan.step)`. Unlike `follow` it never selects a related page. A missing or incompatible page or frame leaves the current view unchanged. Use `reader.page(anchor)` for the exact translation without navigating.
+- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes), up to 32 personal rows and an optional recipe with 1–32 ingredients. Material and recipe names have a 48-byte limit. Quantities are positive and checkmarks belong to the player. `Plan.ready_count()` counts checked rows across both sections, not quantities. The total byte limit applies even below the row limits.
+- Format 1 still loads and an unchanged save writes nothing. An explicit save that includes recipe or item identities advances to format 2. Removing a recipe never downgrades the document. Old clients reject format 2 rather than losing fields on a later edit.
+
+### Use a recipe from a guide
+
+The [reader](../packages/echo/src/reader.blood) owns the same snapshot that supplied its pages. `reader.draft(book)` creates an editable copy at the current frame or returns `.None` outside a page. The copy preserves any previous project for that exact anchor. Commit it with `book.put`. Use `reader.resume(plan)` to return to the named step. A missing page or frame leaves navigation unchanged.
+
+A mod can call `catalog.add_recipe(anchor, recipe)` directly or supply a [JSON declaration](field-guide.md#add-a-recipe). Choose by the complete reference, not display text or array position. Here is the selection operation for a host that already has a draft and a selected reference:
+
+```blood
+priv fn select_build(mut draft: echo.Plan, reader: echo.Reader, selected: echo.Ref) -> Result<(), echo.ProjectError> {
+    draft.choose(reader.snapshot(), selected)
+}
+```
+
+- `snapshot.recipes(anchor)` borrows only direct recipes in public ID order. It returns an empty slice for a valid subject without offers, or an issue for a broken reference. `snapshot.has_path(anchor)` checks availability without allocating a diagnostic. You can use either operation without a guide.
+- `plan.recipe_status(snapshot)` returns `Manual`, `Available`, `Unavailable` or `Changed`. The plan owns a copy of the original choice. Different wording or order does not move checkmarks. A changed item contract or quantity requires explicit reselection. A different recipe version, kind or parent never silently replaces the original.
+- `plan.row_count()`, `row(i)` and `toggle(i)` cover recipe ingredients followed by personal rows. `recipe_rows()` gives the boundary. `remove_manual(i)` rejects ingredient rows, and `clear_recipe()` drops only the chosen recipe. None of these operations writes to a save until the host commits the draft.
+
+See the [standalone reader](../examples/reader/project_tests.blood) and [recipe cases](../examples/reader/recipe_tests.blood) for full examples without Marrow, a GUI or a world.

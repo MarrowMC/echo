@@ -1,18 +1,14 @@
 # Echo
 
-**Echo 0.2.0 preview** · Minecraft 26.4.1 · Marrow 0.3.3 · Blood 0.0.22 · JDK 25
+**Echo 0.3.0 preview** · Minecraft 26.4.1 · Marrow 0.3.3 · Blood 0.0.22 · JDK 25
 
 Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack author can link an article to a block, attach a hint to a named lesson step, or add a second explanation without changing the original mod.
 
-| Package | What it provides | Depends on |
-| --- | --- | --- |
-| [`echo`](packages/echo) | Typed links, catalog replacement, observations and local rules | Blood only |
-| [`echo_guide`](packages/guide) | Localized search, navigation and captioned playback | `echo` |
-| [`echo_plan`](packages/plan) | Pinned steps, notes and material checklists | `echo` |
+**One library, one dependency:** add [`echo`](packages/echo) with `Dep { name: "echo", caps: [] }`. A catalog connects typed subjects, articles, lesson steps and recipe choices. The same reader turns a lesson into a project and returns to its named step. Use just the catalog or rules if your mod has no book. The library needs no Minecraft installation, world permissions or renderer.
 
-All three libraries run without Minecraft. The [field guide](examples/fieldguide) and its [optional planner](examples/planner) use the same APIs available to other mods. This is a preview, not a stable SDK or a server-authoritative quest system.
+The [field guide](examples/fieldguide) is one example app built on that API. It supplies the game controls and storage, not a second set of planning rules. [Migrating a 0.2.x consumer](docs/library.md#upgrading-from-02x) requires a source change. This is a preview, not a stable SDK or a server-authoritative quest system.
 
-[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Define an extension](docs/library.md#define-an-extension) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
 ## Use the library
 
@@ -27,7 +23,13 @@ python3 -B -m unittest discover -s scripts
 blood run research.main -- examples/research/voyage.json
 ```
 
-Start with the [standalone reader](examples/reader) or [catalog example](docs/library.md#use-the-library). The [research example](examples/research) evaluates a sailing rule without a book or renderer.
+Start with the [standalone consumer tests](examples/reader/tests.blood) or [catalog example](docs/library.md#use-the-library). The [research example](examples/research) evaluates a sailing rule without a book or renderer.
+
+## Build a mod interface
+
+Use [`echo.Panel`](docs/library.md#place-a-panel) to fit a HUD or screen inside a logical viewport. Set a minimum readable size, choose the alignment on each axis and reserve the edges your host already uses. The [field guide](examples/fieldguide/layout.blood) and [inspector](examples/inspector/lib.blood) use the same operation. The host still draws the result and handles input.
+
+Use [`echo.Signal<T>` and `echo.HudProfile`](docs/library.md#share-a-live-value) to display one measurement in several places and keep a player’s layout even when a provider is absent. The [kiln alarm](examples/reader/extension_tests.blood) demonstrates custom logic; the [signal tests](examples/reader/signal_tests.blood) show how to share a reading without copying it. Neither needs Minecraft.
 
 ## Try the field guide
 
@@ -36,18 +38,22 @@ Use the [pinned SDK](#run-the-minecraft-proof) and a fresh output directory for 
 ```sh
 python3 scripts/verify_guide.py --pack-only --out dist/guide-test
 python3 scripts/verify_guide.py --extended --pack-only --out dist/guide-extended
-python3 scripts/verify_guide.py --planner --prepare --out dist/guide-planner
+python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner
 ```
 
 **Host status:** the stable tag builds the packs, but its test driver rejects the current Minecraft version. [Live checks](docs/field-guide.md#what-the-tests-establish) used a separate development host with input and lifecycle fixes. With a compatible host, press **G** alone in a world. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
 
-**Local projects are opt-in.** In the planner build, press **F6** on a page, enter a note or materials and press **F8**. From the library, **F6** opens the first pin. Use the header arrows to select a project, then **F9** to resume its exact step. The pinned SDK bundles saves with `WorldWrite`. The default pack never requests it. See [storage and controls](docs/field-guide.md#local-projects) before enabling it.
+**Try the whole flow:** open **Quest hint**, advance a step, then press **F6** to pin it. Press **F7** for recipes, compare the ingredients and choose **Use recipe**. Add a note or personal materials, check rows, and press **F8** to save. **F9** returns to the exact step. The [Keeper add-on](tests/addons/keeper/notes.json) contributes another recipe without editing the original lesson.
+
+**Build a HUD:** press **H** in the world or choose **HUD** in the library. Show a widget, change its anchor and size, then **Apply**. The [layout editor](docs/field-guide.md#player-hud) and passive overlay share the same readings. With `--world-save`, enable **Materials** to see your saved checkmarks while building.
+
+The default notebook lasts until you close the guide. For [local world saves](docs/field-guide.md#local-projects), build with `--world-save`. The pinned SDK bundles that service with `WorldWrite`, so the default pack never requests it.
 
 These are authored diagrams, not world reads. The [keyboard controls](docs/field-guide.md#controls) avoid a host issue where the camera follows pointer movement. Some accented glyphs display as question marks.
 
 ## Check scaling
 
-Run `blood --json bench benchmarks` for [the public workloads](benchmarks/catalog.blood). Compare `allocs_per_iter` and `heap_bytes_per_iter` for 1, 64 and 1,000 siblings. The named lookup returns a single owned reference. The borrowed variants use a prebuilt snapshot; the publication case includes construction and sorting. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
+Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter`. The [catalog](benchmarks/catalog.blood) and [guide](benchmarks/guide.blood) workloads vary owned selection and navigation across 1, 64 and 1,000 siblings. Borrowed lookup uses 1,000. The [HUD workload](benchmarks/hud.blood) compares a three-widget layout with a full profile. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
 
 ## Versions and upgrades
 
@@ -77,7 +83,7 @@ python3 scripts/verify_pack.py --prepare --out dist/harbor
 
 Omitting both flags requests live `mc-driver` verification. **The v0.3.3 driver rejects Minecraft 26.4.1.** For a [live run](docs/field-guide.md#live-prerequisites) use a compatible development checkout with `--channel nightly`. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
-The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
+The pack verifier tests each selected consumer against an isolated SDK once per invocation. With no `--case`, it runs seven [inspector](examples/inspector/report_tests.blood) cases. The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
 
 | Case | Expected observation |
 | --- | --- |
@@ -91,7 +97,7 @@ The [inspector](examples/inspector/lib.blood) starts with just [two subjects](ex
 
 The reload scenario uses Marrow’s `ConfigReload` hook. The test driver sets `inspector.catalog` to select named indexes already packaged as `inspector:<name>.json`. It starts at `catalog`, enables `tides`, rejects `broken` (malformed asset), `absent` (unreadable index) and `incomplete` (missing required route), then accepts `quiet` (optional cue absent) and restores `catalog`. The checks compare all expected HUD rows and the active or rejected status at each step. This is in-world replacement of **prepacked data**, not a filesystem watcher, a new binary load, or a call between independent native providers.
 
-The example demonstrates relationships only. It does not play sounds, award quest credit or change the world.
+The inspector demonstrates relationships only. It does not play sounds, award quest credit or change the world.
 
 ## Check vanilla server observations
 

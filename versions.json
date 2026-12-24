@@ -14,13 +14,14 @@
   "lts": null,
   "nightly_blood": "0.0.22",
   "mods": {
-    "echo": "0.2.0",
-    "echo_guide": "0.2.0",
-    "echo_plan": "0.2.0",
-    "fieldguide": "0.2.0",
+    "echo": "0.3.0",
+    "fieldguide": "0.3.0",
     "inspector": "0.2.0",
-    "station": "0.2.0",
-    "waypoint": "1.0.0"
+    "station": "0.2.0"
+  },
+  "test_mods": {
+    "waypoint": "1.0.0",
+    "wayfinder": "0.1.0"
   },
   "sdk": "^0.3.2"
 }

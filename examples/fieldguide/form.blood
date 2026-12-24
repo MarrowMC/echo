@@ -1,0 +1,179 @@
+namespace fieldguide
+
+// Reserve a separate line for the selected recipe only when attached.
+priv fn recipe_space(e: Editor) -> f32 {
+    if e.draft.recipe.is_some() { 16.0f32 } else { 0.0f32 }
+}
+
+priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.Ui } {
+    let y = r.y + recipe_space(e)
+    let x = r.x + 12.0f32
+    let w = r.w - 24.0f32
+    let note = marrow.Ui.text_edit("note", e.draft.note, "Add a note...", echo.NOTE_LIMIT.to_u32(),
+        marrow.rect(x, y + 57.0f32, w, 19.0f32), 0)
+    let item = marrow.Ui.text_edit("material", e.item, "Material...", echo.NAME_LIMIT.to_u32(),
+        marrow.rect(x, y + 100.0f32, w - 108.0f32, 19.0f32), 0)
+    let qty = marrow.Ui.text_edit("quantity", e.count, "Qty", 10,
+        marrow.rect(x + w - 103.0f32, y + 100.0f32, 52.0f32, 19.0f32), marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
+    if note.changed || item.changed || qty.changed {
+        e.feedback = .None
+    }
+    if note.changed { e.draft.note = move note.value }
+    if item.changed { e.item = move item.value }
+    if qty.changed { e.count = move qty.value }
+    button("add", "+ Add", x + w - 46.0f32, y + 99.0f32, 46.0f32, false) || item.submitted || qty.submitted
+}
+
+priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
+    let x = r.x + 12.0f32
+    let right = r.x + r.w - 12.0f32
+    let count = e.draft.row_count()
+    let ready = e.draft.ready_count()
+    let offset = recipe_space(e)
+    let top = r.y + offset + 86.0f32
+    label("materials", "Materials", x, top, MINT)
+    clipped("tally", "$ready / $count ready", x + 65.0f32, top, r.w - 136.0f32, MUTED)
+    // A row has a 20px control on a 24px pitch. Leave two clear pixels
+    // before the feedback line, without reserving a whole extra row.
+    let first_y = top + 38.0f32
+    let footer = r.y + r.h - 43.0f32
+    let visible = std.f32.floor((footer - first_y + 2.0f32) / 24.0f32).to_u64()
+    let limit = if count > visible { count - visible } else { 0u64 }
+    e.first = std.num.min(e.first, limit)
+    let action: Edit = .Idle
+    if count == 0 {
+        label("no_materials", "Add materials as you plan your build.", x, top + 46.0f32, MUTED)
+    }
+    for i in e.first..std.num.min(count, e.first + visible) {
+        let y = first_y + (i - e.first).to_f32() * 24.0f32
+        let .Some(row) = e.draft.row(i) else { continue }
+        let color = if row.ready { MINT } else { INK }
+        let mark = if row.ready { "x" } else { " " }
+        if button("check.$i", mark, x, y, 20.0f32, row.ready) { action = .Toggle(i) }
+        let manual = i >= e.draft.recipe_rows()
+        let width = if manual { r.w - 76.0f32 } else { r.w - 51.0f32 }
+        clipped("row.$i", "${row.quantity} x ${row.name}", x + 27.0f32, y + 6.0f32, width, color)
+        if manual && button("remove.$i", "-", right - 20.0f32, y, 20.0f32, false) { action = .Remove(i) }
+    }
+    // Scroll in the header, not on top of the last visible material name.
+    if e.first > 0 {
+        if button("rows_up", "^", right - 43.0f32, top - 8.0f32, 19.0f32, false) { action = .Scroll(e.first - 1) }
+    }
+    if e.first < limit {
+        if button("rows_down", "v", right - 19.0f32, top - 8.0f32, 19.0f32, false) { action = .Scroll(e.first + 1) }
+    }
+    action
+}
+
+priv fn ingredients(recipe: echo.Recipe, start: u64, r: marrow.Rect) -> Edit needs { marrow.Ui } {
+    let x = r.x + 12.0f32
+    let right = r.x + r.w - 12.0f32
+    let count = recipe.materials.len()
+    // Reserve the feedback line and footer even when there is no error.
+    let visible = std.f32.floor((r.h - 171.0f32) / 13.0f32).to_u64()
+    let limit = if count > visible { count - visible } else { 0u64 }
+    let first = std.num.min(start, limit)
+    let end = std.num.min(count, first + visible)
+    let range = if count == 0 { "None" } else { "${first + 1}-$end / $count" }
+    clipped("ingredient_count", "Ingredients  $range", x, r.y + 109.0f32, r.w - 74.0f32, MINT)
+    for i in first..end {
+        let row = recipe.materials[i]
+        let y = r.y + 125.0f32 + (i - first).to_f32() * 13.0f32
+        clipped("ingredient.$i", "${row.quantity} x ${row.name}", x, y, r.w - 24.0f32, INK)
+    }
+    if first > 0 && button("ingredients_up", "^", right - 44.0f32, r.y + 102.0f32, 20.0f32, false) {
+        return .Ingredients(if first > visible { first - visible } else { 0u64 })
+    }
+    if first < limit && button("ingredients_down", "v", right - 20.0f32, r.y + 102.0f32, 20.0f32, false) {
+        return .Ingredients(std.num.min(first + visible, limit))
+    }
+    .Idle
+}
+
+priv fn recipe_picker(e: Editor, snapshot: echo.Snapshot, cursor: Picker, r: marrow.Rect) -> Edit needs { marrow.Ui } {
+    let x = r.x + 12.0f32
+    let right = r.x + r.w - 12.0f32
+    let w = r.w - 24.0f32
+    let y = r.y + r.h - 29.0f32
+    let action: Edit = .Idle
+    label("recipe_heading", "Recipes", x, r.y + 42.0f32, MINT)
+    let i = cursor.index
+    if snapshot.recipes(e.draft.anchor) is .Ok(options) && i < options.len() {
+        let recipe = options[i]
+        clipped("recipe_count", "${i + 1} / ${options.len()}", x + 57.0f32, r.y + 42.0f32, w - 106.0f32, MUTED)
+        if i > 0 && button("prev_recipe", "<", right - 44.0f32, r.y + 36.0f32, 20.0f32, false) { action = .Preview(i - 1) }
+        if i + 1 < options.len() && button("next_recipe", ">", right - 20.0f32, r.y + 36.0f32, 20.0f32, false) { action = .Preview(i + 1) }
+        clipped("recipe_name", recipe.name, x, r.y + 61.0f32, w, GOLD)
+        clipped("recipe_source", "Source: ${recipe.key.id}", x, r.y + 76.0f32, w, INK)
+        clipped("recipe_type", "Type: ${recipe.key.kind} v${recipe.key.version}", x, r.y + 89.0f32, w, MUTED)
+        let scroll = ingredients(recipe, cursor.first, r)
+        if !(scroll is .Idle) { action = scroll }
+        if button("use_recipe", "Use recipe", right - 80.0f32, y, 80.0f32, true) { action = .UseRecipe }
+    } else {
+        clipped("no_recipes", "No recipes available for this lesson.", x, r.y + 65.0f32, w, MUTED)
+    }
+    if e.feedback is .Error(reason) {
+        clipped("recipe_error", reason, x, y - 14.0f32, w, GOLD)
+    }
+    if e.draft.recipe.is_some() && button("remove_recipe", "Remove recipe", x + 67.0f32, y, 99.0f32, false) { action = .ClearRecipe }
+    if button("cancel_recipe", "Cancel", x, y, 62.0f32, false) { action = .Back }
+    action
+}
+
+priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Edit) -> Edit needs { marrow.Ui } {
+    if e.picker is .Some(cursor) {
+        let picked = recipe_picker(e, reader.snapshot(), cursor, r)
+        if key is .Back || key is .UseRecipe || key is .Preview(_) { return key }
+        return picked
+    }
+    let x = r.x + 12.0f32
+    let right = r.x + r.w - 12.0f32
+    let action = key
+    let total = e.journal.book.entries().len()
+    let slot = e.journal.book.index(e.draft.anchor)
+    if slot is .Some(i) {
+        label("project_count", "${i + 1} / $total", right - 111.0f32, r.y + 13.0f32, MUTED)
+        if i > 0 {
+            if button("prior_pin", "<", right - 66.0f32, r.y + 7.0f32, 20.0f32, false) { action = .Select(i - 1) }
+        }
+        if i + 1 < total {
+            if button("next_pin", ">", right - 42.0f32, r.y + 7.0f32, 20.0f32, false) { action = .Select(i + 1) }
+        }
+    } else { label("new_pin", "New pin", right - 76.0f32, r.y + 13.0f32, GOLD) }
+    let title = if reader.page(e.draft.anchor) is .Some(page) { page.title.clone() } else { e.draft.anchor.id.clone() }
+    let detail = if e.draft.step is .Some(step) { "$title  /  $step" } else { title }
+    clipped("project_title", detail, x, r.y + 41.0f32, r.w - 91.0f32, GOLD)
+    if button("recipes", "Recipes", right - 62.0f32, r.y + 35.0f32, 62.0f32, false) || key is .Recipes {
+        marrow.Ui.set_focus(0)
+        action = .Recipes
+    }
+    if e.draft.recipe is .Some(active) {
+        let status = e.draft.recipe_status(reader.snapshot())
+        let warning = status is .Changed || status is .Unavailable
+        let prefix = if status is .Changed { "Recipe changed" } else if status is .Unavailable { "Recipe missing" } else { "Recipe" }
+        clipped("active_recipe", "$prefix: ${active.name}", x, r.y + 58.0f32, r.w - 24.0f32, if warning { GOLD } else { MINT })
+    }
+    if fields(mut e, r) && action is .Idle { action = .Add }
+    let row = checklist(mut e, r)
+    if !(row is .Idle) { action = row }
+    let unsaved = dirty(e)
+    let line = match e.feedback {
+        .None => if e.journal.temporary { if unsaved { "Unsaved / session only" } else { "Kept until guide closes" } } else if unsaved { "Unsaved edits" } else { "Local world" },
+        .Accepted => if e.journal.temporary { "Kept until guide closes" } else { "Queued for world save" },
+        .ConfirmUnpin => "Unpin again to delete this project.",
+        .Error(reason) => reason.clone(),
+    }
+    let warning = unsaved || e.feedback is .Error(_) || e.feedback is .ConfirmUnpin
+    clipped("project_status", line, x, r.y + r.h - 43.0f32, r.w - 24.0f32, if warning { GOLD } else { MINT })
+    let y = r.y + r.h - 29.0f32
+    let w = std.f32.floor((r.w - 39.0f32) / 4.0f32)
+    let back = if unsaved { "Discard" } else { "< Guide" }
+    if button("return", back, x, y, w, false) { return .Back }
+    if slot.is_some() {
+        let forget = if e.feedback is .ConfirmUnpin { "Confirm" } else { "Unpin" }
+        if button("unpin", forget, x + w + 5.0f32, y, w, false) { return .Forget }
+    }
+    if button("resume", "Open step", right - w * 2.0f32 - 5.0f32, y, w, false) { return .Resume }
+    if button("save", "Save", right - w, y, w, true) { return .Save }
+    action
+}

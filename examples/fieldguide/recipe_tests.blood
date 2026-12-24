@@ -1,0 +1,165 @@
+namespace fieldguide
+
+priv fn recipe_reader() -> echo.Reader fails { std.Malformed } {
+    let anchor = echo.Ref { id: "demo:jetty", kind: "demo:build", version: 1 }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(anchor, .None).is_ok()
+    let materials = Vec.new<echo.Material>()
+    for i in 0..8 {
+        let item = echo.Ref { id: "demo:part_$i", kind: "demo:item", version: 1 }
+        assert catalog.add(item, .None).is_ok()
+        materials.push(echo.Material { name: "Timber component $i", quantity: 2, item: .Some(move item) })
+    }
+    for id in ["demo:wood", "demo:stone"] {
+        let recipe = echo.Recipe {
+            key: echo.Ref { id: id.clone(), kind: "demo:recipe", version: 1 },
+            name: "Jetty assembly", materials: materials.clone()
+        }
+        assert catalog.add_recipe(anchor, recipe).is_ok()
+    }
+    let edition = echo.Edition {
+        locale: "en_us", title: "Jetty", summary: "Build a landing", keywords: [], captions: Map.new<str, str>()
+    }
+    let lessons: Vec<echo.Lesson> = [echo.Lesson { anchor: move anchor, editions: [move edition], frames: [] }]
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, "en_us") else {
+        fail std.Malformed { at: 0 }
+    }
+    assert reader.enter(0)
+    move reader
+}
+
+test "recipe navigation cannot save, resume or discard the manual form" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    let reader = recipe_reader()?
+    provide { marrow.SimHost(sim) } {
+        let .Ok(e) = open_editor(load_plans, reader) else { assert false; return }
+        e.draft.note = "West bank"
+        e.item = "Torch"
+        assert change(write_world, mut e, mut reader, .Add) is .Stay
+        assert change(write_world, mut e, mut reader, .Toggle(0)) is .Stay
+        assert change(write_world, mut e, mut reader, .Save) is .Stay && !dirty(e)
+        let original = e.draft.clone()
+        e.item = "Fence"
+        e.count = "3"
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        assert change(write_world, mut e, mut reader, .Preview(1)) is .Stay
+        assert change(write_world, mut e, mut reader, .Save) is .Stay
+        assert change(write_world, mut e, mut reader, .Resume) is .Stay
+        assert change(write_world, mut e, mut reader, .Back) is .Stay && e.picker.is_none()
+        assert e.draft == original && e.item == "Fence" && e.count == "3"
+        assert load_plans() is .Ok(saved) && saved.book.entries()[0] == original
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        assert change(write_world, mut e, mut reader, .Preview(1)) is .Stay
+        assert change(write_world, mut e, mut reader, .UseRecipe) is .Stay && e.picker.is_none()
+        assert e.draft.recipe is .Some(active) && active.key.id == "demo:wood"
+        assert change(write_world, mut e, mut reader, .Toggle(0)) is .Stay
+        assert change(write_world, mut e, mut reader, .Remove(0)) is .Stay && e.feedback is .Error(_)
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        assert e.picker is .Some(cursor) && cursor.index == 1
+        assert change(write_world, mut e, mut reader, .UseRecipe) is .Stay
+        assert e.draft.row(0) is .Some(row) && row.ready
+        assert e.draft.row(8) is .Some(manual) && manual.ready
+        assert change(write_world, mut e, mut reader, .Add) is .Stay && e.first == 9
+        assert change(write_world, mut e, mut reader, .Remove(9)) is .Stay
+        assert e.draft.materials == original.materials && e.draft.note == original.note && dirty(e)
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        assert change(write_world, mut e, mut reader, .ClearRecipe) is .Stay && !dirty(e)
+        assert e.draft == original && e.picker.is_none()
+    }
+}
+
+test "minimum width picker pages ingredients safely and never applies an invalid selection" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    let reader = recipe_reader()?
+    let r = marrow.rect(6.0f32, 5.0f32, 280.0f32, 218.0f32)
+    provide { marrow.SimHost(sim) } {
+        let .Ok(e) = open_editor(load_plans, reader) else { assert false; return }
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        assert change(write_world, mut e, mut reader, .UseRecipe) is .Stay
+        let original = e.draft.clone()
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        marrow.sim_click(sim, "ingredients_down")
+        let page = project_form(mut e, reader, r, .Save)
+        assert page is .Ingredients(3)
+        let controls = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+            let visible: u64 = 0
+            for node in st.tree {
+                if node.id == "cancel_recipe" || node.id == "remove_recipe" || node.id == "use_recipe" {
+                    let b = node.bounds
+                    if b.x >= r.x + 12.0f32 && b.x + b.w <= r.x + r.w - 12.0f32 && b.y + b.h <= r.y + r.h { visible += 1 }
+                }
+                if node.id == "save" || node.id == "note" { return 0 }
+            }
+            visible
+        })
+        assert controls == 3
+        assert change(write_world, mut e, mut reader, page) is .Stay
+        assert change(write_world, mut e, mut reader, .Preview(2)) is .Stay
+        assert e.picker is .Some(cursor) && cursor.index == 0 && cursor.first == 3
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "next_recipe")
+        let next = project_form(mut e, reader, r, .Idle)
+        assert next is .Preview(1) && change(write_world, mut e, mut reader, next) is .Stay
+        assert e.picker is .Some(next_cursor) && next_cursor.index == 1 && next_cursor.first == 0
+        e.picker = .Some(Picker { index: 2 })
+        assert change(write_world, mut e, mut reader, .UseRecipe) is .Stay && e.feedback is .Error(_)
+        assert e.draft == original && e.picker.is_some()
+        assert change(write_world, mut e, mut reader, .Back) is .Stay
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "remove.0")
+        assert project_form(mut e, reader, r, .Idle) is .Idle
+        assert load_plans() is .Ok(journal) && journal.book.entries().is_empty()
+    }
+}
+
+test "the recipe picker owns navigation and Enter without saving the hidden form" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    desk.reader = recipe_reader()?
+    let app = App { desk: move desk, view: .Opening }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        for key in [marrow.KEY_F7, marrow.KEY_RIGHT, marrow.KEY_F8, marrow.KEY_F9] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, key)
+            handle_keys(mut app)
+            assert world_frame(mut app)
+        }
+        assert app.view is .Editing(editor) && editor.picker is .Some(cursor) && cursor.index == 1
+        assert load_plans() is .Ok(journal) && journal.book.entries().is_empty()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+        handle_keys(mut app)
+        assert world_frame(mut app)
+        assert app.view is .Editing(editor) && editor.picker.is_none() && editor.draft.recipe is .Some(r) && r.key.id == "demo:wood"
+        assert load_plans() is .Ok(empty) && empty.book.entries().is_empty()
+    }
+}
+
+test "two ingredients fit above feedback at 720p GUI scale three" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    let reader = recipe_reader()?
+    let .Some(r) = bounds(427.0f32, 240.0f32) else { assert false; return }
+    provide { marrow.SimHost(sim) } {
+        let .Ok(e) = open_editor(load_plans, reader) else { assert false; return }
+        assert change(write_world, mut e, mut reader, .Recipes) is .Stay
+        assert change(write_world, mut e, mut reader, .UseRecipe) is .Stay
+        marrow.sim_click(sim, "check.1")
+        assert project_form(mut e, reader, r, .Idle) is .Toggle(1)
+        let aligned = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+            for node in st.tree {
+                if node.id == "check.1" { return node.bounds.y + node.bounds.h + 2.0f32 <= r.y + r.h - 43.0f32 }
+            }
+            false
+        })
+        assert aligned
+    }
+}

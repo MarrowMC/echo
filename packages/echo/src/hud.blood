@@ -1,0 +1,157 @@
+namespace echo
+
+/// A user's placement preference. Publishers supply defaults, not saved geometry.
+@derive(Copy, Eq, std.Json)
+pub struct Widget {
+    pub horizontal: Align = .Start
+    pub vertical: Align = .Start
+    pub scale: u32 = 100
+    pub visible: bool = false
+}
+
+priv const EMPTY_LANE: [Bounds; 0] = []
+
+/// Inclusive percentage range for author defaults and player overrides.
+pub const MIN_WIDGET_SCALE: u32 = 75
+pub const MAX_WIDGET_SCALE: u32 = 200
+
+priv fn valid_scale(scale: u32) -> bool { scale >= MIN_WIDGET_SCALE && scale <= MAX_WIDGET_SCALE }
+
+// Each collision clears at least one obstacle in the direction of travel.
+// Scan again after a move: callers need not sort the preceding bounds.
+priv fn clear_lane(initial: Bounds, occupied: [Bounds], edge: f32, down: bool) -> Option<Bounds> {
+    let r = initial
+    for _ in 0..(occupied.len() + 1) {
+        let start = r.y
+        for other in occupied {
+            if r.x >= other.x + other.w || other.x >= r.x + r.w { continue }
+            if r.y >= other.y + other.h || other.y >= r.y + r.h { continue }
+            if down {
+                r.y = std.f32.ceil(other.y + other.h)
+                if r.y + r.h > edge { return .None }
+            } else {
+                r.y = std.f32.floor(other.y - r.h)
+                if r.y < edge { return .None }
+            }
+        }
+        if r.y == start { return .Some(r) }
+    }
+    .None
+}
+
+/// Scale the preferred and minimum size, never the host's insets. Pass earlier
+/// placements in priority order. Stack inward, preferring down at the center.
+@budget(max_heap_allocs: 0)
+pub fn Widget.place(widget: Widget, w: f32, h: f32, panel: Panel, safe: Insets = Insets {}, occupied: [Bounds] = EMPTY_LANE) -> Option<Bounds> {
+    if !widget.visible || !valid_scale(widget.scale) { return .None }
+    let factor = widget.scale.to_f32() / 100.0f32
+    let scaled = Panel {
+        width: panel.width * factor, height: panel.height * factor,
+        min_width: panel.min_width * factor, min_height: panel.min_height * factor,
+        horizontal: widget.horizontal, vertical: widget.vertical
+    }
+    let r = scaled.place(w, h, safe)?
+    if occupied.is_empty() { return .Some(r) }
+    if widget.vertical != .End {
+        if clear_lane(r, occupied, h - safe.bottom, true) is .Some(b) { return .Some(b) }
+        if widget.vertical == .Start { return .None }
+    }
+    clear_lane(r, occupied, safe.top, false)
+}
+
+priv const HUD_LIMIT: u64 = 64
+
+@derive(std.Json)
+priv struct HudEntry {
+    key: Ref
+    widget: Widget
+}
+
+@derive(std.Json)
+priv struct HudDocument {
+    format: u32
+    owner: str
+    entries: Vec<HudEntry>
+}
+
+/// Clone to edit a draft; adopt it only after the host accepts save.
+pub struct HudProfile {
+    priv owner: str
+    priv widgets: Map<Ref, Widget>
+}
+
+@derive(Copy, Eq)
+pub enum HudError {
+    Malformed, Unsupported, WrongOwner, InvalidKey, InvalidScale, Duplicate, Full, TooLarge, Rejected
+}
+
+priv fn validate_widget(key: Ref, widget: Widget) -> Result<(), HudError> {
+    if !key.valid() { return .Err(.InvalidKey) }
+    if !valid_scale(widget.scale) { return .Err(.InvalidScale) }
+    .Ok(())
+}
+
+/// None means a missing save. An absent publisher does not invalidate its entries.
+pub fn HudProfile.open(owner: str, saved: Option<str>) -> Result<HudProfile, HudError> {
+    if !valid_owner(owner) { return .Err(.WrongOwner) }
+    if saved is .Some(raw) {
+        if raw.len() > SAVE_LIMIT { return .Err(.TooLarge) }
+        let .Ok(data) = try std.json.decode<HudDocument>(raw) else { return .Err(.Malformed) }
+        if data.format != 1 { return .Err(.Unsupported) }
+        if data.owner != owner { return .Err(.WrongOwner) }
+        if data.entries.len() > HUD_LIMIT { return .Err(.Full) }
+        let widgets = Map.new<Ref, Widget>()
+        for entry in data.entries {
+            validate_widget(entry.key, entry.widget)?
+            if widgets.contains(entry.key) { return .Err(.Duplicate) }
+            widgets.insert(entry.key.clone(), entry.widget)
+        }
+        return .Ok(HudProfile { owner: move data.owner, widgets: move widgets })
+    }
+    .Ok(HudProfile { owner: owner.clone(), widgets: Map.new<Ref, Widget>() })
+}
+
+pub fn HudProfile.is_empty(p: HudProfile) -> bool { p.widgets.is_empty() }
+
+/// Only an exact contract overrides the publisher's current default.
+@budget(max_heap_allocs: 0)
+pub fn HudProfile.get(p: HudProfile, key: Ref, fallback: Widget) -> Widget {
+    // A few inline comparisons cost less than hashing both names. The map
+    // already owns dense slices; no second representation is needed.
+    if p.widgets.len() <= 4 {
+        let keys = p.widgets.keys_view()
+        for i in 0..keys.len() {
+            if keys[i] == key { return p.widgets.values_view()[i] }
+        }
+        return fallback
+    }
+    p.widgets.get(key) ?? fallback
+}
+
+pub fn HudProfile.set(mut p: HudProfile, key: Ref, widget: Widget) -> Result<(), HudError> {
+    validate_widget(key, widget)?
+    if p.widgets.len() == HUD_LIMIT && !p.widgets.contains(key) { return .Err(.Full) }
+    p.widgets.insert(key.clone(), widget)
+    .Ok(())
+}
+
+/// Forget this override only. Resetting an absent key is a no-op.
+pub fn HudProfile.reset(mut p: HudProfile, key: Ref) -> Result<(), HudError> {
+    if !key.valid() { return .Err(.InvalidKey) }
+    let _ = p.widgets.remove(key)
+    .Ok(())
+}
+
+pub fn HudProfile.save(p: HudProfile, store: str -> bool) -> Result<(), HudError> from { store } {
+    let entries = Vec.new<HudEntry>()
+    entries.reserve(p.widgets.len())
+    let keys = p.widgets.keys_view()
+    let values = p.widgets.values_view()
+    for i in 0..keys.len() {
+        entries.push(HudEntry { key: keys[i].clone(), widget: values[i] })
+    }
+    let encoded = std.json.encode(HudDocument { format: 1, owner: p.owner.clone(), entries: move entries })
+    if encoded.len() > SAVE_LIMIT { return .Err(.TooLarge) }
+    if !store(encoded) { return .Err(.Rejected) }
+    .Ok(())
+}

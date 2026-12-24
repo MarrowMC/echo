@@ -1,7 +1,7 @@
 Library {
     id: "echo"
     name: "Echo"
-    version: "0.2.0"
+    version: "0.3.0"
     sdk: "^0.3.2"
     side: .Both
     mc: ["26.4.1"]

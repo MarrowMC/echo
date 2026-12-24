@@ -1,0 +1,212 @@
+namespace echo
+
+/// When several lessons describe a subject, expose the choices rather than
+/// taking the first add-on that registered one.
+@derive(Copy, Eq)
+pub enum Destination { Opened, Choices, NoMatch }
+
+priv struct Results {
+    // None denotes a topic chooser. Some("") is a full, unfiltered search.
+    query: Option<str>
+    hits: Vec<u64>
+    selected: u64 = 0
+}
+
+// Moving to a page retains the existing results; only a topic chooser
+// replaces a list. History therefore never clones an entire search index.
+priv struct Location {
+    playback: Option<Playback>
+    results: Option<Results>
+}
+
+/// The snapshot owns the meaning of local indexes. None cross the public link boundary.
+pub struct Reader {
+    priv snapshot: Snapshot
+    priv pages: Map<str, Page>
+    priv results: Results
+    priv history: Vec<Location>
+    priv playback: Option<Playback> = .None
+}
+
+/// Validate anchors and every translation before exposing a page. Prefer the requested locale, then en_us, then the first edition.
+pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: str) -> Result<Reader, GuideError> {
+    lessons.sort_by { a, b => a.anchor.id.cmp(b.anchor.id) }
+    let pages = Map.new<str, Page>()
+    let hits = Vec.new<u64>()
+    for lesson in move lessons {
+        if snapshot.read().require_path(lesson.anchor) is .Err(error) { return .Err(.Reference(move error)) }
+        if pages.contains(lesson.anchor.id) { return .Err(.Duplicate(lesson.anchor.id.clone())) }
+        let page = compile_page(move lesson, locale)?
+        hits.push(pages.len())
+        pages.insert(page.anchor.id.clone(), move page)
+    }
+    .Ok(Reader { snapshot: move snapshot, pages: move pages, history: Vec.new<Location>(), results: Results { query: .Some(""), hits: move hits } })
+}
+
+/// Borrow the exact catalog revision that validated the current pages.
+pub fn Reader.snapshot(r: Reader) -> view Snapshot { r.snapshot }
+
+/// Number of results in the active search or subject chooser.
+pub fn Reader.count(r: Reader) -> u64 { r.results.hits.len() }
+
+/// Index of the highlighted row, starting at zero. An empty list has no result at that index.
+pub fn Reader.selected(r: Reader) -> u64 { r.results.selected }
+
+/// Move the highlight within the active list without opening a page.
+pub fn Reader.highlight(mut r: Reader, index: u64) -> bool {
+    if r.playback.is_some() || index >= r.count() { return false }
+    r.results.selected = index
+    true
+}
+
+/// Borrow the search text. A topic chooser presents an empty field.
+pub fn Reader.query(r: Reader) -> view str {
+    if r.results.query is .Some(text) { text } else { "" }
+}
+
+/// Borrow a result by position in the current list, not by durable ID.
+pub fn Reader.result(r: Reader, index: u64) -> Option<view Page> from { r } {
+    if index >= r.count() { return .None }
+    let page = r.pages.values_view()
+    .Some(page[r.results.hits[index]])
+}
+
+/// Match every word in the selected translation. Search only when the query changes.
+pub fn Reader.search(mut r: Reader, query: str) {
+    if r.results.query is .Some(previous) {
+        if previous == query { return }
+    }
+    r.playback = .None
+    r.history.clear()
+    let words = std.text.split_whitespace(std.text.lower(query))
+    r.results.query = .Some(query.clone())
+    r.results.hits.clear()
+    r.results.selected = 0
+    let pages = r.pages.values_view()
+    for i in 0..pages.len() {
+        let matched = for word in words {
+            if !pages[i].searchable.contains(word) { break false }
+        } else { true }
+        if matched { r.results.hits.push(i) }
+    }
+}
+
+priv fn remember(mut r: Reader, move results: Option<Results>) {
+    if r.history.len() == 32 {
+        let .Ok(_) = try r.history.remove(0) else { assert false; return }
+    }
+    r.pause()
+    r.history.push(Location { playback: r.playback, results: move results })
+    r.playback = .None
+}
+
+priv fn open_page(mut r: Reader, page: u64, position: u64 = 0) {
+    remember(mut r, .None)
+    r.playback = .Some(Playback { page, position })
+}
+
+/// Open a result from the visible list. Invalid positions leave the view unchanged.
+pub fn Reader.enter(mut r: Reader, index: u64) -> bool {
+    if index >= r.count() { return false }
+    if r.playback.is_none() { r.results.selected = index }
+    let page = r.results.hits[index]
+    open_page(mut r, page)
+    true
+}
+
+priv fn exact_index(r: Reader, anchor: Ref) -> Option<u64> {
+    let .Ok(i) = try r.pages.index_of_str(anchor.id) else { return .None }
+    if r.pages.values_view()[i].anchor == anchor { .Some(i) } else { .None }
+}
+
+/// Look up one exact edition without changing the search or opening a page.
+pub fn Reader.page(r: Reader, anchor: Ref) -> Option<view Page> from { r } {
+    let .Some(i) = exact_index(r, anchor) else { return .None }
+    let pages = r.pages.values_view()
+    .Some(pages[i])
+}
+
+/// Open a durable bookmark, never a related page. An unavailable page,
+/// incompatible contract or missing frame leaves even running playback intact.
+pub fn Reader.open_exact(mut r: Reader, anchor: Ref, frame_id: Option<str> = .None) -> bool {
+    let .Some(index) = exact_index(r, anchor) else { return false }
+    let page = r.pages.values_view()[index]
+    let position = if frame_id is .Some(id) {
+        for i in 0..page.frames.len() {
+            if page.frames[i].id == id { break i }
+        } else { return false }
+    } else { 0u64 }
+    open_page(mut r, index, position)
+    true
+}
+
+/// Start editing the current page at its named frame. Re-pinning updates the
+/// bookmark, not the owner's existing notes, recipe or checked materials.
+pub fn Reader.draft(r: Reader, projects: Projects) -> Option<Plan> {
+    let .Some(page) = r.current() else { return .None }
+    let plan = if projects.index(page.anchor) is .Some(i) {
+        projects.entries()[i].clone()
+    } else { Plan { anchor: page.anchor.clone() } }
+    plan.step = if r.frame() is .Some(frame) { .Some(frame.id.clone()) } else { .None }
+    .Some(move plan)
+}
+
+/// Return to the saved contract and frame only. Recipe availability is independent.
+pub fn Reader.resume(mut r: Reader, plan: Plan) -> bool {
+    r.open_exact(plan.anchor, plan.step)
+}
+
+/// Follow a direct link or a contribution about a lesson, then look for
+/// lessons describing the target itself. A failed link never changes the view.
+pub fn Reader.follow(mut r: Reader, target: Ref) -> Result<Destination, Issue> {
+    // Direct page bindings already proved the full path at publication.
+    if r.open_exact(target) { return .Ok(.Opened) }
+    let first: Option<u64> = .None
+    r.snapshot.visit_path(target, { key =>
+        if (try r.pages.index_of_str(key.id)) is .Ok(index) {
+            first = .Some(index)
+            .Stop
+        } else { .Continue }
+    })?
+    if first is .Some(index) {
+        open_page(mut r, index)
+        return .Ok(.Opened)
+    }
+    // Keep a single match inline. Only a real chooser needs an owned list.
+    let hits = Vec.new<u64>()
+    r.snapshot.visit_descendants(target, { key, _, _ =>
+        if (try r.pages.index_of_str(key.id)) is .Ok(index) {
+            if first is .Some(previous) {
+                if hits.is_empty() { hits.push(previous) }
+                hits.push(index)
+            } else { first = .Some(index) }
+        }
+        .Continue
+    })?
+    let .Some(index) = first else { return .Ok(.NoMatch) }
+    if hits.is_empty() {
+        open_page(mut r, index)
+        return .Ok(.Opened)
+    }
+    let previous = std.mem.replace(mut r.results, Results { query: .None, hits: move hits })
+    remember(mut r, .Some(move previous))
+    .Ok(.Choices)
+}
+
+/// True when Back can return from a page or subject chooser.
+pub fn Reader.can_back(r: Reader) -> bool { !r.history.is_empty() }
+
+/// Return to the preceding list and highlight or paused frame, up to 32 transitions.
+pub fn Reader.back(mut r: Reader) -> bool {
+    let .Ok(location) = try r.history.pop() else { return false }
+    if location.results is .Some(previous) { r.results = move previous }
+    r.playback = location.playback
+    true
+}
+
+/// Borrow the active page, or None in a result list.
+pub fn Reader.current(r: Reader) -> Option<view Page> from { r } {
+    let .Some(player) = r.playback else { return .None }
+    let pages = r.pages.values_view()
+    .Some(pages[player.page])
+}

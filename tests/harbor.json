@@ -59,6 +59,18 @@
     },
     {
       "type": "tree_has",
+      "label": "harbor:direct / harbor:signal#test / harbor:signal / minecraft:redstone_lamp",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
+      "label": "harbor:lever / harbor:signal#test / harbor:signal / minecraft:redstone_lamp",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
       "label": "coast:hint / harbor:signal#test / harbor:signal / minecraft:redstone_lamp",
       "role": "Text",
       "nonzero_bounds": true
@@ -70,7 +82,7 @@
     },
     {
       "type": "tree_has",
-      "label": "minecraft:redstone_lamp  /  6 contributions",
+      "label": "minecraft:redstone_lamp  /  8 contributions",
       "role": "Text",
       "nonzero_bounds": true
     },
@@ -94,7 +106,7 @@
     },
     {
       "type": "tree_has",
-      "label": "Echo  /  Extension explorer    4 paths    0 issues",
+      "label": "Echo  /  Extension explorer    6 paths    0 issues",
       "role": "Text",
       "nonzero_bounds": true
     }

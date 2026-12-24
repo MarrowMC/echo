@@ -19,6 +19,11 @@ pub fn Issue.describe(issue: Issue) -> str {
         .Missing(id) => "missing $id",
         .Cycle(id) => "cycle at $id; remove a required link",
         .Invalid(id) => "invalid reference $id",
+        .InvalidRecipe(id) => "invalid recipe $id; supply a name and unique, unchecked item references with positive quantities",
+        .InvalidExtension { id, origin, reason } => {
+            let at = if origin is .Some(o) { "${o.asset}[${o.index}] " } else { "" }
+            "${at}$id: $reason"
+        },
         .Duplicate(id) => "duplicate $id; give each definition a unique name",
         .Incompatible { id, expected, actual } => "$id expected ${expected.kind}@${expected.version}, found ${actual.kind}@${actual.version}; update the reference or install a compatible definition",
         .Unavailable { target, kind, version, requested } => {

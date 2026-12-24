@@ -1,0 +1,76 @@
+namespace wayfinder
+
+@derive(std.Json)
+pub struct Beacon {
+    pub name: str
+    pub x: i32
+    pub z: i32
+    pub radius: u32
+}
+
+@derive(Copy)
+pub struct Position {
+    pub x: f64
+    pub z: f64
+    pub dim: i32
+}
+
+@derive(Copy, Eq)
+pub enum Bearing { East, West, South, North, Arrived, Elsewhere }
+
+pub struct Badge {
+    pub name: str
+    pub text: str
+    pub color: u32
+}
+
+priv fn check_beacon(beacon: Beacon, target: echo.Ref) -> Result<(), str> {
+    if target.kind != "voyage:waypoint" || target.version != 1 { return .Err("Expected voyage:waypoint v1") }
+    if beacon.name.len() > 32 || beacon.name.trim().is_empty() { return .Err("Name must be 1-32 bytes") }
+    for ch in beacon.name.chars() {
+        if ch < 32 || ch == 127 { return .Err("Expected a single-line name") }
+    }
+    if beacon.x < -30000000 || beacon.x > 30000000 || beacon.z < -30000000 || beacon.z > 30000000 {
+        return .Err("Coordinates outside world bounds")
+    }
+    if beacon.radius < 1 || beacon.radius > 128 { return .Err("Radius must be 1-128") }
+    .Ok(())
+}
+
+priv fn direction(beacon: Beacon, input: Position) -> Bearing {
+    if input.dim != 0 { return .Elsewhere }
+    let dx = beacon.x.to_f64() - input.x
+    let dz = beacon.z.to_f64() - input.z
+    let radius = beacon.radius.to_f64()
+    if dx * dx + dz * dz <= radius * radius { return .Arrived }
+    if dx * dx >= dz * dz {
+        if dx > 0.0f64 { .East } else { .West }
+    } else {
+        if dz > 0.0f64 { .South } else { .North }
+    }
+}
+
+impl echo.Extension<Position, Bearing, Badge> for Beacon {
+    fn contract() -> (str, u32) { ("navigation:beacon", 1) }
+
+    fn validate(beacon: Beacon, target: echo.Ref) -> Result<(), str> {
+        check_beacon(beacon, target)
+    }
+
+    fn evaluate(beacon: Beacon, input: Position) -> Bearing {
+        direction(beacon, input)
+    }
+
+    fn present(beacon: Beacon, decision: Bearing) -> Badge {
+        let sea = 0x89DEFFFFu32
+        let (text, color) = match decision {
+            .East => ("Head east", sea),
+            .West => ("Head west", sea),
+            .South => ("Head south", sea),
+            .North => ("Head north", sea),
+            .Arrived => ("Arrived", 0x88F3B7FFu32),
+            .Elsewhere => ("Target in Overworld", 0xFFCC86FFu32),
+        }
+        Badge { name: beacon.name.clone(), text: move text, color: color }
+    }
+}

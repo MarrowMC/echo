@@ -1,0 +1,67 @@
+namespace fieldguide
+
+priv fn test_dashboard(persistent: bool) -> Dashboard fails { std.Malformed } {
+    let .Ok(board) = dashboard("test", persistent, .None) else { fail std.Malformed { at: 0 } }
+    move board
+}
+
+test "the dashboard measures actual HUD intervals and invalidates readings after a gap" {
+    let board = test_dashboard(false)?
+    assert board.meters.len() == 2
+    let clock = FrameClock {}
+    assert interval(mut clock, 0).is_none()
+    assert interval(mut clock, 16000000) is .Some(.Millis(16))
+    assert interval(mut clock, 16000000).is_none()
+    assert interval(mut clock, 15000000).is_none()
+    assert interval(mut clock, 2015000000).is_none()
+    assert interval(mut clock, 2020000000) is .Some(.Millis(5))
+}
+
+test "the screen and HUD share one formatted sample; absence clears the last value" {
+    let board = test_dashboard(true)?
+    assert board.meters.len() == 3
+    let meter = board.meters[2]
+    update_meter(mut meter, 0, .Some(.Materials { ready: 2, total: 4 }))
+    assert meter.text == "2 / 4 ready"
+    let before = std.perf.heap_allocs()
+    for frame in 1u64..101u64 {
+        update_meter(mut meter, frame, .Some(.Materials { ready: 2, total: 4 }))
+        assert meter.signal.read(frame) is .Some(.Materials { ready: 2, total: 4 })
+        assert meter.text == "2 / 4 ready"
+    }
+    assert std.perf.heap_allocs() == before
+    update_meter(mut meter, 101, .None)
+    assert meter.signal.read(101).is_none() && meter.text == "Unavailable"
+    update_meter(mut meter, 102, .Some(.Materials { ready: 0, total: 0 }))
+    assert meter.text == "0 / 0 ready"
+}
+
+test "steady HUD sampling performs no heap work and rereads plans only after invalidation" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(true)?
+    let reads = 0u64
+    provide { marrow.SimHost(sim) } {
+        sample_dashboard(mut board, false, { _ => assert false; .Ok(.None) })
+        assert !board.visible
+        for meter in board.meters {
+            assert board.profile.set(meter.signal.key(), echo.Widget { visible: true }).is_ok()
+        }
+        resolve_widgets(mut board)
+        assert board.visible
+        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        assert reads == 1 && board.meters[2].text == "0 / 0 ready"
+        let before = std.perf.heap_allocs()
+        for _ in 0..128 {
+            sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        }
+        assert std.perf.heap_allocs() == before
+        assert reads == 1
+        board.refresh_plans = true
+        sample_dashboard(mut board, false, { _ => reads += 1; .Err("unavailable") })
+        assert reads == 2 && board.meters[2].text == "Unavailable"
+        overlay(mut board)
+        assert !shown(sim, "hud.materials") && shown(sim, "hud.timer")
+    }
+}

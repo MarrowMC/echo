@@ -1,0 +1,6 @@
+namespace fieldguide
+
+/// Opt-in storage binding. Only this entry point requests the host save service.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Save } {
+    draw_world()
+}

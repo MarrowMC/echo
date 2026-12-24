@@ -1,0 +1,56 @@
+namespace fieldguide
+
+test "default guide keeps project edits until close and writes no world data" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(0)
+    let app = App { desk: move desk, view: .Opening }
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app) && app.view is .Editing(_)
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert("note", "For this opening only")
+        })
+        app.pending = .Save
+        assert session_frame(mut app)
+        app.pending = .Back
+        assert session_frame(mut app) && app.view is .Reading
+        assert app.desk.reader.back()
+        app.view = .Opening
+        assert session_frame(mut app)
+        assert app.view is .Editing(e) && e.draft.note == "For this opening only"
+        let .Ok(journal) = load_plans() else { assert false; return }
+        assert journal.book.entries().is_empty()
+        app.pending = .Back
+        assert session_frame(mut app)
+        bind_world(sim, "other")
+        app.view = .Opening
+        assert session_frame(mut app) && app.view is .Notice(_)
+        bind_world(sim, "pier")
+        app.view = .Opening
+        assert session_frame(mut app)
+        assert app.view is .Editing(e) && e.draft.note == "For this opening only"
+    }
+}
+
+test "a key pressed below the minimum width cannot commit after a resize" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(0)
+    let app = App { desk: move desk, view: .Opening }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app) && app.view is .Editing(_)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 210 })
+        assert world_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F8)
+        handle_keys(mut app)
+        bind_world(sim, "pier")
+        assert world_frame(mut app)
+        assert load_plans() is .Ok(journal) && journal.book.entries().is_empty()
+    }
+}

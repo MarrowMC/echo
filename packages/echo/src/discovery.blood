@@ -9,7 +9,7 @@ pub struct Discovered {
 
 priv fn Catalog.children(c: Catalog, target: Ref) -> Vec<Ref> {
     let refs = c.incoming.lookup(target) ?? Vec.new<Ref>()
-    if c.reachable.is_none() { refs.sort_by { a, b => a.id.cmp(b.id) } }
+    if !has_index(c) { refs.sort_by { a, b => a.id.cmp(b.id) } }
     refs
 }
 
@@ -64,7 +64,7 @@ pub fn Catalog.select_view(c: Catalog, target: Ref, kind: str, version: u32, cho
             }
         }
         if !conflicts.is_empty() {
-            if c.reachable.is_none() { conflicts.sort() }
+            if !has_index(c) { conflicts.sort() }
             return .Err(.Ambiguous { target: target.id.clone(), kind: kind.clone(), version, candidates: move conflicts })
         }
         if first is .Some(i) { return .Ok(children[i]) }

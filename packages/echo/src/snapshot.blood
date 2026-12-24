@@ -4,6 +4,9 @@ namespace echo
 /// the entries behind readers. Views cannot outlive or mutate this owner.
 pub struct Snapshot {
     priv data: Catalog
+    priv order: Vec<u64>
+    // Empty recipe views must borrow from the same owner as nonempty ones.
+    priv no_recipes: [Recipe; 0] = []
 }
 
 /// Take ownership of the draft and pay ordering and connectivity costs once.
@@ -13,23 +16,33 @@ pub fn Catalog.publish(move draft: Catalog) -> Snapshot {
     for group in mut groups {
         group.sort_by { a, b => a.id.cmp(b.id) }
     }
-    draft.reachable = .Some(mark_reachable(draft))
-    Snapshot { data: move draft }
+    let offers = draft.recipes.values_view_mut()
+    for recipes in mut offers {
+        recipes.sort_by { a, b => a.key.id.cmp(b.key.id) }
+    }
+    let (order, starts) = index_forest(draft)
+    draft.child_starts = move starts
+    Snapshot { data: move draft, order: move order }
 }
 
 /// Only roots and entries reached via exact, typed edges are connected. Each
 /// entry has at most one parent, so no cycle is reachable from a root.
-priv fn mark_reachable(c: Catalog) -> Vec<bool> {
+priv fn index_forest(c: Catalog) -> (Vec<u64>, Vec<u64>) {
     let entries = c.entries.values_view()
-    let connected = Vec.filled<bool>(entries.len(), false)
+    let starts = Vec.filled<u64>(entries.len(), 0)
     let queue = Vec.new<u64>()
     for i in 0..entries.len() {
-        if entries[i].target.is_none() { queue.push(i) }
+        if entries[i].target.is_some() { continue }
+        // No root means no traversal. Otherwise each entry can join at most once.
+        if queue.is_empty() { queue.reserve(entries.len()) }
+        queue.push(i)
     }
     let i: u64 = 0
     while i < queue.len() {
         let slot = queue[i]
-        connected[slot] = true
+        // Children of consecutive parents form a single contiguous range.
+        // Leaves record the same boundary as the next parent.
+        starts[slot] = queue.len()
         if c.incoming.get_view(entries[slot].key) is .Some(children) {
             for child in children.view_of() {
                 let .Ok(child_slot) = try c.entries.index_of_str(child.id) else { continue }
@@ -38,11 +51,18 @@ priv fn mark_reachable(c: Catalog) -> Vec<bool> {
         }
         i += 1
     }
-    connected
+    (move queue, move starts)
 }
 
 /// Use the same query API as the draft, with no mutation or extra ownership.
 pub fn Snapshot.read(s: Snapshot) -> view Catalog { s.data }
+
+/// Check an exact, connected contract without allocating diagnostics for a
+/// missing add-on. Use require_path on the catalog when the reason matters.
+pub fn Snapshot.has_path(s: Snapshot, target: Ref) -> bool {
+    let .Ok(slot) = try s.data.entries.index_of_str(target.id) else { return false }
+    s.data.child_starts[slot] != 0 && s.data.entries.values_view()[slot].key == target
+}
 
 /// Borrow a sorted slice, including an empty slice for a valid leaf.
 pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> from { s } {
@@ -52,4 +72,48 @@ pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> 
     }
     // Even an empty slice must borrow from the snapshot, not a temporary.
     .Ok(s.data.incoming.keys_view()[0..0])
+}
+
+/// A visitor can stop the walk without turning a successful read into an error.
+@derive(Copy, Eq)
+pub enum Visit { Continue, Stop }
+
+/// Visit the requested key, then each parent up to the root. The entire
+/// path is validated before the first callback, even for an early stop.
+pub fn Snapshot.visit_path(s: Snapshot, target: Ref, visit: Ref -> Visit) -> Result<(), Issue> from { visit } {
+    let slot = connected_slot(s.data, target)?
+    let entries = s.data.entries.values_view()
+    while true {
+        if visit(entries[slot].key) is .Stop { break }
+        let .Some(parent) = entries[slot].target else { break }
+        slot = resolve_slot(s.data, parent)?
+    }
+    .Ok(())
+}
+
+/// Visit (key, depth, is_leaf) below a valid subject in breadth-first order.
+/// Direct children have depth 1. Siblings are sorted by public ID.
+pub fn Snapshot.visit_descendants(s: Snapshot, target: Ref, visit: (Ref, u64, bool) -> Visit) -> Result<(), Issue> from { visit } {
+    let slot = connected_slot(s.data, target)?
+    let .Some(children) = s.data.incoming.get_view(target) else { return .Ok(()) }
+    let entries = s.data.entries.values_view()
+    let starts = s.data.child_starts.view_of()
+    let order = s.order.view_of()
+    let begin = starts[slot]
+    let end = begin + children.len()
+    let depth = 1u64
+    while begin < end {
+        let next_begin = starts[order[begin]]
+        let next_end = next_begin
+        for i in begin..end {
+            let first = next_end
+            // The following parent's start closes this parent's child range.
+            next_end = if i + 1 < order.len() { starts[order[i + 1]] } else { order.len() }
+            if visit(entries[order[i]].key, depth, first == next_end) is .Stop { return .Ok(()) }
+        }
+        begin = next_begin
+        end = next_end
+        depth += 1
+    }
+    .Ok(())
 }

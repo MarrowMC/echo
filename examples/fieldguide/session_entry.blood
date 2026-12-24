@@ -1,0 +1,6 @@
+namespace fieldguide
+
+/// Keep the notebook in the open guide. This hook has no world access.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    draw_session()
+}

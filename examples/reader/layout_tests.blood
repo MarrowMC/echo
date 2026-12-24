@@ -1,0 +1,70 @@
+namespace reader
+
+test "surface layout honors the safe area for centered windows and edge badges" {
+    let window = echo.Panel {
+        width: 396.0f32, height: 248.0f32, min_width: 280.0f32, min_height: 218.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let margins = echo.Insets { left: 6.0f32, right: 6.0f32, top: 5.0f32, bottom: 5.0f32 }
+    assert window.place(291.0f32, 228.0f32, margins).is_none()
+    assert window.place(292.0f32, 227.0f32, margins).is_none()
+    let .Some(small) = window.place(292.0f32, 228.0f32, margins) else { assert false; return }
+    assert small.x == 6.0f32 && small.y == 5.0f32 && small.w == 280.0f32 && small.h == 218.0f32
+    let .Some(wide) = window.place(641.0f32, 361.0f32, margins) else { assert false; return }
+    assert wide.x == 122.0f32 && wide.y == 56.0f32 && wide.w == 396.0f32 && wide.h == 248.0f32
+
+    // The host supplies the occupied bottom strip, not a fixed hotbar height.
+    let badge = echo.Panel { width: 122.0f32, height: 36.0f32, min_height: 36.0f32, horizontal: .Center, vertical: .End }
+    let safe = echo.Insets { left: 8.0f32, right: 20.0f32, top: 8.0f32, bottom: 48.0f32 }
+    let .Some(r) = badge.place(427.0f32, 240.0f32, safe) else { assert false; return }
+    assert r.x == 146.0f32 && r.y == 156.0f32 && r.w == 122.0f32 && r.h == 36.0f32
+    assert badge.place(427.0f32, 91.0f32, safe).is_none()
+    let .Some(narrow) = badge.place(128.0f32, 92.0f32, safe) else { assert false; return }
+    assert narrow.x == 8.0f32 && narrow.y == 8.0f32 && narrow.w == 100.0f32 && narrow.h == 36.0f32
+}
+
+test "surface layout rounds inward and rejects unusable geometry" {
+    let panel = echo.Panel { width: 10.5f32, height: 4.25f32, horizontal: .End }
+    let safe = echo.Insets { top: 0.5f32, right: 1.5f32, bottom: 0.5f32, left: 1.5f32 }
+    let .Some(r) = panel.place(32.25f32, 8.5f32, safe) else { assert false; return }
+    assert r.x == 19.0f32 && r.y == 1.0f32 && r.w == 11.0f32 && r.h == 5.0f32
+    assert panel.place(4.0f32, 8.0f32, safe).is_none()
+    assert panel.place(32.0f32, 8.0f32, echo.Insets { bottom: -1.0f32 }).is_none()
+    assert panel.place(32.0f32, 8.0f32, echo.Insets { top: std.f32.NAN }).is_none()
+    assert panel.place(std.f32.INFINITY, 8.0f32).is_none()
+    for size in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        let bad = echo.Panel { width: size, height: 1.0f32 }
+        assert bad.place(30.0f32, 20.0f32).is_none()
+    }
+    let contradictory = echo.Panel { width: 8.0f32, min_width: 9.0f32, height: 10.0f32 }
+    assert contradictory.place(100.0f32, 100.0f32).is_none()
+}
+
+test "surface layout stays inside every reserved edge without heap work" (seed: u64) {
+    let random = seed
+    let start = std.perf.heap_allocs()
+    let safe = echo.Insets { left: 11.0f32, right: 7.0f32, top: 5.0f32, bottom: 32.0f32 }
+    for horizontal in [echo.Align.Start, echo.Align.Center, echo.Align.End] {
+        for vertical in [echo.Align.Start, echo.Align.Center, echo.Align.End] {
+            let panel = echo.Panel { width: 164.0f32, height: 82.0f32, min_width: 36.0f32, min_height: 16.0f32, horizontal, vertical }
+            for _ in 0..96 {
+                random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+                let w = (random % 627).to_f32()
+                let h = ((random >> 32u32) % 411).to_f32()
+                let placed = panel.place(w, h, safe)
+                if w < 54.0f32 || h < 53.0f32 {
+                    assert placed.is_none()
+                    continue
+                }
+                let .Some(r) = placed else { assert false; return }
+                assert r.x >= 11.0f32 && r.x + r.w <= w - 7.0f32 && r.y >= 5.0f32 && r.y + r.h <= h - 32.0f32
+                assert r.w == std.num.min(164.0f32, w - 18.0f32) && r.h == std.num.min(82.0f32, h - 37.0f32)
+                if horizontal is .Start { assert r.x == 11.0f32 }
+                if horizontal is .End { assert r.x + r.w == w - 7.0f32 }
+                if vertical is .Start { assert r.y == 5.0f32 }
+                if vertical is .End { assert r.y + r.h == h - 32.0f32 }
+            }
+        }
+    }
+    assert std.perf.heap_allocs() == start
+}

@@ -14,6 +14,29 @@ pub struct Contribution {
     pub target: Option<Ref>
 }
 
+/// Maximum UTF-8 bytes in a lesson frame or saved project step ID.
+pub const STEP_ID_LIMIT: u64 = 256
+
+priv fn text_ok(s: str, limit: u64) -> bool {
+    if s.len() > limit { return false }
+    for c in s.chars() {
+        if c < 32 || c == 127 { return false }
+    }
+    true
+}
+
+/// Maximum encoded size of one owner's document, in bytes.
+pub const SAVE_LIMIT: u64 = 65536
+
+priv fn valid_owner(owner: str) -> bool {
+    text_ok(owner, 128) && !owner.trim().is_empty()
+}
+
+// A reader must never offer a bookmark that the notebook cannot save.
+priv fn valid_step_id(id: str) -> bool {
+    text_ok(id, STEP_ID_LIMIT) && !id.trim().is_empty()
+}
+
 /// Names are publisher:path with an optional stable #part, never list positions.
 priv fn qualified(name: str, allow_part: bool) -> bool {
     if name.is_empty() || name.len() > 256 { return false }
@@ -44,6 +67,8 @@ pub fn Ref.valid(r: Ref) -> bool {
 
 pub enum Issue {
     Invalid { id: str }
+    InvalidRecipe { id: str }
+    InvalidExtension { id: str, origin: Option<Origin>, reason: str }
     UnsupportedFormat { version: u32 }
     Malformed { asset: str }
     Unreadable { asset: str }
@@ -61,8 +86,11 @@ pub struct Catalog {
     priv entries: Map<str, Contribution>
     priv incoming: Map<Ref, Vec<Ref>>
     priv origins: Map<str, Origin>
-    // Present only when all child lists are sorted and reachability was computed.
-    priv reachable: Option<Vec<bool>> = .None
+    priv recipes: Map<Ref, Vec<Recipe>>
+    // Only payload-bearing declarations pay for data. IDs are unique within this catalog.
+    priv payloads: Map<str, str>
+    // Empty in drafts. Published entries point into Snapshot.order; zero means disconnected.
+    priv child_starts: Vec<u64> = []
 }
 
 pub fn Catalog.new() -> Catalog {
@@ -70,8 +98,13 @@ pub fn Catalog.new() -> Catalog {
         entries: Map.new<str, Contribution>()
         incoming: Map.new<Ref, Vec<Ref>>()
         origins: Map.new<str, Origin>()
+        recipes: Map.new<Ref, Vec<Recipe>>()
+        payloads: Map.new<str, str>()
     }
 }
+
+// The offset table and the ID ordering are built and invalidated together.
+priv fn has_index(c: Catalog) -> bool { !c.child_starts.is_empty() }
 
 /// Add an independent declaration. Targets need not exist yet.
 pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), Issue> {
@@ -82,7 +115,7 @@ pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), 
     if c.entries.contains(key.id) {
         return .Err(.Duplicate(key.id.clone()))
     }
-    c.reachable = .None
+    c.child_starts.clear()
     // Index the complete target contract. A dangling link can become valid later,
     // but a same-name target of the wrong kind or version can never satisfy it.
     if target is .Some(parent) {
@@ -108,23 +141,29 @@ priv fn resolve_slot(c: Catalog, request: Ref) -> Result<u64, Issue> {
     .Ok(slot)
 }
 
-/// Verify the exact contract and its ancestors without producing a path. A
-/// published catalog checks the precomputed reachability bit on success.
-pub fn Catalog.require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
+// A published root is queued before any child, so a connected entry's
+// children always start after zero, even when its own range is empty.
+priv fn connected_slot(c: Catalog, target: Ref) -> Result<u64, Issue> {
     if !target.valid() { return .Err(.Invalid(target.id.clone())) }
-    let slot = resolve_slot(c, target)?
-    if c.reachable is .Some(connected) {
-        if connected[slot] { return .Ok(()) }
+    let start = resolve_slot(c, target)?
+    if has_index(c) {
+        if c.child_starts[start] != 0 { return .Ok(start) }
     } else {
+        let slot = start
         let entries = c.entries.values_view()
         for _ in 0..entries.len() {
-            let .Some(parent) = entries[slot].target else { return .Ok(()) }
+            let .Some(parent) = entries[slot].target else { return .Ok(start) }
             slot = resolve_slot(c, parent)?
         }
     }
-    // Disconnected publication or a cycle in a draft. Only pay to recover
-    // the exact failing edge on an error; never substitute a generic miss.
+    // Recover the original diagnostic, including the precise cycle entry.
     let _ = c.trace(target)?
+    .Ok(start)
+}
+
+/// Verify the exact contract and its ancestors without materializing a path.
+pub fn Catalog.require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
+    let _ = connected_slot(c, target)?
     .Ok(())
 }
 

@@ -15,7 +15,7 @@ priv struct Book {
 priv struct Desk {
     book: Book
     art: Art
-    reader: echo_guide.Reader
+    reader: echo.Reader
     paragraph: Paragraph = Paragraph {}
     language: u64
     last_ms: u64 = 0
@@ -24,35 +24,35 @@ priv struct Desk {
     message: str = ""
 }
 
-priv fn read_asset(name: str) -> Option<str> needs { marrow.Assets } {
-    let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+priv fn read_asset(name: str, mut data: Vec<u8>) -> Option<str> needs { marrow.Assets } {
     let n = marrow.Assets.read_asset(std.hash.xxh64(name, 0), mut data.view_of_mut())
     if n <= 0 || n.to_u64() > data.len() { return .None }
     (try std.text.from_utf8_slice(data.view_of()[0..n.to_u64()])).ok()
 }
 
-priv fn document<T: std.Json>(path: str) -> Result<T, str> needs { marrow.Assets } {
-    let .Some(text) = read_asset(path) else { return .Err("Missing guide asset: $path") }
+priv fn document<T: std.Json>(path: str, mut data: Vec<u8>) -> Result<T, str> needs { marrow.Assets } {
+    let .Some(text) = read_asset(path, mut data) else { return .Err("Missing guide asset: $path") }
     let .Ok(value) = try std.json.decode<T>(text) else { return .Err("Invalid guide asset: $path") }
     .Ok(move value)
 }
 
-priv fn load_reader(book: Book, language: u64) -> Result<echo_guide.Reader, str> needs { marrow.Assets } {
-    let .Some(index) = read_asset("fieldguide:catalog.json") else { return .Err("Missing Echo catalog") }
-    let draft = match echo.Catalog.load(index, read_asset) {
-        .Ok(data) => move data,
-        .Err(error) => return .Err(error.describe()),
-    }
-    let .Some(lessons) = read_asset("fieldguide:lessons.json") else { return .Err("Missing Echo lesson index") }
-    let snapshot = echo.Catalog.publish(move draft)
-    match echo_guide.Reader.load(move snapshot, lessons, read_asset, book.locales[language]) {
+priv fn read_pages(book: Book, language: u64, mut data: Vec<u8>) -> Result<echo.Reader, str> needs { marrow.Assets } {
+    let .Some(index) = read_asset("fieldguide:catalog.json", mut data) else { return .Err("Missing Echo catalog") }
+    let .Some(lessons) = read_asset("fieldguide:lessons.json", mut data) else { return .Err("Missing Echo lesson index") }
+    match echo.Reader.from_pack(index, lessons, { name => read_asset(name, mut data) }, book.locales[language]) {
         .Ok(reader) => .Ok(move reader),
         .Err(error) => .Err(error.describe()),
     }
 }
 
+priv fn load_reader(book: Book, language: u64) -> Result<echo.Reader, str> needs { marrow.Assets } {
+    let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+    read_pages(book, language, mut data)
+}
+
 priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
-    let book = document<Book>("fieldguide:book.json")?
+    let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+    let book = document<Book>("fieldguide:book.json", mut data)?
     if book.locales.is_empty() || book.shortcuts.len() > 2 {
         return .Err("Check languages and shortcut slots in fieldguide:book.json")
     }
@@ -60,8 +60,8 @@ priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
     let language = for i in 0..book.locales.len() {
         if book.locales[i] == locale { break i }
     } else { 0u64 }
-    let reader = load_reader(book, language)?
-    let art = document<Art>("fieldguide:diagrams.json")?
+    let reader = read_pages(book, language, mut data)?
+    let art = document<Art>("fieldguide:diagrams.json", mut data)?
     check_art(art)?
     .Ok(Desk { book: move book, art: move art, reader: move reader, language })
 }
@@ -69,6 +69,8 @@ priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
 priv enum Action {
     Idle
     Close
+    Layout
+    Projects
     Back
     Highlight { index: u64 }
     Open { index: u64 }
@@ -88,7 +90,7 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
     if action is .Idle { return }
     desk.message = ""
     match move action {
-        .Idle | .Close => (),
+        .Idle | .Close | .Layout | .Projects => (),
         .Back => { let _ = desk.reader.back() },
         .Submit => { desk.submit = true },
         .Focus => { desk.focus_search = true },

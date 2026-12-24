@@ -1,0 +1,161 @@
+namespace fieldguide
+
+@derive(Copy, Eq)
+priv enum Measurement {
+    Millis { ms: u64 }
+    Seconds { elapsed: u64 }
+    Materials { ready: u64, total: u64 }
+}
+
+@derive(Copy)
+priv struct FrameClock { previous: Option<u64> = .None }
+
+// Client ticks can repeat across HUD passes. Measure intervals on the host's
+// monotonic clock and leave the first pass after a pause unmeasured.
+priv fn interval(mut clock: FrameClock, now: u64) -> Option<Measurement> {
+    let .Some(last) = std.mem.replace(mut clock.previous, .Some(now)) else { return .None }
+    if now <= last || now - last > 1000000000 { return .None }
+    .Some(.Millis((now - last + 500000) / 1000000))
+}
+
+@derive(Copy)
+priv enum Source { FrameTime, Timer, Materials }
+
+priv struct Meter {
+    source: Source
+    signal: echo.Signal<Measurement>
+    widget: echo.Widget = echo.Widget {}
+    fallback: echo.Widget
+    shown: Option<Measurement> = .None
+    text: str = "Unavailable"
+    label_id: str
+    label: str
+    value_id: str
+}
+
+priv fn meter(source: Source) -> Result<Meter, str> {
+    let (id, label, unit, fallback) = match source {
+        .FrameTime => ("interval", "Frame time", "ms", echo.Widget {}),
+        .Timer => ("timer", "Timer", "s", echo.Widget { horizontal: .End }),
+        .Materials => ("materials", "Materials", "ready", echo.Widget { vertical: .End }),
+    }
+    let key = echo.Ref { id: "fieldguide:$id", kind: "fieldguide:readout", version: 1 }
+    let .Some(signal) = echo.Signal.new<Measurement>(key, label, unit) else { return .Err("Invalid HUD signal.") }
+    // The SDK accepts owned labels, not views into the signal. Bind them once.
+    .Ok(Meter {
+        source, fallback, label: move label, label_id: "hud.$id.title",
+        value_id: "hud.$id", signal: move signal
+    })
+}
+
+priv fn update_meter(mut meter: Meter, frame: u64, next: Option<Measurement>) {
+    if !meter.signal.sample(frame, { => next }) { return }
+    if meter.shown == next { return }
+    meter.shown = next
+    let .Some(value) = meter.signal.read(frame) else { meter.text = "Unavailable"; return }
+    meter.text = match value {
+        .Millis(ms) => "$ms ${meter.signal.unit()}",
+        .Seconds(time) => {
+            let seconds = time % 60
+            let prefix = if seconds < 10 { "0" } else { "" }
+            "${time / 60}:$prefix$seconds"
+        },
+        .Materials { ready, total } => "$ready / $total ${meter.signal.unit()}",
+    }
+}
+
+priv struct Dashboard {
+    persistent: bool
+    profile: echo.HudProfile
+    visible: bool = false
+    meters: Vec<Meter>
+    frame: u64 = 0
+    clock: FrameClock = FrameClock {}
+    started: Option<u64> = .None
+    refresh_plans: bool = true
+    occupied: Vec<echo.Bounds> = []
+}
+
+priv fn dashboard(owner: str, persistent: bool, saved: Option<str>) -> Result<Dashboard, str> {
+    let profile = echo.HudProfile.open(owner, saved).map_err { move reason =>
+        match reason {
+            .Unsupported => "Unknown HUD format. Original kept.",
+            .WrongOwner => "Wrong HUD profile. Original kept.",
+            _ => "Unreadable HUD. Original kept.",
+        }
+    }?
+    let meters = Vec.new<Meter>()
+    meters.push(meter(.FrameTime)?)
+    meters.push(meter(.Timer)?)
+    if persistent { meters.push(meter(.Materials)?) }
+    let board = Dashboard { persistent, profile: move profile, meters: move meters }
+    board.occupied.reserve(board.meters.len())
+    resolve_widgets(mut board)
+    .Ok(move board)
+}
+
+// Resolve preferences on load or successful Apply, never per HUD pass.
+priv fn resolve_widgets(mut board: Dashboard) {
+    board.visible = false
+    for meter in mut board.meters {
+        meter.widget = board.profile.get(meter.signal.key(), meter.fallback)
+        if meter.widget.visible { board.visible = true }
+    }
+}
+
+priv fn material_progress(read: u64 -> Result<Option<str>, str>) -> Option<Measurement> from { read } needs { marrow.Core } {
+    let .Ok(journal) = open_journal(false, read) else { return .None }
+    let ready = 0u64
+    let total = 0u64
+    for plan in journal.book.entries() {
+        ready += plan.ready_count()
+        total += plan.row_count()
+    }
+    .Some(.Materials { ready, total })
+}
+
+priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Result<Option<str>, str>) from { read } needs { marrow.Core } {
+    let now = marrow.Core.monotonic_ns()
+    if board.started.is_none() { board.started = .Some(now) }
+    board.frame += 1
+    for meter in mut board.meters {
+        if !editing && !meter.widget.visible { continue }
+        let next: Option<Measurement> = match meter.source {
+            .FrameTime => interval(mut board.clock, now),
+            .Timer => {
+                if board.started is .Some(start) && now >= start {
+                    .Some(.Seconds((now - start) / 1000000000))
+                } else { .None }
+            },
+            .Materials => {
+                if board.refresh_plans {
+                    board.refresh_plans = false
+                    material_progress(read)
+                } else { meter.shown }
+            },
+        }
+        update_meter(mut meter, board.frame, next)
+    }
+}
+
+priv fn overlay(mut board: Dashboard) needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
+    let safe = echo.Insets { left: 8.0f32, top: 8.0f32, right: 8.0f32, bottom: 48.0f32 }
+    let panel = echo.Panel { width: 104.0f32, height: 36.0f32, min_width: 104.0f32, min_height: 36.0f32 }
+    board.occupied.clear()
+    for meter in board.meters {
+        let widget = meter.widget
+        if !widget.visible || meter.signal.read(board.frame).is_none() { continue }
+        let .Some(r) = widget.place(sw, sh, panel, safe, board.occupied.view_of()) else { continue }
+        board.occupied.push(r)
+        let scale = widget.scale.to_f32() / 100.0f32
+        let height = r.h - 3.0f32 * scale
+        fill(r.x, r.y, r.w, height, 0x101D29E6u32)
+        fill(r.x, r.y, 2.0f32 * scale, height, MINT)
+        let x = r.x + 8.0f32 * scale
+        marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, height))
+        marrow.Ui.glyph_run(meter.label_id, meter.label, x, r.y + 6.0f32 * scale, 0, scale, MINT, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run(meter.value_id, meter.text, x, r.y + 18.0f32 * scale, 0, scale, INK, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.pop_clip()
+    }
+}

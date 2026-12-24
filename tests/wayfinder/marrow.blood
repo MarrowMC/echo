@@ -1,0 +1,11 @@
+Mod {
+    id: "wayfinder"
+    name: "Wayfinder (internal test)"
+    version: "0.1.0"
+    sdk: "^0.3.2"
+    side: .Client
+    mc: ["26.4.1"]
+    caps: [.Hud, .Assets, .WorldRead]
+    hooks: [.Hud2d, .ConfigReload, .Shutdown]
+    deps: ["echo"]
+}

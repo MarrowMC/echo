@@ -58,9 +58,9 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
     }
     let guide: Option<str> = .None
     if include_guide {
-        let manifest = echo_guide.index_json(pages.keys())
+        let manifest = echo.lesson_index_json(pages.keys())
         let snapshot = echo.Catalog.publish(move catalog)
-        if echo_guide.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us") is .Err(error) {
+        if echo.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us") is .Err(error) {
             return .Err(error.describe())
         }
         guide = .Some(move manifest)

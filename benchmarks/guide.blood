@@ -1,0 +1,47 @@
+namespace benchmarks
+
+priv fn round_trip(mut reader: echo.Reader, target: echo.Ref, expected: echo.Ref) -> u64 {
+    assert reader.follow(target) is .Ok(.Opened)
+    let .Some(page) = reader.current() else { assert false; return 0 }
+    assert page.anchor == expected
+    let size = page.anchor.id.len()
+    assert reader.back()
+    size
+}
+
+priv fn follow(mut b: std.perf.Bencher, move c: echo.Catalog, target: echo.Ref, anchor: echo.Ref) -> u64 {
+    let article = echo.Lesson { anchor: anchor.clone(), frames: [], editions: [
+        echo.Edition { locale: "en_us", title: "Sailing", summary: "Find the entrance", keywords: [], captions: Map.new<str, str>() },
+    ] }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [move article], "en_us") else { assert false; return 0 }
+    round_trip(mut reader, target, anchor) // Grow history before timing.
+    let count: u64 = 0
+    while b.step() { count += round_trip(mut reader, target, anchor) }
+    count
+}
+
+priv fn follow_wide(mut b: std.perf.Bencher, width: u64, direct: bool = false) -> u64 {
+    let c = catalog(width)
+    let last = note(100000 + width)
+    assert c.add(note(200000), .Some(last.clone())).is_ok()
+    if direct { follow(mut b, move c, last, last) } else { follow(mut b, move c, route(), last) }
+}
+
+pub fn bench_follow_one(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 1) }
+pub fn bench_follow_64(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 64) }
+pub fn bench_follow_1000(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 1000) }
+pub fn bench_follow_direct(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 1000, true) }
+
+pub fn bench_follow_hint_1000(mut b: std.perf.Bencher) -> u64 {
+    let c = echo.Catalog.new()
+    assert c.add(route(), .None).is_ok()
+    let last = route()
+    for i in 0..1000 {
+        let child = note(100001 + i)
+        assert c.add(child, .Some(move last)).is_ok()
+        last = move child
+    }
+    let hint = note(200000)
+    assert c.add(hint, .Some(last.clone())).is_ok()
+    follow(mut b, move c, hint, last)
+}
