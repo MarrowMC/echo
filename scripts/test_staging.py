@@ -122,6 +122,35 @@ class StagingTests(unittest.TestCase):
         self.assertFalse((self.owner / "catalog.json").exists())
         self.assertFalse((self.assets / "tides").exists())
 
+    def test_direct_staging_rejects_linked_sources_before_any_copy(self):
+        content = self.work / "content"
+        harbor = content / "harbor"
+        harbor.mkdir(parents=True)
+        (harbor / "first.json").write_text("[]")
+        outside = self.work / "outside"
+        outside.mkdir()
+        target = outside / "extra.json"
+        target.write_text("[]")
+        try:
+            (harbor / "linked.json").symlink_to(target)
+            (harbor / "guide").symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Creating symlinks is not available: {error}")
+        sources = ("harbor:linked.json", "harbor:guide/extra.json")
+        for case, linked in enumerate(sources):
+            assets = self.assets / str(case)
+            (assets / "inspector").mkdir(parents=True)
+            with self.subTest(linked=linked):
+                with self.assertRaisesRegex(ValueError, "link"):
+                    verify_pack.stage_indexes(
+                        content,
+                        assets,
+                        "inspector",
+                        catalog(["harbor:first.json"]),
+                        lessons=catalog([linked]),
+                    )
+                self.assertEqual(list(assets.rglob("*.json")), [])
+
     def test_owner_conflict_before_copying(self):
         with self.assertRaises(ValueError):
             self.stage(catalog([*SOURCES, "inspector:catalog.json"]))

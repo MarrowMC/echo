@@ -369,6 +369,8 @@ def stage_indexes(
         if os.path.lexists(path):
             raise FileExistsError(path)
 
+    if content.is_symlink():
+        raise ValueError(f"Cannot stage a linked content directory: {content}")
     copies = {}
     for name in sources:
         namespace, source = name.split(":")
@@ -383,9 +385,16 @@ def stage_indexes(
         destination = assets / relative
         if namespace == owner or destination in copies or os.path.lexists(destination):
             raise ValueError(f"Source {name} conflicts with {owner} assets")
-        if not (content / relative).is_file():
-            raise FileNotFoundError(content / relative)
-        copies[destination] = content / relative
+        # Direct staging bypasses copy_sources. Reject links in every component,
+        # including the publisher directory, before creating any output.
+        path = content
+        for part in relative.parts:
+            path /= part
+            if path.is_symlink():
+                raise ValueError(f"Cannot stage a linked source: {name}")
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        copies[destination] = path
 
     if case == "reload":
         copy_sources(ROOT / "tests/addons/tides", assets / "tides")
