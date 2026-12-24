@@ -46,7 +46,7 @@ pub fn Snapshot.read(s: Snapshot) -> view Catalog { s.data }
 
 /// Borrow a sorted slice, including an empty slice for a valid leaf.
 pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> from { s } {
-    require_path(s.data, target)?
+    s.data.require_path(target)?
     if s.data.incoming.get_view(target) is .Some(children) {
         return .Ok(children.view_of())
     }

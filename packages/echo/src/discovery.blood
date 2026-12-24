@@ -15,7 +15,7 @@ priv fn Catalog.children(c: Catalog, target: Ref) -> Vec<Ref> {
 
 /// All directly attached contributions, in public ID order. No implicit winner.
 pub fn Catalog.discover(c: Catalog, target: Ref) -> Result<Vec<Ref>, Issue> {
-    require_path(c, target)?
+    c.require_path(target)?
     .Ok(c.children(target))
 }
 
@@ -44,7 +44,7 @@ pub fn Catalog.descendants(c: Catalog, target: Ref) -> Result<Vec<Discovered>, I
 /// Return a borrowed definition. Named selections use the ID index; the entry
 /// still has to offer the requested contract on this exact, connected parent.
 pub fn Catalog.select_view(c: Catalog, target: Ref, kind: str, version: u32, choice: Option<str>) -> Result<view Ref, Issue> from { c } {
-    require_path(c, target)?
+    c.require_path(target)?
     if choice is .Some(id) {
         if c.entries.get_view(id) is .Some(entry) {
             if entry.target is .Some(parent) && parent == target && entry.key.kind == kind && entry.key.version == version {
