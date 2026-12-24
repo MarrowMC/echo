@@ -228,3 +228,27 @@ test "a guide validates asset names before reading and rejects missing or malfor
     assert Reader.load(catalog(), huge, read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
     assert Reader.load(catalog(), index, { _ => .Some(huge.clone()) }, "en_us") is .Err(.Reference(.TooLarge("port:guide/x.json")))
 }
+
+test "a bookmark resumes the named frame after a reorder and restores the prior selection" {
+    let chapter = lesson()
+    let swap = chapter.frames[0].clone()
+    chapter.frames[0] = chapter.frames[1].clone()
+    chapter.frames[1] = move swap
+    let .Ok(reader) = Reader.new(catalog(), [article(), move chapter], "es_es") else { assert false; return }
+    reader.search("tide")
+    assert reader.open_exact(step(), .Some("lit"))
+    assert reader.position() == 0 && !reader.playing() && reader.caption() == "Mira la luz"
+    assert reader.back() && reader.query() == "tide" && reader.count() == 1
+    assert reader.open_exact(route()) && reader.current() is .Some(page) && page.anchor == route()
+}
+
+test "a missing bookmarked page or frame never falls back to a relative" {
+    let .Ok(reader) = Reader.new(catalog(), [lesson()], "en_us") else { assert false; return }
+    assert reader.enter(0) && reader.next() && reader.play()
+    assert !reader.open_exact(hint()) && !reader.open_exact(lamp())
+    assert !reader.open_exact(echo.Ref { version: 2, ..step() })
+    assert !reader.open_exact(key("port:signal#test", "other:step"))
+    assert !reader.open_exact(step(), .Some("gone"))
+    assert reader.caption() == "Observe the glow" && reader.playing()
+    assert reader.back() && !reader.can_back()
+}

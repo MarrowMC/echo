@@ -97,9 +97,9 @@ priv fn remember(mut r: Reader, move results: Option<Results>) {
     r.playback = .None
 }
 
-priv fn open_page(mut r: Reader, page: u64) {
+priv fn open_page(mut r: Reader, page: u64, position: u64 = 0) {
     remember(mut r, .None)
-    r.playback = .Some(Playback { page })
+    r.playback = .Some(Playback { page, position })
 }
 
 /// Open a result from the visible list. Invalid positions leave the view unchanged.
@@ -108,6 +108,21 @@ pub fn Reader.enter(mut r: Reader, index: u64) -> bool {
     if r.playback.is_none() { r.results.selected = index }
     let page = r.results.hits[index]
     open_page(mut r, page)
+    true
+}
+
+/// Open a durable bookmark, never a related page. An unavailable page,
+/// incompatible contract or missing frame leaves even running playback intact.
+pub fn Reader.open_exact(mut r: Reader, anchor: echo.Ref, frame_id: Option<str> = .None) -> bool {
+    let .Ok(index) = try r.pages.index_of_str(anchor.id) else { return false }
+    let page = r.pages.values_view()[index]
+    if page.anchor != anchor { return false }
+    let position = if frame_id is .Some(id) {
+        for i in 0..page.frames.len() {
+            if page.frames[i].id == id { break i }
+        } else { return false }
+    } else { 0u64 }
+    open_page(mut r, index, position)
     true
 }
 

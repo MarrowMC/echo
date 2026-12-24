@@ -1,0 +1,10 @@
+Library {
+    id: "echo_plan"
+    name: "Echo projects"
+    version: "0.1.0"
+    side: .Both
+    mc: ["26.1.2"]
+    caps: []
+    hooks: []
+    deps: ["echo"]
+}

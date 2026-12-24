@@ -37,7 +37,8 @@ priv fn qualified(name: str, allow_part: bool) -> bool {
     colon && !empty
 }
 
-priv fn Ref.valid(r: Ref) -> bool {
+/// Check syntax and version without requiring the publisher to be installed.
+pub fn Ref.valid(r: Ref) -> bool {
     r.version != 0 && qualified(r.id, true) && qualified(r.kind, false)
 }
 
