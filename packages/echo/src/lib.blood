@@ -25,6 +25,13 @@ priv fn text_ok(s: str, limit: u64) -> bool {
     true
 }
 
+/// Maximum encoded size of one owner's document, in bytes.
+pub const SAVE_LIMIT: u64 = 65536
+
+priv fn valid_owner(owner: str) -> bool {
+    text_ok(owner, 128) && !owner.trim().is_empty()
+}
+
 // A reader must never offer a bookmark that the notebook cannot save.
 priv fn valid_step_id(id: str) -> bool {
     text_ok(id, STEP_ID_LIMIT) && !id.trim().is_empty()

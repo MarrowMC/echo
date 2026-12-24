@@ -1,0 +1,22 @@
+namespace benchmarks
+
+// Compare a common small layout with the maximum import, not setup or JSON I/O.
+priv fn resolve_widgets(mut b: std.perf.Bencher, count: u64) -> u64 {
+    let .Ok(profile) = echo.HudProfile.open("local", .None) else { assert false; return 0 }
+    for i in 0..count {
+        assert profile.set(note(100000 + i), echo.Widget { visible: true }).is_ok()
+    }
+    let last = note(99999 + count)
+    let missing = note(100000 + count)
+    let hidden = echo.Widget {}
+    let total = 0u64
+    while b.step() {
+        let found = profile.get(last, hidden)
+        assert found.visible && !profile.get(missing, hidden).visible
+        total += found.scale.to_u64()
+    }
+    total
+}
+
+pub fn bench_hud_resolve_3(mut b: std.perf.Bencher) -> u64 { resolve_widgets(mut b, 3) }
+pub fn bench_hud_resolve_64(mut b: std.perf.Bencher) -> u64 { resolve_widgets(mut b, 64) }

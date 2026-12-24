@@ -133,6 +133,27 @@ test "HUD edits are checked and full profile reads and placement allocate nothin
     assert std.perf.heap_allocs() == before
 }
 
+test "a reset and a replacement keep every widget paired with its own contract on disk" {
+    let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+    let key = hud_key()
+    for version in 1u32..65u32 {
+        key.version = version
+        assert profile.set(key, echo.Widget { scale: 75 + version }).is_ok()
+    }
+    key.version = 2
+    assert profile.reset(key).is_ok()
+    key.version = 65
+    assert profile.set(key, echo.Widget { scale: 140 }).is_ok()
+    let bytes = ""
+    assert profile.save({ data => bytes = data.clone(); true }).is_ok()
+    let .Ok(again) = echo.HudProfile.open("pilot", .Some(bytes)) else { assert false; return }
+    for version in 1u32..66u32 {
+        key.version = version
+        let expected = if version == 2 { 100u32 } else { 75u32 + version }
+        assert again.get(key, echo.Widget {}).scale == expected
+    }
+}
+
 test "HUD save checks escaped byte length before offering data to storage" {
     let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
     let name = "x:"

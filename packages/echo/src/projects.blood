@@ -1,7 +1,5 @@
 namespace echo
 
-/// Maximum encoded size of one owner's document, in bytes.
-pub const SAVE_LIMIT: u64 = 65536
 /// Maximum number of pins per document.
 pub const PIN_LIMIT: u64 = 32
 /// Maximum number of manual materials per pin.
@@ -79,7 +77,7 @@ priv fn needs_item_identity(plan: Plan) -> bool {
 
 /// Use None only for a confirmed missing save. Loading never writes.
 pub fn Projects.open(owner: str, saved: Option<str>) -> Result<Projects, ProjectError> {
-    if !text_ok(owner, 128) || owner.trim().is_empty() { return .Err(.WrongOwner) }
+    if !valid_owner(owner) { return .Err(.WrongOwner) }
     if saved is .Some(raw) {
         if raw.len() > SAVE_LIMIT { return .Err(.TooLarge) }
         let .Ok(data) = try std.json.decode<Document>(raw) else { return .Err(.Malformed) }
