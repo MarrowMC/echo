@@ -1,5 +1,24 @@
 # Echo catalog measurements
 
+## Guide navigation and borrowed walks
+
+Blood 0.0.22 (8172ba85), native release, Linux ARM64, CPUs 15–19. The [same workloads](../benchmarks/guide.blood) ran against `c3fc25d` and the traversal change. Each iteration follows a link, checks the exact page and returns. Setup and the first history allocation happen before measurement.
+
+Each cell reports heap allocations / cumulative bytes per operation. The wide fixture has one matching page among the listed children. The hint points to a page at the end of a 1,000-link chain.
+
+| Operation | Before | With visitors |
+| --- | ---: | ---: |
+| Subject, 1 child | 12 / 1,120 | 0 / 0 |
+| Subject, 64 children | 80 / 28,432 | 0 / 0 |
+| Subject, 1,000 children | 1,019 / 269,288 | 0 / 0 |
+| Hint, deep page | 1,035 / 153,764 | 0 / 0 |
+| Exact page, 1,000 children | 0 / 0 | 0 / 0 |
+| Build and publish 1,000 children | 4,049 / 711,861 | 4,041 / 710,436 |
+
+The reader used to clone every path ID and build a list of every descendant. It now stops on the nearest page or walks the subject’s descendants, creating a chooser list only on the second match. **Wide lookups still inspect the branch.** The [index](../ARCHITECTURE.md#publication-and-reload) stores one 64-bit child offset per declaration. When at least one root exists it also reserves one 64-bit queue slot per declaration. A [rootless catalog](../packages/echo/src/publication_tests.blood) retains no queue. The old implementation retained a reachability flag and discarded its queue. Reserving the queue once reduced cumulative build traffic, not necessarily resident memory.
+
+Run `blood --json bench --samples 15 --warmup-ms 100 --min-ms 100 benchmarks` with the same benchmark files on both revisions. The [seeded oracle](../examples/reader/traversal_tests.blood) compares order, depth and leaf status to owned results. A deliberately truncated walk failed on seed 0. The [guide test](../packages/guide/src/tests.blood) covers warmed opens, misses and Back. The paired timing control refused a busy machine, so these results support allocation claims only. Recheck latency on an idle machine before quoting a speedup.
+
 ## Binding and project edits
 
 Blood 0.0.19 (834b4810), native release mode, Linux ARM64. Measured heap allocations, not elapsed time or retained bytes.

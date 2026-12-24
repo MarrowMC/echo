@@ -142,22 +142,31 @@ pub fn Reader.open_exact(mut r: Reader, anchor: echo.Ref, frame_id: Option<str> 
 pub fn Reader.follow(mut r: Reader, target: echo.Ref) -> Result<Destination, echo.Issue> {
     // Direct page bindings already proved the full path at publication.
     if r.open_exact(target) { return .Ok(.Opened) }
-    let catalog = r.snapshot.read()
-    let path = catalog.trace(target)?
-    for id in path {
-        if (try r.pages.index_of_str(id)) is .Ok(i) {
-            open_page(mut r, i)
-            return .Ok(.Opened)
-        }
+    let first: Option<u64> = .None
+    r.snapshot.visit_path(target, { key =>
+        if (try r.pages.index_of_str(key.id)) is .Ok(index) {
+            first = .Some(index)
+            .Stop
+        } else { .Continue }
+    })?
+    if first is .Some(index) {
+        open_page(mut r, index)
+        return .Ok(.Opened)
     }
-    let links = catalog.descendants(target)?
+    // Keep a single match inline. Only a real chooser needs an owned list.
     let hits = Vec.new<u64>()
-    for link in links {
-        if (try r.pages.index_of_str(link.key.id)) is .Ok(i) { hits.push(i) }
-    }
-    if hits.is_empty() { return .Ok(.NoMatch) }
-    if hits.len() == 1 {
-        open_page(mut r, hits[0])
+    r.snapshot.visit_descendants(target, { key, _, _ =>
+        if (try r.pages.index_of_str(key.id)) is .Ok(index) {
+            if first is .Some(previous) {
+                if hits.is_empty() { hits.push(previous) }
+                hits.push(index)
+            } else { first = .Some(index) }
+        }
+        .Continue
+    })?
+    let .Some(index) = first else { return .Ok(.NoMatch) }
+    if hits.is_empty() {
+        open_page(mut r, index)
         return .Ok(.Opened)
     }
     let previous = std.mem.replace(mut r.results, Results { query: .None, hits: move hits })
