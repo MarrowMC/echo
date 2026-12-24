@@ -122,6 +122,11 @@ def projects(first: Run, again: Run) -> None:
         {**text_node(note), "role": "Input", "id": "mod:fieldguide/note"}
     )
     again.shot("restored")
+    # The total alone would pass with the two checkmarks swapped.
+    again.click("check.0")
+    again.expect("0 / 2 ready")
+    again.click("check.0")
+    again.expect("1 / 2 ready")
     again.click("resume")
     again.expect("harbor:signal#test", "Step 2 / 3", "Play")
     again.shot("resumed")

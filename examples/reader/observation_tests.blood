@@ -70,3 +70,14 @@ test "99 ticks cannot survive a provider restart and retired faults cannot poiso
         }
     }
 }
+
+test "chunk absence after 99 ticks breaks continuity instead of granting the milestone" {
+    let .Ok(meter) = build_meter(echo.Catalog.publish(echo.Catalog.new())) else { assert false; return }
+    let here = pier()
+    for tick in 1u64..100u64 {
+        assert meter.record(here, .Measured { tick, value: 15 }) is .Some(.Evaluated(p)) && !p.met() && p.elapsed == tick
+    }
+    assert meter.record(here, .Unavailable { tick: 100, reason: .ChunkAbsent }) is .Some(.Unavailable(.ChunkAbsent))
+    assert meter.record(here, .Measured { tick: 100, value: 15 }).is_none()
+    assert meter.record(here, .Measured { tick: 101, value: 15 }) is .Some(.Evaluated(next)) && next.elapsed == 1 && !next.met()
+}

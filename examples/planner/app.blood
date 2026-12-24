@@ -35,11 +35,14 @@ priv fn handle_keys(mut app: App) needs { marrow.Core, marrow.Input, marrow.Asse
         }
         return
     }
-    if retire_stale(mut app) { return }
-    // Apply keyboard actions after reading this frame's final text edits.
+    // Only a visible editor owns commands. A second tick before the HUD
+    // reads the text fields must not overwrite an already requested save.
+    if retire_stale(mut app) || app.pending is .Save { return }
     if marrow.Input.key_just_pressed(marrow.KEY_F6) { app.pending = .Back }
-    if marrow.Input.key_just_pressed(marrow.KEY_F8) { app.pending = .Save }
-    if marrow.Input.key_just_pressed(marrow.KEY_F9) { app.pending = .Resume }
+    if app.view is .Editing(_) {
+        if marrow.Input.key_just_pressed(marrow.KEY_F9) { app.pending = .Resume }
+        if marrow.Input.key_just_pressed(marrow.KEY_F8) { app.pending = .Save }
+    }
 }
 
 priv fn project_button(reader: echo_guide.Reader) -> bool needs { marrow.UiV2 } {

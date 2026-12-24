@@ -236,3 +236,46 @@ test "switching pins protects drafts and cancels any unpin confirmation" {
         assert load_plans() is .Ok(after) && after.book.entries().len() == 1 && after.book.entries()[0].note == "Work in progress"
     }
 }
+
+test "save stays with the visible editor across multiple ticks before one draw" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(0)
+    let app = App { desk: move desk, view: .Opening }
+    provide { marrow.SimHostV2(sim) } {
+        assert planner_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F8)
+        handle_keys(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F6)
+        handle_keys(mut app)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert("note", "West stairs")
+        })
+        assert planner_frame(mut app)
+        let .Ok(after) = load_plans() else { assert false; return }
+        assert after.book.entries().len() == 1 && after.book.entries()[0].note == "West stairs"
+    }
+}
+
+test "a tap before the first editor frame cannot save into a new profile" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(1)
+    let app = App { desk: move desk, view: .Opening }
+    marrow.sim_tap_key(sim, marrow.KEY_F8)
+    provide { marrow.SimHostV2(sim) } {
+        handle_keys(mut app)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.config.insert("fieldguide.profile", "guest")
+        })
+        assert planner_frame(mut app)
+        let .Ok(guest) = load_plans() else { assert false; return }
+        assert guest.book.entries().is_empty()
+    }
+}

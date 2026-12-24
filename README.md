@@ -38,7 +38,7 @@ python3 scripts/verify_guide.py --planner --out dist/guide-planner
 
 Press **G** alone in a world. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
 
-**Local projects are opt-in.** In the planner build, press **F6** on a page, enter a note or materials and press **F8**. From the library use **F6**, then **F9** to resume the exact step. The pinned SDK bundles saves with `WorldWrite`. The default pack never requests it. See [storage and controls](docs/field-guide.md#local-projects) before enabling it.
+**Local projects are opt-in.** In the planner build, press **F6** on a page, enter a note or materials and press **F8**. From the library, **F6** opens the first pin. Use the header arrows to select a project, then **F9** to resume its exact step. The pinned SDK bundles saves with `WorldWrite`. The default pack never requests it. See [storage and controls](docs/field-guide.md#local-projects) before enabling it.
 
 These are authored diagrams, not world reads. The [keyboard controls](docs/field-guide.md#controls) avoid a host issue where the camera follows pointer movement. Some accented glyphs display as question marks.
 
