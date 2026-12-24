@@ -4,7 +4,7 @@ The [field guide](../examples/fieldguide) is one Marrow client of [Echo](../pack
 
 ## Controls
 
-Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned Minecraft and Marrow versions](../README.md#versions-and-upgrades). Release other keys and mouse buttons, then press **G** while no other screen is open. Escape closes the guide. It does not pause the game.
+Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned Minecraft and Marrow versions](../README.md#versions-and-upgrades). These shortcuts are currently fixed in the example, not registered in Minecraft’s Key Binds screen. Release other keys and mouse buttons, then press **G** while no other screen is open. Escape closes the guide. It does not pause the game.
 
 - **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language. Search checks every word against the public ID, translated title, summary, keywords and captions.
 - **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
@@ -33,7 +33,9 @@ Every build includes the same project editor. **The default keeps projects only 
 
 Every exact page contract has one pin. Re-pinning a different frame on the same page preserves the note and materials. If a recipe disappears or its requirements change, the editor flags the saved choice. Its old rows and marks remain usable. Nothing picks a replacement. If the page itself disappears, edit the pin from the list. See [selection and storage rules](library.md#save-local-projects).
 
-**Storage boundary:** the pinned SDK [bundles Save with WorldWrite](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/core/manifest/caps.blood#L727-L729). The default [session hook](../examples/fieldguide/session_entry.blood) requests neither. The [world hook](../examples/fieldguide/world_entry.blood) passes the real save callback to the same app. It does not change blocks or inventory. A successful save queues data in `data/marrow/fieldguide.msav` in the integrated world. A rejection keeps the draft open and the last accepted plan intact.
+**Storage boundary:** the default [session hook](../examples/fieldguide/session_entry.blood) has no save service. The opt-in [world hook](../examples/fieldguide/world_entry.blood) requests [`.Save` without `.WorldWrite`](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/core/manifest/caps.blood#L781-L786). A successful save queues data in `data/marrow/fieldguide.msav` in the integrated world. A rejection keeps the draft open and the last accepted plan intact.
+
+Only [`load_blob` returning `-1`](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/sdk/services_v2.blood#L2088-L2095) means the save is absent. Marrow can return `-2` before world data is ready. The passive HUD retries an unavailable profile with increasing delays, capped at one second. A malformed document stays untouched until an explicit retry or scope change. The [simulator test](../examples/fieldguide/client_tests.blood) injects the early failure; a normal live restart does not prove that timing.
 
 The `fieldguide.profile` setting separates local notebooks (default `local`). It is not authentication. A profile or world change retires the editor. Session data stays with the original owner until close. Anyone with the save can read the notes. Loading malformed or unsupported data never writes a replacement. No cloud sync, recipe solving or quest credit.
 
@@ -119,23 +121,23 @@ Save public references, never result positions. Pages and captions are borrowed 
 
 ## Live prerequisites
 
-For a live test only, set `MARROW_SDK` to [the tested Marrow commit](https://github.com/MarrowMC/marrow/commit/7a1e8ba35bc98f80e6fbe950fff0c9be04d7d865) from [PR #140](https://github.com/MarrowMC/marrow/pull/140). Start with the [nightly setup](../README.md#versions-and-upgrades). In addition to Git, Bash and Blood, supply:
+Use the [pinned stable checkout](../README.md#versions-and-upgrades) for `MARROW_SDK`. In addition to Git, Bash and Blood, supply:
 
 - `MARROW_JDK25_HOME` pointing to JDK 25, and `MARROW_PRISM_DIR` pointing to a Prism root provisioned for the selected game.
 - `MARROW_MC264_JAR` pointing to the matching vanilla client JAR. Set `MARROW_MC264_CP` to the Java classpath containing that JAR and the game’s libraries. Use absolute paths: the host build runs in a temporary checkout.
 - A display or `xvfb-run` on headless Linux. The driver uses a disposable world, not the player’s saves.
 
 ```sh
-python3 scripts/verify_guide.py --channel nightly --world-save --extended --out dist/live-planner
+python3 scripts/verify_guide.py --world-save --extended --out dist/live-planner
 ```
 
 ## What the tests establish
 
-The [stable development tools](../README.md#run-the-minecraft-proof) built and inspected the packs and validated the scenarios. The stable `mc-driver` rejects the selected game before launching it. The driver fix landed [after the release](https://github.com/MarrowMC/marrow/pull/133). Live tests on Linux ARM64 used the development commit above. Both storage modes check the compiled grants.
+The [stable verification commands](../README.md#run-the-minecraft-proof) check the compiled grants for each storage mode. We ran both the base and Keeper catalogs in session and world-save mode on Linux ARM64 with Marrow 0.3.6 and Minecraft 26.4.1. The automated driver checks the UI tree and captures game frames; these are not physical keyboard tests.
 
 - The [default guide run](../scripts/verify_guide.py) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
 - Both world-save runs restored the passive overlay before any shortcut in a second game process. The saved tally was **2 / 3 ready** with the base catalog and **2 / 4 ready** with Keeper. Each run checked the selected recipe, marks, manual row, note and paused step. Discarding a recipe removal kept the saved choice. Confirming **Unpin** changed the overlay to **0 / 0 ready**. This tests a clean restart, not crash durability.
-- A separate three-launch test used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
-- The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, held inputs and narrow text. A separate desktop-input run checked G, Tab, typing `tide`, Enter and Escape. Unlike injected widget clicks, this exercise requires the host to translate SDL input and start native text entry on focus.
-- **Host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.
+- A separate three-launch test on the [earlier development host](https://github.com/MarrowMC/marrow/commit/7a1e8ba35bc98f80e6fbe950fff0c9be04d7d865) used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
+- The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, held inputs and narrow text. A separate desktop-input run on that earlier host checked G, Tab, typing `tide`, Enter and Escape. Unlike injected widget clicks, this exercise requires the host to translate SDL input and start native text entry on focus.
+- **Earlier host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.
 - The shortcut is not a crosshair inspection. The demonstration draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).
