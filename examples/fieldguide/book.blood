@@ -12,6 +12,8 @@ priv struct Book {
     shortcuts: Vec<Shortcut>
 }
 
+priv fn can_switch_language(book: Book) -> bool { book.locales.len() > 1 }
+
 priv struct Desk {
     book: Book
     art: Art
@@ -31,10 +33,14 @@ priv fn read_asset(name: str, mut data: Vec<u8>) -> Option<str> needs { marrow.A
     (try std.text.from_utf8_slice(data.view_of()[0..n.to_u64()])).ok()
 }
 
-priv fn document<T: std.Json>(path: str, mut data: Vec<u8>) -> Result<T, str> needs { marrow.Assets } {
-    let .Some(text) = read_asset(path, mut data) else { return .Err("Missing guide asset: $path") }
+priv fn optional_document<T: std.Json>(path: str, mut data: Vec<u8>) -> Result<Option<T>, str> needs { marrow.Assets } {
+    let .Some(text) = read_asset(path, mut data) else {
+        let .Some(key) = echo.marrow_asset_hash(path) else { return .Err("Invalid guide asset: $path") }
+        if marrow.Assets.asset_exists(key) { return .Err("Unreadable guide asset: $path") }
+        return .Ok(.None)
+    }
     let .Ok(value) = try std.json.decode<T>(text) else { return .Err("Invalid guide asset: $path") }
-    .Ok(move value)
+    .Ok(.Some(move value))
 }
 
 priv fn read_pages(book: Book, language: u64, mut data: Vec<u8>) -> Result<echo.Reader, str> needs { marrow.Assets } {
@@ -53,16 +59,18 @@ priv fn load_reader(book: Book, language: u64) -> Result<echo.Reader, str> needs
 
 priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
     let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
-    let book = document<Book>("fieldguide:book.json", mut data)?
+    let locale = marrow.Core.cfg_get_str("fieldguide.language", "en_us")
+    let book = optional_document<Book>("fieldguide:book.json", mut data)? ?? Book { locales: [locale.clone()], shortcuts: [] }
     if book.locales.is_empty() || book.shortcuts.len() > 2 {
         return .Err("Check languages and shortcut slots in fieldguide:book.json")
     }
-    let locale = marrow.Core.cfg_get_str("fieldguide.language", "en_us")
     let language = for i in 0..book.locales.len() {
         if book.locales[i] == locale { break i }
     } else { 0u64 }
     let reader = read_pages(book, language, mut data)?
-    let art = document<Art>("fieldguide:diagrams.json", mut data)?
+    let art = optional_document<Art>("fieldguide:diagrams.json", mut data)? ?? Art {
+        tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>()
+    }
     check_art(art)?
     .Ok(Desk { book: move book, art: move art, reader: move reader, language })
 }

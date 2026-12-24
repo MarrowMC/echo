@@ -32,7 +32,7 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
     node["label"] = expected
 
 
-def copy_sources(source: Path, target: Path) -> Path:
+def copy_sources(source: Path, target: Path, *, include_assets: bool = True) -> Path:
     """Stage only authored Blood and JSON, never local caches, links or saves."""
 
     if target.resolve().is_relative_to(source.resolve()):
@@ -43,6 +43,7 @@ def copy_sources(source: Path, target: Path) -> Path:
             name
             for name in names
             if name.startswith(".")
+            or (not include_assets and name == "assets")
             or (Path(folder) / name).is_symlink()
             or (
                 not name.endswith((".blood", ".json"))

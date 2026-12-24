@@ -2,7 +2,7 @@ namespace fieldguide
 
 priv struct DetailLine { id: str, text: str }
 
-priv struct BlockCard {
+priv struct BlockTooltip {
     state: u32
     subject: echo.Ref
     title: str
@@ -17,14 +17,14 @@ priv struct InspectionStyle {
 
 // Decode only this feature's settings from the book. A bad optional setting
 // must not keep the rest of the guide from opening.
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct OverlaySettings { inspection: InspectionStyle = InspectionStyle {} }
 
 priv struct Lens {
     style: InspectionStyle = InspectionStyle {}
     slot: Option<u64> = .None
     details: Option<echo.BlockDetails> = .None
-    card: Option<BlockCard> = .None
+    card: Option<BlockTooltip> = .None
     displayed: bool = false
 }
 
@@ -97,8 +97,9 @@ priv fn inspect_block(mut board: Dashboard, passive: bool) needs { marrow.Assets
             .Ok(lens) => move lens,
             .Err(reason) => { marrow.Core.log(.Warn, reason); Lens {} },
         }
-        match document<OverlaySettings>("fieldguide:book.json", mut data) {
-            .Ok(settings) => {
+        match optional_document<OverlaySettings>("fieldguide:book.json", mut data) {
+            .Ok(.None) => (),
+            .Ok(.Some(settings)) => {
                 let scale = settings.inspection.widget.scale
                 if scale >= echo.MIN_WIDGET_SCALE && scale <= echo.MAX_WIDGET_SCALE {
                     board.lens.style = settings.inspection
@@ -126,7 +127,7 @@ priv fn inspection_link(client: Client, reader: echo.Reader) -> Option<Shortcut>
     let .Ok(board) = hud.data else { return .None }
     if !board.lens.displayed { return .None }
     let .Some(card) = board.lens.card else { return .None }
-    if hud.scope != current_scope() || !reader.snapshot().has_path(card.subject) { return .None }
+    if hud.scope != current_scope() || !reader.can_follow(card.subject) { return .None }
     .Some(Shortcut { label: "About: ${card.title}", target: card.subject.clone() })
 }
 
@@ -134,10 +135,10 @@ priv fn observe(mut lens: Lens) needs { marrow.WorldRead } {
     let .Some(state) = aimed_state() else { lens.card = .None; return }
     if lens.card is .Some(current) && current.state == state { return }
     let .Some(block) = registry_state(state) else { lens.card = .None; return }
-    lens.card = .Some(block_card(lens, state, block))
+    lens.card = .Some(block_tooltip(lens, state, block))
 }
 
-priv fn block_card(lens: Lens, state: u32, block: echo.BlockState) -> BlockCard {
+priv fn block_tooltip(lens: Lens, state: u32, block: echo.BlockState) -> BlockTooltip {
     let subject = block.subject().to_owned()
     let title = block_title(subject.id)
     let rows = Vec.new<DetailLine>()
@@ -147,10 +148,10 @@ priv fn block_card(lens: Lens, state: u32, block: echo.BlockState) -> BlockCard 
             if rows.len() >= lens.style.max_details { .Stop } else { .Continue }
         })
     }
-    BlockCard { state, subject: move subject, title: move title, rows: move rows }
+    BlockTooltip { state, subject: move subject, title: move title, rows: move rows }
 }
 
-priv fn draw_card(card: BlockCard, widget: echo.Widget, safe: echo.Insets, mut occupied: Vec<echo.Bounds>) -> bool needs { marrow.Ui } {
+priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mut occupied: Vec<echo.Bounds>) -> bool needs { marrow.Ui } {
     let (sw, sh) = marrow.Ui.viewport()
     let scale = widget.scale.to_f32() / 100.0f32
     // Fit the identity first. Only measure and draw whole rows that can fit.

@@ -26,18 +26,18 @@ test "a pack can combine a property translation and another author's tip on the 
     let .Ok(catalog) = echo.Catalog.load(index, { name => if name == "mill:details.json" { .Some(a.clone()) } else { .Some(b.clone()) } }) else { assert false; return }
     let .Ok(lens) = prepare_lens(echo.Catalog.publish(move catalog)) else { assert false; return }
     let .Some(wheel) = echo.BlockState.parse("mill:wheel[speed=0]") else { assert false; return }
-    let card = block_card(lens, 12, wheel)
+    let card = block_tooltip(lens, 12, wheel)
     assert card.rows.len() == 2 && card.rows[0].text == "Drive: Flowing water" && card.rows[1].text == "Speed: Stopped"
     let .Some(changed) = echo.BlockState.parse("mill:wheel[speed=1]") else { assert false; return }
-    assert block_card(lens, 13, changed).rows[1].text == "Speed: Turning"
+    assert block_tooltip(lens, 13, changed).rows[1].text == "Speed: Turning"
     let .Some(unknown) = echo.BlockState.parse("mill:wheel[facing=east]") else { assert false; return }
-    assert block_card(lens, 14, unknown).rows.len() == 1
+    assert block_tooltip(lens, 14, unknown).rows.len() == 1
     let .Some(other) = echo.BlockState.parse("other:wheel[speed=0]") else { assert false; return }
-    assert block_card(lens, 15, other).rows.is_empty()
+    assert block_tooltip(lens, 15, other).rows.is_empty()
     lens.style.max_details = 1
-    assert block_card(lens, 16, wheel).rows.len() == 1
+    assert block_tooltip(lens, 16, wheel).rows.len() == 1
     lens.style.max_details = 0
-    assert block_card(lens, 17, wheel).rows.is_empty()
+    assert block_tooltip(lens, 17, wheel).rows.is_empty()
 }
 
 test "pack placement is a default and the player's hidden override wins until reset" {
@@ -174,7 +174,7 @@ test "an undersized viewport drops rows before the block identity and never link
     defer marrow.sim_close(move sim)
     bind_world(sim, "pier")
     let row = DetailLine { id: "detail.test", text: "State: working" }
-    let card = BlockCard { state: 1, subject: echo.Ref { id: "demo:wheel", kind: "minecraft:block", version: 1 }, title: "Wheel", rows: [move row] }
+    let card = BlockTooltip { state: 1, subject: echo.Ref { id: "demo:wheel", kind: "minecraft:block", version: 1 }, title: "Wheel", rows: [move row] }
     let widget = echo.Widget { visible: true }
     let occupied = Vec.new<echo.Bounds>()
     provide { marrow.SimHost(sim) } {

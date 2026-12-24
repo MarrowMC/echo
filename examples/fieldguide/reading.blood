@@ -36,7 +36,7 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
         if marrow.Input.key_just_pressed(marrow.KEY_R) { return .Replay }
     } else {
         if marrow.Input.key_just_pressed(marrow.KEY_TAB) { return .Focus }
-        if marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
+        if can_switch_language(desk.book) && marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
         if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
         if marrow.Input.key_just_pressed(marrow.KEY_DELETE) { return .Search("") }
         if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(266) { return .Follow(desk.book.shortcuts[0].target.clone()) }

@@ -131,7 +131,9 @@ def layout(run: Run, progress: str | None = None) -> None:
         run.click("hud_toggle")
         run.click("anchor.0")  # Share the frame-time anchor without covering it.
     run.shot("layout")
-    run.key("Enter", until="hud.timer")
+    # The timer is available immediately. Frame time needs two consecutive
+    # samples after a pause, so wait for that reading before checking both.
+    run.key("Enter", until="hud.interval")
     run.expect("Frame time", "Timer")
     if progress:
         run.expect("Materials", progress)
@@ -169,7 +171,7 @@ def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -
     first.check_before_quit()
 
     # Check the passive layout before any shortcut has opened a screen.
-    again.steps.append({"type": "wait", "tree_has": "mod:fieldguide/hud.materials"})
+    again.steps.append({"type": "wait", "tree_has": "mod:fieldguide/hud.interval"})
     again.steps.append({"type": "tree"})
     again.expect("Frame time", "Timer", "Materials", progress)
     again.shot("hud-restored")
@@ -218,8 +220,8 @@ def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -
     again.check_before_quit()
 
 
-def related(r: Run) -> None:
-    r.expect("4 results")
+def related(r: Run, total: int) -> None:
+    r.expect(f"{total} results")
     r.click("next_list")
     # At GUI scale 3 the second screen holds both rows 2 and 3.
     r.expect("Channel crossing")
@@ -254,7 +256,7 @@ def related(r: Run) -> None:
     r.expect("harbor:signal#test")
 
 
-def lessons(r: Run) -> None:
+def lessons(r: Run, total: int) -> None:
     r.expect("Field guide", "Harbor signal", "Channel crossing")
     r.shot("library")
     r.click("shortcut.0")
@@ -294,13 +296,13 @@ def lessons(r: Run) -> None:
     r.text("search", "unfindable")
     r.expect("No lessons found")
     r.click("clear")
-    r.expect("2 results")
+    r.expect(f"{total} results")
     r.click("result.1")
     r.expect("voyage:channel#jetty", "Showing en_us")
     r.shot("article")
     r.click("close")
     r.key("G", until="search")
-    r.expect("2 results")
+    r.expect(f"{total} results")
     # Navigate both shortcuts and a search result using only keys.
     r.key(266)
     r.expect("harbor:signal#test")
@@ -377,6 +379,23 @@ def inspection(run: Run, extended: bool, persistent: bool) -> None:
     run.expect("Stone", "minecraft:stone")
     absent("detail.")
     run.shot("inspection-stone")
+
+    # This block has no predeclared subject, guide sidecar or separate tooltip file.
+    command("setblock 8 80 8 minecraft:oak_log[axis=y]", 40)
+    run.expect("Oak Log", "minecraft:oak_log", "Grain: Upright")
+    run.shot("card-upright")
+    command("setblock 8 80 8 minecraft:oak_log[axis=x]", 40)
+    run.expect("Oak Log", "Grain: East / west")
+    run.shot("card-sideways")
+    run.key("G", until="inspect_page")
+    run.expect("About: Oak Log")
+    run.click("inspect_page")
+    run.expect("woodshop:logs#page", "Lay a log sideways")
+    run.shot("card-article")
+    run.click("projects")
+    run.expect("Lay a log sideways", "0 / 0 ready")
+    run.shot("card-plan")
+    run.key("Escape", until="inspect.title")
     command("tp @p 8.5 79 5.5 0 -65", 35)
     absent("inspect.")
     absent("detail.")
@@ -410,10 +429,11 @@ def scenario(
         game["reload_steps"] = again.steps
     else:
         first.key("Tab")
+        total = 2 + (2 if extended else 0) + int(inspect)
         if extended:
-            related(first)
+            related(first, total)
         else:
-            lessons(first)
+            lessons(first, total)
         session_projects(first, extended)
         first.key("Escape")
         first.shot("closed")
@@ -424,7 +444,7 @@ def scenario(
         first.click("hud_reset")
         first.click("hud_cancel")
         first.expect("Field guide")
-        first.key("Escape", until="hud.timer")
+        first.key("Escape", until="hud.interval")
         first.expect("Frame time", "Timer")
         first.steps.append({"type": "state"})
         first.steps.append(
@@ -433,10 +453,15 @@ def scenario(
     return game
 
 
-def stage_guide(mods: Path, persistent: bool, *, inspect: bool = False) -> Path:
+def stage_guide(
+    mods: Path, persistent: bool, *, inspect: bool = False, samples: bool = True
+) -> Path:
     """Select one Blood entry point. The default has no world or save access."""
     copy_sources(ROOT / "packages/echo", mods / "echo")
-    client = copy_sources(ROOT / "examples/fieldguide", mods / "fieldguide")
+    client = copy_sources(
+        ROOT / "examples/fieldguide", mods / "fieldguide", include_assets=samples
+    )
+    (client / "assets/fieldguide").mkdir(parents=True, exist_ok=True)
     if persistent or inspect:
         if inspect:
             entry = "inspect_saved_entry" if persistent else "inspection_entry"
@@ -467,17 +492,33 @@ def verify(
     persistent: bool,
     *,
     inspect: bool = False,
+    content: Path | None = None,
 ) -> None:
+    if content is not None:
+        if mode != "pack" or extended:
+            raise ValueError("Use --content with --pack-only and without --extended")
+        if content.is_symlink() or not content.is_dir():
+            raise ValueError(f"Expected an unlinked content directory: {content}")
+        content = content.resolve()
+        if work.resolve().is_relative_to(content):
+            raise ValueError("Choose an output directory outside your content")
     work.mkdir(parents=True, exist_ok=False)
-    client = stage_guide(work / "mods", persistent, inspect=inspect)
+    samples = content is None
+    client = stage_guide(work / "mods", persistent, inspect=inspect, samples=samples)
+    if content is None:
+        subjects = ROOT / "examples/subjects.json"
+        content = ROOT / "examples/content"
+        if extended or inspect:
+            content = copy_sources(content, work / "content")
+        if inspect:
+            copy_sources(ROOT / "tests/addons/meter", content / "meter")
+            copy_sources(ROOT / "examples/starter/woodshop", content / "woodshop")
+        if extended:
+            copy_sources(ROOT / "tests/addons/keeper", content / "keeper")
+    else:
+        subjects = work / "subjects.json"
+        subjects.write_text("[]", encoding="utf-8")
     check_consumer(runtime, client)
-    content = ROOT / "examples/content"
-    if extended or inspect:
-        content = copy_sources(content, work / "content")
-    if inspect:
-        copy_sources(ROOT / "tests/addons/meter", content / "meter")
-    if extended:
-        copy_sources(ROOT / "tests/addons/keeper", content / "keeper")
     index = work / "index.json"
     lessons = work / "lessons.json"
     subprocess.run(
@@ -488,7 +529,7 @@ def verify(
             "run",
             "echo_index.main",
             "--",
-            ROOT / "examples/subjects.json",
+            subjects,
             content,
             index,
             "--guide",
@@ -497,8 +538,8 @@ def verify(
         cwd=ROOT,
         check=True,
     )
-    # Two indexes plus the book settings, diagram atlas and all their sources.
-    expected_assets = 4 + stage_indexes(
+    # Custom builds have no demo shortcuts or diagram atlas.
+    expected_assets = (4 if samples else 2) + stage_indexes(
         content,
         client / "assets",
         "fieldguide",
@@ -524,6 +565,11 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     run_modes(parser)
     parser.add_argument(
+        "--content",
+        type=Path,
+        help="build only your publisher folders, without sample content (--pack-only)",
+    )
+    parser.add_argument(
         "--inspect",
         action="store_true",
         help="enable read-only crosshair details and exercise the block tooltip",
@@ -548,4 +594,5 @@ if __name__ == "__main__":
             args.extended,
             args.persistent,
             inspect=args.inspect,
+            content=args.content,
         )

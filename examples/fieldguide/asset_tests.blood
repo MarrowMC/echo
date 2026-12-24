@@ -24,6 +24,37 @@ test "guide reads reuse one bounded buffer and return only the current UTF-8 byt
     }
 }
 
+test "a card-only guide needs no sample shortcut list or diagram atlas" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let target = echo.Ref { id: "demo:timber", kind: "minecraft:block", version: 1 }
+    let index = echo.index_json([target], ["trees:logs.json"])
+    let manifest = echo.lesson_index_json([])
+    let note = """
+    {"block":"demo:timber", "page":{"title":"Build","text":"Place a beam."}}
+    """
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), std.bytes.of_str(index))
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/lessons.json", 0), std.bytes.of_str(manifest))
+        st.assets.insert(std.hash.xxh64("assets/trees/logs.json", 0), std.bytes.of_str(note))
+    })
+    provide { marrow.SimHost(sim) } {
+        let .Ok(desk) = open_desk() else { assert false; return }
+        assert desk.book.shortcuts.is_empty() && desk.art.diagrams.is_empty()
+        bind_world(sim, "sample")
+        marrow.sim_tap_key(sim, marrow.KEY_F7)
+        assert keyboard(desk) is .Idle
+        let _ = render(mut desk)
+        assert !shown(sim, "language") && !shown(sim, "links")
+        assert desk.reader.count() == 1 && desk.reader.enter(0)
+        assert desk.reader.current() is .Some(page) && page.anchor.id == "trees:logs#page"
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/book.json", 0), [123u8])
+        })
+        assert open_desk() is .Err("Invalid guide asset: fieldguide:book.json")
+    }
+}
+
 test "a language change rereads the catalog and preserves the reader on failure" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
