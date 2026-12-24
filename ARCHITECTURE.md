@@ -219,7 +219,7 @@ The [importer](tools/echo_index) can produce a separate lesson index. Pages are 
 - Subscribe by contract, subject and interested scope. Use change notifications or scheduled deadlines where possible. Poll only explicitly active, bounded sources with semantics that permit sampling. No background world survey. Release handles, listeners and preview resources on unload.
 - Give each workload a finite limit: expanded references, asset bytes, update queue, active instances and preview work. Report overruns. A dropped observation invalidates continuity; dropping cosmetic work must not change server truth.
 - Compare matched runs without Echo, with Echo idle, and with the feature active. Record pack load, resident memory, per-tick work, frame times, network bytes and visible correctness. Choose regression budgets from measurements before optimization. No target hardware or speed claim is implied here.
-- **Version ownership:** Marrow resolves SDK compatibility. Echo pins the build inputs and checks the resulting instance before launch. [Instance locks](docs/library.md#instance-pins) are separate from the loader’s world metadata. Stable is the default. Nightly never advances an existing world. Features target latest; only a designated LTS receives fixes.
+- **Version ownership:** Marrow resolves SDK compatibility. Echo pins the build inputs and checks the resulting instance before launch. [Instance locks](docs/library.md#instance-pins) are separate from the loader’s world metadata. Stable is the default. Nightly never advances an existing world. Latest gets features and fixes. A designated LTS gets fixes only.
 
 ## Marrow evidence
 
