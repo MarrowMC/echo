@@ -38,8 +38,8 @@ pub struct Reader {
 pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: str) -> Result<Reader, GuideError> {
     for article in snapshot.data.articles { lessons.push(article.clone()) }
     lessons.sort_by { a, b => a.anchor.id.cmp(b.anchor.id) }
-    let pages = Map.new<str, Page>()
-    let hits = Vec.new<u64>()
+    let pages = Map.with_capacity<str, Page>(lessons.len())
+    let hits = Vec.with_capacity<u64>(lessons.len())
     let linked = Vec.new<LinkedPage>()
     for lesson in move lessons {
         let start = sibling_start(snapshot, lesson.anchor).map_err { move error => GuideError.Reference(move error) }?

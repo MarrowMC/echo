@@ -74,7 +74,7 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
     let selected: Option<u64> = .None
     for i in 0..lesson.editions.len() {
         let edition = lesson.editions[i]
-        if edition.locale.trim().is_empty() || !languages.insert(edition.locale.clone()) {
+        if edition.locale.trim().is_empty() || (lesson.editions.len() > 1 && !languages.insert(edition.locale.clone())) {
             return .Err(invalid(lesson, "missing or duplicate locale"))
         }
         if edition.title.trim().is_empty() || edition.summary.trim().is_empty() {
@@ -98,12 +98,13 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
 priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideError> {
     let index = edition_for(lesson, locale)?
     let text = lesson.editions[index]
-    let parts: Vec<str> = [lesson.anchor.id.clone(), text.title.clone(), text.summary.clone()]
-    for term in text.keywords { parts.push(term.clone()) }
-    let captions = Vec.new<str>()
+    let search = "${lesson.anchor.id} ${text.title} ${text.summary}"
+    for term in text.keywords { search.push(" "); search.push(term) }
+    let captions = Vec.with_capacity<str>(lesson.frames.len())
     for frame in lesson.frames {
         let .Some(line) = text.captions.lookup(frame.id) else { return .Err(invalid(lesson, "missing caption")) }
-        parts.push(line.clone())
+        search.push(" ")
+        search.push(line)
         captions.push(move line)
     }
     .Ok(Page {
@@ -113,6 +114,6 @@ priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideErro
         summary: text.summary.clone()
         frames: move lesson.frames
         captions: move captions
-        searchable: std.text.lower(std.text.join(parts, " "))
+        searchable: std.text.lower(search)
     })
 }

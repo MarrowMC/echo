@@ -346,6 +346,46 @@ priv fn binding_cost(depth: u64) -> (u64, u64) {
     (cost, link_cost)
 }
 
+test "a single locale must exist and a second locale must be distinct" {
+    let blank = article()
+    blank.editions[0].locale = "  "
+    let result = Reader.new(catalog(), [move blank], "en_us")
+    assert result is .Err(.Invalid { id: "sail:path", reason: "missing or duplicate locale" })
+    let duplicate = lesson()
+    duplicate.editions[1].locale = "en_us"
+    let repeated = Reader.new(catalog(), [move duplicate], "en_us")
+    assert repeated is .Err(.Invalid { id: "port:signal#test", reason: "missing or duplicate locale" })
+}
+
+test "search text preserves field separators, keyword order and translated frame order" {
+    let page = lesson()
+    page.editions[1].keywords.push("Ruta")
+    let .Ok(result) = compile_page(move page, "es_es") else { assert false; return }
+    assert result.searchable == "port:signal#test lámpara prueba el circuito señal ruta conecta energía mira la luz"
+    let .Ok(plain) = compile_page(article(), "fr_fr") else { assert false; return }
+    assert plain.searchable == "sail:path sailing find the entrance tide"
+}
+
+test "building a thousand pages stays within the dense reader allocation budget" {
+    let draft = Catalog.new()
+    let pages = Vec.with_capacity<Lesson>(1000)
+    let root = lamp()
+    assert draft.add(root, .None).is_ok()
+    for i in 0u64..1000u64 {
+        let anchor = key("ports:long_public_annotation_$i", "book:page")
+        assert draft.add(anchor, .Some(root.clone())).is_ok()
+        pages.push(Lesson { anchor: move anchor, ..article() })
+    }
+    let snapshot = Catalog.publish(move draft)
+    let start = std.perf.heap_bytes()
+    let .Ok(reader) = Reader.new(move snapshot, move pages, "en_us") else { assert false; return }
+    let bytes = std.perf.heap_bytes() - start
+    assert reader.count() == 1000
+    assert reader.follow(root) is .Ok(.Choices) && reader.count() == 1000
+    assert reader.result(999) is .Some(last) && last.anchor.id == "ports:long_public_annotation_999"
+    assert bytes <= 1048576
+}
+
 test "binding a page does not allocate the full ancestry of a published contribution" {
     let (direct, direct_link) = binding_cost(0)
     let (nested, nested_link) = binding_cost(1000)
