@@ -103,7 +103,7 @@ priv fn resolve_widgets(mut board: Dashboard) {
     }
 }
 
-priv fn material_progress(read: u64 -> Result<Option<str>, str>) -> Option<Measurement> from { read } needs { marrow.Core } {
+priv fn material_progress(read: u64 -> Result<Option<str>, ReadFailure>) -> Option<Measurement> from { read } needs { marrow.Core } {
     let .Ok(journal) = open_journal(false, read) else { return .None }
     let ready = 0u64
     let total = 0u64
@@ -114,7 +114,7 @@ priv fn material_progress(read: u64 -> Result<Option<str>, str>) -> Option<Measu
     .Some(.Materials { ready, total })
 }
 
-priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Result<Option<str>, str>) from { read } needs { marrow.Core } {
+priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Result<Option<str>, ReadFailure>) from { read } needs { marrow.Core } {
     let now = marrow.Core.monotonic_ns()
     if board.started.is_none() { board.started = .Some(now) }
     board.frame += 1

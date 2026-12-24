@@ -8,6 +8,25 @@ priv fn bind_world(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, world:
     })
 }
 
+test "probing a missing save does not reserve a full document; large blobs must fit exactly" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        let before = std.perf.heap_allocs()
+        assert read_world(1) is .Ok(.None)
+        assert std.perf.heap_allocs() == before
+        let full = Vec.filled<u8>(echo.SAVE_LIMIT, 65)
+        assert marrow.Save.save_blob(1, full.view_of())
+        assert read_world(1) is .Ok(.Some(text)) && text.len() == echo.SAVE_LIMIT
+        full.push(66)
+        assert marrow.Save.save_blob(1, full.view_of())
+        assert read_world(1) is .Err(.Invalid(_))
+        assert decode_blob(-3, []) is .Err(.Invalid(_))
+        assert decode_blob(1, [255u8]) is .Err(.Invalid(_))
+    }
+}
+
 test "world plans require a bound world and reject unreadable data without clearing the save" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

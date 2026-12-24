@@ -22,29 +22,54 @@ priv struct Journal {
     temporary: bool
 }
 
-// Only a confirmed miss starts a new document. A corrupt or oversized blob
-// must not turn into a blank, writable replacement.
-priv fn read_world(key: u64) -> Result<Option<str>, str> needs { marrow.Save } {
-    let buf = Vec.filled<u8>(echo.SAVE_LIMIT, 0)
-    let n = marrow.Save.load_blob(key, mut buf.view_of_mut())
+priv enum ReadFailure {
+    Unavailable
+    Invalid { reason: str }
+}
+
+priv fn read_message(move failure: ReadFailure) -> str {
+    match move failure {
+        .Unavailable => "World save unavailable. Try again.",
+        .Invalid(reason) => move reason,
+    }
+}
+
+// Only a confirmed miss starts a new document. Marrow also returns -2 while
+// joining, before the world's blobs have been read, and on transport failure.
+priv fn decode_blob(n: i64, buf: [u8]) -> Result<Option<str>, ReadFailure> {
     if n == -1 { return .Ok(.None) }
-    if n < 0 { return .Err("Cannot read this world save.") }
-    if n.to_u64() > buf.len() { return .Err("Save too large. Original kept.") }
-    let .Ok(text) = try std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) else {
-        return .Err("Unreadable save. Original kept.")
+    if n == -2 { return .Err(.Unavailable) }
+    if n < 0 { return .Err(.Invalid("Cannot read this world save.")) }
+    if n.to_u64() > buf.len() { return .Err(.Invalid("Save too large. Original kept.")) }
+    let .Ok(text) = try std.text.from_utf8_slice(buf[0..n.to_u64()]) else {
+        return .Err(.Invalid("Unreadable save. Original kept."))
     }
     .Ok(.Some(move text))
+}
+
+priv fn read_world(key: u64) -> Result<Option<str>, ReadFailure> needs { marrow.Save } {
+    // Marrow returns the full size on a prefix read. Its small-response path
+    // avoids a heap buffer while a world is loading or a key is absent.
+    let prefix: [u8; 256] = [0u8; 256]
+    let size = marrow.Save.load_blob(key, mut prefix)
+    if size <= prefix.len().to_i64() || size > echo.SAVE_LIMIT.to_i64() {
+        return decode_blob(size, prefix)
+    }
+    let buf = Vec.filled<u8>(size.to_u64(), 0)
+    let n = marrow.Save.load_blob(key, mut buf.view_of_mut())
+    if n != size { return .Err(.Unavailable) }
+    decode_blob(n, buf.view_of())
 }
 
 priv fn load_plans() -> Result<Journal, str> needs { marrow.Core, marrow.Save } {
     open_journal(false, read_world)
 }
 
-priv fn open_journal(temporary: bool, read: u64 -> Result<Option<str>, str>) -> Result<Journal, str> from { read } needs { marrow.Core } {
+priv fn open_journal(temporary: bool, read: u64 -> Result<Option<str>, ReadFailure>) -> Result<Journal, str> from { read } needs { marrow.Core } {
     let scope = current_scope()
     if !temporary && scope.world.is_empty() { return .Err("Open a local world to use projects") }
     let key = std.hash.xxh64("fieldguide:projects/${scope.profile}", 0)
-    let raw = read(key)?
+    let raw = read(key).map_err(read_message)?
     let book = echo.Projects.open(scope.profile, raw).map_err { move reason =>
         match reason {
             .Unsupported => "Unknown project format. Original kept.",
