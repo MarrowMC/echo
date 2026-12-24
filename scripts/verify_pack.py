@@ -10,9 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from versions import ROOT, Runtime, arguments, write_lock
 
-ROOT = Path(__file__).resolve().parents[1]
-MC = "26.1.2"
 CASES = (
     "baseline",
     "reordered",
@@ -52,12 +51,12 @@ def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
     return shutil.copytree(source, target, ignore=skip, dirs_exist_ok=overlay)
 
 
-def check_consumer(sdk: Path, source: Path, *libraries: str) -> None:
+def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
     """Build and test an out-of-tree consumer against the distributed SDK."""
     with tempfile.TemporaryDirectory(prefix="echo-sdk-") as directory:
         root = Path(directory) / "sdk"
         subprocess.run(
-            [sdk / "dist/marrow", "sdk", "install", "--from", sdk, "--dest", root],
+            [runtime.cli, "sdk", "install", "--from", runtime.sdk, "--dest", root],
             check=True,
         )
         client = Path("examples") / source.name
@@ -190,8 +189,9 @@ def stage(work: Path, case: str, indexer: Path) -> None:
         stage_reloads(assets, index)
 
 
-def write_scenario(work: Path, case: str) -> Path:
+def scenario_for(case: str, mc: str) -> dict:
     scenario = json.loads((ROOT / "tests/harbor.json").read_text())
+    scenario["mc_versions"] = [mc]
     if case == "missing":
         without_bell(scenario)
     elif case == "extended":
@@ -214,9 +214,7 @@ def write_scenario(work: Path, case: str) -> Path:
             scenario, "Echo  /", "Echo  /  Extension explorer    4 paths    1 issue"
         )
 
-    scenario_file = work / "scenario.json"
-    scenario_file.write_text(json.dumps(scenario))
-    return scenario_file
+    return scenario
 
 
 def stage_index(
@@ -232,38 +230,87 @@ def stage_index(
     (assets / owner / filename).write_text(json.dumps(index))
 
 
-def verify(sdk: Path, work: Path, case: str, pack_only: bool, indexer: Path) -> None:
+def run_modes(parser: argparse.ArgumentParser) -> None:
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--pack-only",
+        action="store_const",
+        const="pack",
+        dest="mode",
+        help="build and inspect without launching",
+    )
+    modes.add_argument(
+        "--prepare",
+        action="store_const",
+        const="prepare",
+        dest="mode",
+        help="also write and validate each scenario without launching",
+    )
+    parser.set_defaults(mode="live")
+
+
+def prepare(runtime: Runtime, work: Path, scenario: dict) -> Path:
+    """The standalone e2e validator only inspects the first launch."""
+    path = work / "scenario.json"
+    documents = {path: scenario}
+    if "relaunch" in scenario:
+        replay = {
+            k: v for k, v in scenario.items() if k not in ("relaunch", "reload_steps")
+        }
+        replay["steps"] = scenario["reload_steps"]
+        documents[work / "scenario-reload.json"] = replay
+    for dest, document in documents.items():
+        dest.write_text(
+            json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        subprocess.run(
+            [runtime.cli, "e2e", "--scenario", dest, "--validate"],
+            cwd=runtime.sdk,
+            check=True,
+        )
+    return path
+
+
+def verify(runtime: Runtime, work: Path, case: str, mode: str, indexer: Path) -> None:
     print(f"{case}: {work}", flush=True)
     work.mkdir(parents=True, exist_ok=False)
     stage(work, case, indexer)
     expected_assets = {"missing": 7, "extended": 9, "reload": 14}.get(case, 8)
     pack = fuse(
-        sdk, work, "harbor", expected_assets, grants={"inspector": {"Hud", "Assets"}}
+        runtime,
+        work,
+        "harbor",
+        expected_assets,
+        grants={"inspector": {"Hud", "Assets"}},
     )
-    if not pack_only:
-        drive(sdk, work, pack, write_scenario(work, case))
+    if mode != "pack":
+        path = prepare(runtime, work, scenario_for(case, runtime.mc))
+        if mode == "live":
+            drive(runtime, work, pack, path)
 
 
 def fuse(
-    sdk: Path,
+    runtime: Runtime,
     work: Path,
     name: str,
     expected_assets: int,
     *,
     grants: dict[str, set[str]],
 ) -> Path:
-    cli = sdk / "dist/marrow"
     pack = work / f"{name}.clot"
+    lock = work / "marrow.lock.json"
+    if lock.exists() or pack.exists():
+        raise FileExistsError(f"Refusing to replace a pinned build in {work}")
     subprocess.run(
         [
-            cli,
+            runtime.cli,
             "fuse",
             "--compile",
             work / "mods",
             "--sdk",
-            sdk,
+            runtime.sdk,
             "--mc",
-            MC,
+            runtime.mc,
             "--no-vessel-patches",
             "-o",
             pack,
@@ -271,14 +318,21 @@ def fuse(
         cwd=work,
         check=True,
     )
-    inspected = subprocess.run(
-        [cli, "inspect", pack, "--json"], cwd=work, stdout=subprocess.PIPE, check=True
-    )
-    metadata = json.loads(inspected.stdout)
-    expected_mods = {p.parent.name for p in (work / "mods").glob("*/marrow.blood")}
+    metadata = runtime.inspect(pack)
+    pins = runtime.lock(pack, metadata)
+    check_contents(pack, metadata, expected_assets, grants)
+    write_lock(lock, pins)
+    return pack
+
+
+def check_contents(
+    pack: Path, metadata: dict, expected_assets: int, grants: dict[str, set[str]]
+) -> None:
+    expected_mods = {
+        p.parent.name for p in (pack.parent / "mods").glob("*/marrow.blood")
+    }
     if (
-        not metadata["digest_ok"]
-        or metadata["mod_count"] != len(expected_mods)
+        metadata["mod_count"] != len(expected_mods)
         or {mod["id"] for mod in metadata["mods"]} != expected_mods
         or metadata["assets"] != expected_assets
     ):
@@ -297,19 +351,30 @@ def fuse(
             raise RuntimeError(
                 f"Unexpected grants in {mod_id}: {mod['caps']}, {mod['hooks']}"
             )
-    return pack
 
 
 def drive(
-    sdk: Path, work: Path, pack: Path, scenario: Path, *, game_root: Path | None = None
+    runtime: Runtime,
+    work: Path,
+    pack: Path,
+    scenario: Path,
+    *,
+    game_root: Path | None = None,
 ) -> None:
-    cli = sdk / "dist/marrow"
+    if runtime.native is None:
+        raise ValueError("Live verification requires a freshly built runtime")
+    runtime.verify(pack)
+    cli = runtime.cli
     driver = [
         cli,
         "mc-driver",
         "--require-runtime",
+        "--agent-jar",
+        runtime.sdk / "host/build/marrow-agent-core.jar",
+        "--dll",
+        runtime.native,
         "--mc",
-        MC,
+        runtime.mc,
         "--clot",
         pack,
         "--scenario",
@@ -328,35 +393,38 @@ def drive(
             *driver,
         ]
     # This Marrow driver defaults to x86-64 on Linux when Bash hasn't exported HOSTTYPE.
-    env = {**os.environ, "HOSTTYPE": platform.machine()}
+    env = {**os.environ, "HOSTTYPE": platform.machine(), "MARROW_SDK": str(runtime.sdk)}
     if game_root is not None:
         # Keep the disposable world just long enough to check server-side evidence.
         env["TMPDIR"] = str(game_root)
         driver.append("--keep-gamedir")
-    subprocess.run(driver, cwd=sdk, env=env, check=True)
+    subprocess.run(driver, cwd=runtime.sdk, env=env, check=True)
+
+
+def fresh_output(path: Path) -> Path:
+    # Reserve the whole run before staging any case, not just one case at a time.
+    path.mkdir(parents=True, exist_ok=False)
+    return path.resolve()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES)
-    parser.add_argument(
-        "--pack-only", action="store_true", help="skip Minecraft; not a live proof"
-    )
+    run_modes(parser)
     parser.add_argument(
         "--out", type=Path, help="keep packs and results under a fresh directory"
     )
-    args = parser.parse_args()
-    if not os.environ.get("MARROW_SDK"):
-        parser.error("set MARROW_SDK to a built Marrow checkout")
-    sdk = Path(os.environ["MARROW_SDK"]).resolve()
-    with tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp:
-        out = args.out.resolve() if args.out else Path(tmp)
+    with (
+        arguments(parser) as (args, runtime),
+        tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
+    ):
+        out = fresh_output(args.out) if args.out else Path(tmp)
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
             ["blood", "build", "echo_index.main", "-o", indexer], cwd=ROOT, check=True
         )
         for case in [args.case] if args.case else CASES:
-            verify(sdk, out / case, case, args.pack_only, indexer)
+            verify(runtime, out / case, case, args.mode, indexer)
         if not args.case:
             expected = (out / "baseline/index.json").read_bytes()
             for case in ("reordered", "restored", "mismatch"):

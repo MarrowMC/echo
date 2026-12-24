@@ -8,6 +8,7 @@
 *.gbin
 *.marrow
 marrow.lock
+marrow.lock.json
 generated_dispatch.blood
 *.jar
 *.o

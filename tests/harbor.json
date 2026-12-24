@@ -5,9 +5,6 @@
     "name": "harbor",
     "preset": "superflat"
   },
-  "mc_versions": [
-    "26.1.2"
-  ],
   "timeout_ms": 90000,
   "steps": [
     {

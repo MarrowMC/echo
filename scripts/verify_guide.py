@@ -2,17 +2,17 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 
+from versions import ROOT, Runtime, arguments
 from verify_pack import (
-    MC,
-    ROOT,
     check_consumer,
     copy_sources,
     drive,
     fuse,
+    prepare,
+    run_modes,
     stage_index,
     text_node,
 )
@@ -143,12 +143,18 @@ def projects(first: Run, again: Run) -> None:
 def related(r: Run) -> None:
     r.expect("4 results")
     r.click("next_list")
+    # At GUI scale 3 the second screen holds both rows 2 and 3.
     r.expect("Channel crossing")
-    r.click("open")
+    r.click("result.3")
     r.expect("voyage:channel#jetty")
     r.click("back")
     r.click("prior_list")
-    r.expect("Mark the jetty")
+    r.expect("Harbor signal")
+    r.text("search", "keeper:marker")
+    r.expect("1 result", "Mark the jetty")
+    r.click("open")
+    r.expect("keeper:marker")
+    r.click("back")
     r.text("search", "tide")
     r.expect("1 result")
     r.click("shortcut.0")
@@ -231,12 +237,12 @@ def lessons(r: Run) -> None:
     r.expect("voyage:channel#jetty")
 
 
-def scenario(extended: bool, planner: bool) -> dict:
+def scenario(extended: bool, planner: bool, mc: str) -> dict:
     first = Run()
     game = {
         "version": 1,
         "id": "echo_projects" if planner else "echo_guide",
-        "mc_versions": [MC],
+        "mc_versions": [mc],
         "timeout_ms": 90000,
         "world": {"name": "guide", "preset": "superflat"},
         "steps": first.steps,
@@ -265,7 +271,7 @@ def scenario(extended: bool, planner: bool) -> dict:
 
 
 def verify(
-    sdk: Path, work: Path, pack_only: bool, extended: bool, planner: bool
+    runtime: Runtime, work: Path, mode: str, extended: bool, planner: bool
 ) -> None:
     work.mkdir(parents=True, exist_ok=False)
     mods = work / "mods"
@@ -278,7 +284,7 @@ def verify(
     for library in libraries:
         mod_id = "echo" if library == "echo" else f"echo_{library}"
         copy_sources(ROOT / "packages" / library, mods / mod_id)
-    check_consumer(sdk, client, *libraries)
+    check_consumer(runtime, client, *libraries)
     content = ROOT / "examples/content"
     if extended:
         content = copy_sources(content, work / "content")
@@ -309,19 +315,17 @@ def verify(
     caps = {"Input", "Hud", "Assets"}
     if planner:
         caps.add("WorldWrite")
-    pack = fuse(sdk, work, "guide", expected_assets, grants={"fieldguide": caps})
-    if not pack_only:
-        path = work / "scenario.json"
-        path.write_text(
-            json.dumps(scenario(extended, planner), ensure_ascii=False, indent=2)
-        )
-        drive(sdk, work, pack, path)
+    pack = fuse(runtime, work, "guide", expected_assets, grants={"fieldguide": caps})
+    if mode != "pack":
+        path = prepare(runtime, work, scenario(extended, planner, runtime.mc))
+        if mode == "live":
+            drive(runtime, work, pack, path)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--pack-only", action="store_true")
+    run_modes(parser)
     parser.add_argument(
         "--extended",
         action="store_true",
@@ -332,13 +336,11 @@ if __name__ == "__main__":
         action="store_true",
         help="enable the local world notebook and verify a full game restart",
     )
-    args = parser.parse_args()
-    if not os.environ.get("MARROW_SDK"):
-        parser.error("set MARROW_SDK to a built Marrow checkout")
-    verify(
-        Path(os.environ["MARROW_SDK"]).resolve(),
-        args.out.resolve(),
-        args.pack_only,
-        args.extended,
-        args.planner,
-    )
+    with arguments(parser) as (args, runtime):
+        verify(
+            runtime,
+            args.out.resolve(),
+            args.mode,
+            args.extended,
+            args.planner,
+        )
