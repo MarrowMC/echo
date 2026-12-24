@@ -61,6 +61,8 @@ test "preflight protects authored JSON before either output can change" {
         assert build_indexes(["subjects.json", "content", "./subjects.json"]) is .Err("output would replace subjects")
         assert build_indexes(["subjects.json", "content", "index.json", "--guide", "content/pier/page.json"]) is .Err("write indexes outside the content directory")
         assert build_indexes(["subjects.json", "content", "index.json", "--guide", "./index.json"]) is .Err("use separate catalog and guide outputs")
+        assert build_indexes(["subjects.json", "content", "Index.json", "--guide", "index.json"]) is .Err("use separate catalog and guide outputs")
+        assert build_indexes(["subjects.json", "content", "SUBJECTS.json"]) is .Err("output would replace subjects")
         assert read_file("subjects.json") is .Ok("[]")
         assert read_file("content/pier/page.json") is .Ok("[]")
         assert read_file("index.json") is .Ok("keep")

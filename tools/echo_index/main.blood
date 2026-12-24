@@ -72,8 +72,9 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
 // alone misses two outputs reached through different directory links.
 priv fn canonical(path: str) -> Result<str, str> needs { std.sys.Fs } {
     let .Ok(resolved) = try std.path.resolve(path) else { return .Err("cannot resolve $path") }
-    if std.path.host_flavor() is .Windows { return .Ok(std.text.lower(resolved.replace("\\", "/"))) }
-    .Ok(move resolved)
+    // Refuse case-only collisions even when authoring on a case-sensitive host.
+    let native = if std.path.host_flavor() is .Windows { resolved.replace("\\", "/") } else { resolved }
+    .Ok(std.text.lower(native))
 }
 
 priv fn check_output(path: str, subjects: str, root: str) -> Result<str, str> needs { std.sys.Fs } {
