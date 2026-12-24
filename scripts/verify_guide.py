@@ -1,7 +1,6 @@
 """Exercise the player guide in an unmodified Minecraft client with a real pack."""
 
 import argparse
-import json
 from pathlib import Path
 import subprocess
 
@@ -13,7 +12,7 @@ from verify_pack import (
     fuse,
     prepare,
     run_modes,
-    stage_index,
+    stage_indexes,
     text_node,
 )
 
@@ -372,11 +371,13 @@ def verify(
         check=True,
     )
     # Two indexes plus the book settings, diagram atlas and all their sources.
-    expected_assets = 4
-    for path, name in ((index, "catalog.json"), (lessons, "lessons.json")):
-        manifest = json.loads(path.read_text())
-        stage_index(content, client / "assets", "fieldguide", name, manifest)
-        expected_assets += len(manifest["sources"])
+    expected_assets = 4 + stage_indexes(
+        content,
+        client / "assets",
+        "fieldguide",
+        index.read_bytes(),
+        lessons=lessons.read_bytes(),
+    )
     caps = {"Input", "Hud", "Assets"}
     if persistent:
         caps.add("WorldWrite")

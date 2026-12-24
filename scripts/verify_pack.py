@@ -95,10 +95,21 @@ def without_bell(scenario: dict) -> None:
     )
 
 
-def stage_reloads(assets: Path, index: dict) -> None:
-    inspector = assets / "inspector"
-    copy_sources(ROOT / "tests/addons/tides", assets / "tides")
-    (inspector / "invalid.json").write_text("[")
+def checked_index(data: bytes) -> bytes:
+    if len(data) > 64 * 1024:
+        raise ValueError(f"Index exceeds 64 KiB ({len(data)} bytes)")
+    return data
+
+
+def with_sources(index: dict, sources: list[str]) -> bytes:
+    text = json.dumps(
+        {**index, "sources": sources}, ensure_ascii=False, separators=(",", ":")
+    )
+    return checked_index(text.encode("utf-8"))
+
+
+def reload_indexes(index: dict) -> dict[str, bytes]:
+    files = {"invalid.json": b"["}
     original = index["sources"]
     for name, sources in [
         ("tides", [*original, "tides:call.json"]),
@@ -106,9 +117,8 @@ def stage_reloads(assets: Path, index: dict) -> None:
         ("incomplete", [s for s in original if s != "voyage:channel.json"]),
         ("quiet", [s for s in original if s != "bells:cue.json"]),
     ]:
-        (inspector / f"{name}.json").write_text(
-            json.dumps({**index, "sources": sources})
-        )
+        files[f"{name}.json"] = with_sources(index, sources)
+    return files
 
 
 def reload_steps(scenario: dict) -> None:
@@ -165,7 +175,7 @@ def stage(work: Path, case: str, indexer: Path) -> None:
         if case == "restored":
             # Observe the gap before restoring, then refresh the same index.
             subprocess.run(command, check=True)
-            if "bells:cue.json" in json.loads(index_file.read_text())["sources"]:
+            if "bells:cue.json" in json.loads(index_file.read_bytes())["sources"]:
                 raise RuntimeError("The removed cue survived reindexing")
             shutil.copyfile(ROOT / "examples/content/bells/cue.json", bell)
     if case == "extended":
@@ -178,13 +188,7 @@ def stage(work: Path, case: str, indexer: Path) -> None:
         pulse.write_text(json.dumps(data))
 
     subprocess.run(command, check=True)
-    index = json.loads(index_file.read_text())
-    if case == "reordered":
-        # Exercise the runtime independently of the importer's canonical ordering.
-        index["sources"].reverse()
-    stage_index(content, assets, "inspector", "catalog.json", index)
-    if case == "reload":
-        stage_reloads(assets, index)
+    stage_indexes(content, assets, "inspector", index_file.read_bytes(), case=case)
 
 
 def scenario_for(case: str, mc: str) -> dict:
@@ -215,17 +219,61 @@ def scenario_for(case: str, mc: str) -> dict:
     return scenario
 
 
-def stage_index(
-    content: Path, assets: Path, owner: str, filename: str, index: dict
-) -> None:
-    for name in index["sources"]:
+def stage_indexes(
+    content: Path,
+    assets: Path,
+    owner: str,
+    catalog: bytes,
+    *,
+    lessons: bytes | None = None,
+    case: str = "baseline",
+) -> int:
+    """Keep the publisher's bytes unless the scenario deliberately changes sources."""
+    index = json.loads(checked_index(catalog))
+    sources = index["sources"]
+    files = {"catalog.json": catalog}
+    if lessons is not None:
+        files["lessons.json"] = checked_index(lessons)
+        sources = [*sources, *json.loads(lessons)["sources"]]
+    if case == "reordered":
+        files["catalog.json"] = with_sources(index, index["sources"][::-1])
+    elif case == "reload":
+        files.update(reload_indexes(index))
+
+    # Check the entire batch before staging any assets.
+    for filename in files:
+        path = assets / owner / filename
+        if os.path.lexists(path):
+            raise FileExistsError(path)
+
+    copies = {}
+    for name in sources:
         namespace, source = name.split(":")
-        destination = assets / namespace / source
-        if namespace == owner or destination.exists():
+        relative = Path(namespace) / source
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or not relative.parts
+            or relative.parts[0] != namespace
+        ):
+            raise ValueError(f"Invalid source {name}")
+        destination = assets / relative
+        if namespace == owner or destination in copies or os.path.lexists(destination):
             raise ValueError(f"Source {name} conflicts with {owner} assets")
+        if not (content / relative).is_file():
+            raise FileNotFoundError(content / relative)
+        copies[destination] = content / relative
+
+    if case == "reload":
+        copy_sources(ROOT / "tests/addons/tides", assets / "tides")
+    for destination, source in copies.items():
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(content / namespace / source, destination)
-    (assets / owner / filename).write_text(json.dumps(index))
+        with source.open("rb") as src, destination.open("xb") as dest:
+            shutil.copyfileobj(src, dest)
+    for filename, data in files.items():
+        with (assets / owner / filename).open("xb") as dest:
+            dest.write(data)
+    return len(copies)
 
 
 def run_modes(parser: argparse.ArgumentParser) -> None:
