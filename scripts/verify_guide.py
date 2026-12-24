@@ -25,7 +25,6 @@ class Run:
     def __init__(self):
         self.steps = world_ready()
         self.steps.append({"type": "wait", "frames": 20})
-        self.key("G")
 
     def act(self, **body) -> None:
         self.steps.extend(
@@ -59,8 +58,7 @@ class Run:
             }
         )
 
-    def quit_world(self) -> None:
-        self.key("Escape")
+    def check_before_quit(self) -> None:
         # The relaunch driver runs assertions after quit. Cache state before each exit.
         self.steps.append({"type": "state"})
         self.steps.extend(health())
@@ -109,6 +107,29 @@ def session_projects(run: Run, extended: bool) -> None:
     run.click("return")
 
 
+def layout(run: Run, progress: str | None = None) -> None:
+    run.key("H")
+    run.expect("HUD layout", "Frame time", "Timer", "100%")
+    run.expect("Local world" if progress else "Session only")
+    run.key(32)  # Space shows the selected widget.
+    run.key("Tab")
+    run.click("hud_toggle")
+    run.click("anchor.2")
+    run.click("hud_grow")
+    run.expect("125%")
+    if progress:
+        run.click("widget.2")
+        run.expect(progress)
+        run.click("hud_toggle")
+        run.click("anchor.0")  # Share the frame-time anchor without covering it.
+    run.shot("layout")
+    run.key("Enter")
+    run.expect("Frame time", "Timer")
+    if progress:
+        run.expect("Materials", progress)
+    run.shot("hud")
+
+
 def projects(first: Run, again: Run, extended: bool) -> None:
     empty = "Open a lesson and press F6 to pin it."
     note = "Keep the east pier lit"
@@ -134,8 +155,16 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     first.click("save")
     first.expect("Queued for world save")
     first.shot("saved")
-    first.quit_world()
+    first.key("Escape")
+    progress = f"2 / {total} ready"
+    layout(first, progress)
+    first.check_before_quit()
 
+    # Check the passive layout before any shortcut has opened a screen.
+    again.steps.append({"type": "tree"})
+    again.expect("Frame time", "Timer", "Materials", progress)
+    again.shot("hud-restored")
+    again.key("G")
     again.key(295)  # F6
     again.expect(
         "Harbor signal  /  power",
@@ -170,7 +199,9 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     again.click("unpin")
     again.click("projects")
     again.expect(empty)
-    again.quit_world()
+    again.key("Escape")
+    again.expect("0 / 0 ready")
+    again.check_before_quit()
 
 
 def related(r: Run) -> None:
@@ -272,6 +303,7 @@ def lessons(r: Run) -> None:
 
 def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     first = Run()
+    first.key("G")
     game = {
         "version": 1,
         "id": "echo_projects" if persistent else "echo_fieldguide",
@@ -298,6 +330,16 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
         session_projects(first, extended)
         first.key("Escape")
         first.shot("closed")
+        layout(first)
+        first.key("G")
+        first.click("hud_layout")
+        first.expect("HUD layout")
+        first.click("hud_reset")
+        first.click("hud_cancel")
+        first.expect("Field guide")
+        first.key("Escape")
+        first.expect("Frame time", "Timer")
+        first.steps.append({"type": "state"})
         first.steps.append(
             {"type": "state_eq", "field": "mc_screen_open", "value": False}
         )
@@ -382,7 +424,7 @@ if __name__ == "__main__":
         "--planner",
         dest="persistent",
         action="store_true",
-        help="persist projects in a local world and verify a full game restart",
+        help="persist projects and HUD in a local world; live mode checks a restart",
     )
     with arguments(parser) as (args, runtime):
         verify(
