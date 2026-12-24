@@ -116,6 +116,15 @@ pub fn HudProfile.is_empty(p: HudProfile) -> bool { p.widgets.is_empty() }
 /// Only an exact contract overrides the publisher's current default.
 @budget(max_heap_allocs: 0)
 pub fn HudProfile.get(p: HudProfile, key: Ref, fallback: Widget) -> Widget {
+    // A few inline comparisons cost less than hashing both names. The map
+    // already owns dense slices; no second representation is needed.
+    if p.widgets.len() <= 4 {
+        let keys = p.widgets.keys_view()
+        for i in 0..keys.len() {
+            if keys[i] == key { return p.widgets.values_view()[i] }
+        }
+        return fallback
+    }
     p.widgets.get(key) ?? fallback
 }
 
