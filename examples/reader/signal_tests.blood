@@ -1,0 +1,62 @@
+namespace reader
+
+priv fn signal_key() -> echo.Ref {
+    echo.Ref { id: "mill:output", kind: "mill:signal", version: 1 }
+}
+
+test "signals validate names and byte bounds and allow unitless values" {
+    let key = signal_key()
+    let invalid = echo.Ref { version: 0, ..signal_key() }
+    assert echo.Signal.new<u64>(invalid, "Output", "W") is .None
+    assert echo.Signal.new<u64>(key, "   ", "W") is .None
+    assert echo.Signal.new<u64>(key, "Output\n", "W") is .None
+    assert echo.Signal.new<u64>(key, "Output", "W\t") is .None
+    let unit = "012345678901234567890123456789é"
+    let label = "$unit$unit$unit"
+    assert echo.Signal.new<u64>(key, "$label!", unit) is .None
+    assert echo.Signal.new<u64>(key, label, "$unit!") is .None
+    let .Some(power) = echo.Signal.new<u64>(key, label, unit) else { assert false; return }
+    assert power.key() == key && power.label() == label && power.unit() == unit
+    let .Some(count) = echo.Signal.new<u64>(key, "Count", "") else { assert false; return }
+    assert count.unit().is_empty()
+}
+
+test "frame zero is valid and only newer frames invoke the provider even after absence" {
+    let .Some(power) = echo.Signal.new<u64>(signal_key(), "Output", "W") else { assert false; return }
+    let calls = 0u64
+    assert power.read(0) is .None
+    assert power.sample(0, { => calls += 1; .Some(0) })
+    assert power.read(0) is .Some(zero) && zero == 0
+    assert power.read(1) is .None
+    assert !power.sample(0, { => calls += 1; .None })
+    assert calls == 1 && power.read(0) is .Some(_)
+    assert power.sample(7, { => calls += 1; .None })
+    assert !power.sample(7, { => calls += 1; .Some(1) })
+    assert !power.sample(6, { => calls += 1; .Some(2) })
+    assert calls == 2 && power.read(0) is .None && power.read(7) is .None
+    assert power.sample(8, { => calls += 1; .Some(12) })
+    assert calls == 3 && power.read(8) is .Some(value) && value == 12
+}
+
+priv struct MillStatus {
+    product: str
+    count: u64
+}
+
+priv fn mill_status() -> Option<MillStatus> {
+    .Some(MillStatus { product: "Flour", count: 6 })
+}
+
+test "HUD and screen borrow the same noncopy sample without allocating" {
+    let .Some(status) = echo.Signal.new<MillStatus>(signal_key(), "Status", "") else { assert false; return }
+    assert status.sample(42, mill_status)
+    let before = std.perf.heap_allocs()
+    for _ in 0u64..1000u64 {
+        let .Some(hud) = status.read(42) else { assert false; return }
+        let .Some(screen) = status.read(42) else { assert false; return }
+        assert hud.count == 6 && screen.product == "Flour"
+        assert status.label() == "Status" && status.key().id == "mill:output"
+        assert status.read(43) is .None
+    }
+    assert std.perf.heap_allocs() == before
+}

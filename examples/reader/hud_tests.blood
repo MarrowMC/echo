@@ -1,0 +1,145 @@
+namespace reader
+
+priv fn hud_key() -> echo.Ref {
+    echo.Ref { id: "gauges:boiler_pressure", kind: "factory:overlay_widget", version: 1 }
+}
+
+test "widget alignment and percent scale apply before fitting to reserved edges" {
+    let panel = echo.Panel { width: 80.0f32, height: 40.0f32, min_width: 40.0f32, min_height: 20.0f32 }
+    let safe = echo.Insets { left: 10.0f32, right: 20.0f32, top: 5.0f32, bottom: 15.0f32 }
+    let widget = echo.Widget {}
+    assert !widget.visible && widget.scale == 100 && widget.horizontal == .Start && widget.vertical == .Start
+    assert widget.place(200.0f32, 120.0f32, panel) is .None
+    widget = echo.Widget { visible: true, horizontal: .End, vertical: .Center, scale: 150 }
+    let .Some(b) = widget.place(200.0f32, 120.0f32, panel, safe) else { assert false; return }
+    assert b.x == 60.0f32 && b.y == 25.0f32 && b.w == 120.0f32 && b.h == 60.0f32
+    widget.scale = 200
+    assert widget.place(79.0f32, 40.0f32, panel) is .None
+    assert widget.place(80.0f32, 39.0f32, panel) is .None
+    assert widget.place(80.0f32, 40.0f32, panel) is .Some(_)
+    widget.scale = 75
+    assert widget.place(30.0f32, 15.0f32, panel) is .Some(_)
+    widget.scale = 74
+    assert widget.place(200.0f32, 120.0f32, panel) is .None
+    widget.scale = 201
+    assert widget.place(200.0f32, 120.0f32, panel) is .None
+}
+
+test "shared anchors stack inside the usable area and never cover another widget" {
+    let panel = echo.Panel { width: 40.0f32, height: 20.0f32 }
+    let top = echo.Widget { visible: true }
+    let bottom = echo.Widget { visible: true, vertical: .End }
+    let middle = echo.Widget { visible: true, vertical: .Center }
+    let safe = echo.Insets { top: 2.0f32, bottom: 8.0f32 }
+    let .Some(first) = top.place(80.0f32, 70.0f32, panel, safe) else { assert false; return }
+    let .Some(last) = bottom.place(80.0f32, 70.0f32, panel, safe) else { assert false; return }
+    let ends = [last, first]
+    let .Some(center) = top.place(80.0f32, 70.0f32, panel, safe, ends) else { assert false; return }
+    assert center.y == 22.0f32
+    let right = echo.Widget { visible: true, horizontal: .End }
+    let full = [center, first, last]
+    let before = std.perf.heap_allocs()
+    for _ in 0..128 {
+        assert bottom.place(80.0f32, 70.0f32, panel, safe, ends) is .Some(up) && up.y == center.y
+        assert middle.place(80.0f32, 70.0f32, panel, safe, full[0..1]) is .Some(side) && side.y != center.y
+        assert top.place(80.0f32, 70.0f32, panel, safe, full).is_none()
+        assert right.place(80.0f32, 70.0f32, panel, safe, full) is .Some(adjacent) && adjacent.x == 40.0f32 && adjacent.y == 2.0f32
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "HUD drafts keep absent publishers and reset only an exact contract" {
+    let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+    let key = hud_key()
+    let changed = echo.Ref { version: 2, ..key.clone() }
+    let other = echo.Ref { kind: "factory:warning", ..key.clone() }
+    let absent = echo.Ref { id: "offline:pressure", ..key.clone() }
+    let fallback = echo.Widget { visible: true }
+    let hidden = echo.Widget { horizontal: .Center, vertical: .End, scale: 75 }
+    assert profile.is_empty() && profile.get(key, fallback) == fallback
+    assert profile.set(key, hidden).is_ok()
+    assert profile.get(changed, fallback) == fallback && profile.get(other, fallback) == fallback
+    assert profile.get(absent, fallback) == fallback
+    assert profile.set(absent, hidden).is_ok()
+    let draft = profile.clone()
+    assert draft.set(changed, fallback).is_ok() && draft.set(other, hidden).is_ok()
+    assert draft.reset(key).is_ok() && draft.reset(key).is_ok()
+    assert draft.save({ _ => false }) is .Err(.Rejected)
+    assert profile.get(key, fallback) == hidden && profile.get(changed, hidden) == hidden
+    let saved = ""
+    assert draft.save({ data => saved = data.clone(); true }).is_ok()
+    assert echo.HudProfile.open("other", .Some(saved.clone())) is .Err(.WrongOwner)
+    let .Ok(restored) = echo.HudProfile.open("pilot", .Some(saved)) else { assert false; return }
+    assert restored.get(key, fallback) == fallback && restored.get(changed, hidden) == fallback
+    assert restored.get(other, fallback) == hidden && restored.get(absent, fallback) == hidden
+    assert restored.reset(other).is_ok() && restored.reset(changed).is_ok()
+    assert !restored.is_empty() && restored.reset(absent).is_ok() && restored.is_empty()
+}
+
+@derive(std.Json)
+priv struct SavedWidget { key: echo.Ref, widget: echo.Widget }
+
+@derive(std.Json)
+priv struct SavedHud { format: u32, owner: str, entries: Vec<SavedWidget> }
+
+test "HUD rejects malformed, unsupported, invalid and duplicate stored preferences" {
+    assert echo.HudProfile.open("  ", .None) is .Err(.WrongOwner)
+    assert echo.HudProfile.open("bad\nowner", .None) is .Err(.WrongOwner)
+    assert echo.HudProfile.open("pilot", .Some("{")) is .Err(.Malformed)
+    let entry = SavedWidget { key: hud_key(), widget: echo.Widget {} }
+    let doc = SavedHud { format: 2, owner: "pilot", entries: [entry.clone()] }
+    assert echo.HudProfile.open("pilot", .Some(std.json.encode(doc))) is .Err(.Unsupported)
+    doc.format = 1
+    doc.entries[0].key.version = 0
+    assert echo.HudProfile.open("pilot", .Some(std.json.encode(doc))) is .Err(.InvalidKey)
+    doc.entries[0].key.version = 1
+    doc.entries[0].widget.scale = 201
+    assert echo.HudProfile.open("pilot", .Some(std.json.encode(doc))) is .Err(.InvalidScale)
+    doc.entries[0].widget.scale = 75
+    doc.entries.push(entry.clone())
+    assert echo.HudProfile.open("pilot", .Some(std.json.encode(doc))) is .Err(.Duplicate)
+    doc.entries = Vec.filled<SavedWidget>(65, entry)
+    assert echo.HudProfile.open("pilot", .Some(std.json.encode(doc))) is .Err(.Full)
+    let huge = ""
+    for _ in 0..echo.SAVE_LIMIT + 1 { huge.push(" ") }
+    assert echo.HudProfile.open("pilot", .Some(huge)) is .Err(.TooLarge)
+}
+
+test "HUD edits are checked and full profile reads and placement allocate nothing" {
+    let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+    let key = hud_key()
+    let invalid = echo.Ref { id: "invalid", ..key.clone() }
+    let fallback = echo.Widget {}
+    assert profile.set(invalid, fallback) is .Err(.InvalidKey)
+    assert profile.reset(invalid) is .Err(.InvalidKey)
+    assert profile.set(key, echo.Widget { scale: 74 }) is .Err(.InvalidScale)
+    assert profile.set(key, echo.Widget { scale: 201 }) is .Err(.InvalidScale)
+    assert profile.is_empty()
+    for i in 1..65 {
+        key.version = i.to_u32()
+        assert profile.set(key, fallback).is_ok()
+    }
+    let missing = echo.Ref { version: 65, ..key.clone() }
+    assert profile.set(missing, fallback) is .Err(.Full)
+    let shown = echo.Widget { visible: true, scale: 200 }
+    assert profile.set(key, shown).is_ok()
+    let panel = echo.Panel { width: 10.0f32, height: 20.0f32 }
+    let before = std.perf.heap_allocs()
+    for _ in 0..128 {
+        assert profile.get(missing, fallback) == fallback
+        let widget = profile.get(key, fallback)
+        assert widget == shown && widget.place(100.0f32, 100.0f32, panel) is .Some(_)
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "HUD save checks escaped byte length before offering data to storage" {
+    let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+    let name = "x:"
+    for _ in 0..254 { name.push("\\") }
+    for i in 1..65 {
+        let key = echo.Ref { id: name.clone(), kind: name.clone(), version: i.to_u32() }
+        assert profile.set(key, echo.Widget {}).is_ok()
+    }
+    assert profile.save({ _ => assert false; false }) is .Err(.TooLarge)
+}

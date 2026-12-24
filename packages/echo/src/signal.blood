@@ -1,0 +1,40 @@
+namespace echo
+
+/// One named measurement shared by readers on the same host frame clock.
+pub struct Signal<T> {
+    priv key: Ref
+    priv label: str
+    priv unit: str
+    priv frame: Option<u64>
+    priv value: Option<T>
+}
+
+/// An empty unit denotes a unitless measurement.
+pub fn Signal.new<T>(key: Ref, label: str, unit: str) -> Option<Signal<T>> {
+    if !key.valid() || !text_ok(label, 96) || label.trim().is_empty() || !text_ok(unit, 32) {
+        return .None
+    }
+    .Some(Signal { key: key.clone(), label: label.clone(), unit: unit.clone(), frame: .None, value: .None })
+}
+
+pub fn Signal.key<T>(s: Signal<T>) -> view Ref { s.key }
+pub fn Signal.label<T>(s: Signal<T>) -> view str { s.label }
+pub fn Signal.unit<T>(s: Signal<T>) -> view str { s.unit }
+
+/// True means the frame was accepted, even when the provider returned None.
+pub fn Signal.sample<T>(mut s: Signal<T>, frame: u64, read: () -> Option<T>) -> bool from { read } {
+    if s.frame is .Some(last) {
+        if frame <= last { return false }
+    }
+    s.value = read()
+    s.frame = .Some(frame)
+    true
+}
+
+/// Never substitute a reading from a different frame.
+pub fn Signal.read<T>(s: Signal<T>, frame: u64) -> Option<view T> from { s } {
+    if s.frame is .Some(last) && last == frame && s.value is .Some(value) {
+        return .Some(value)
+    }
+    .None
+}

@@ -1,7 +1,7 @@
 namespace echo
 
 /// Alignment in the space left after subtracting both reserved edges.
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Align { Start, Center, End }
 
 /// Reserved logical pixels. The host owns these values, including any
