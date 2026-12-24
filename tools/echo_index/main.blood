@@ -68,14 +68,35 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
     .Ok(Build { index: move index, guide: move guide, problems: move problems })
 }
 
-priv fn run() -> Result<(), str> needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
-    let args = std.os.args()
+// Resolve existing ancestors as well as the filename. Lexical normalization
+// alone misses two outputs reached through different directory links.
+priv fn canonical(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let .Ok(resolved) = try std.path.resolve(path) else { return .Err("cannot resolve $path") }
+    if std.path.host_flavor() is .Windows { return .Ok(std.text.lower(resolved.replace("\\", "/"))) }
+    .Ok(move resolved)
+}
+
+priv fn check_output(path: str, subjects: str, root: str) -> Result<str, str> needs { std.sys.Fs } {
+    let file = canonical(path)?
+    if file == subjects { return .Err("output would replace subjects") }
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+    if file == root || file.starts_with(prefix) {
+        return .Err("write indexes outside the content directory")
+    }
+    .Ok(move file)
+}
+
+priv fn build_indexes(args: Vec<str>) -> Result<(), str> needs { std.sys.Stdio, std.sys.Fs } {
     let include_guide = args.len() == 5 && args[3] == "--guide"
     if args.len() != 3 && !include_guide {
         return .Err("usage: echo-index SUBJECTS.json CONTENT_DIR OUTPUT.json [--guide LESSONS.json]")
     }
-    if include_guide && std.path.normalize(args[2]) == std.path.normalize(args[4]) {
-        return .Err("use separate catalog and guide outputs")
+    let subjects = canonical(args[0])?
+    let root = canonical(args[1])?
+    let catalog = check_output(args[2], subjects, root)?
+    if include_guide {
+        let guide = check_output(args[4], subjects, root)?
+        if catalog == guide { return .Err("use separate catalog and guide outputs") }
     }
     let build = assemble(args[0], args[1], include_guide)?
     for message in build.problems { std.sys.Stdio.eprintln(message) }
@@ -92,7 +113,7 @@ priv fn run() -> Result<(), str> needs { std.sys.Env, std.sys.Stdio, std.sys.Fs 
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemEnv } {
-        match run() {
+        match build_indexes(std.os.args()) {
             .Ok(_) => 0,
             .Err(message) => {
                 std.sys.Stdio.eprintln(message)

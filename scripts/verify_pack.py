@@ -34,6 +34,9 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
 def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
     """Stage only authored Blood and JSON, never local caches, links or saves."""
 
+    if target.resolve().is_relative_to(source.resolve()):
+        raise ValueError(f"Cannot stage {target} inside its source {source}")
+
     def skip(folder: str, names: list[str]) -> set[str]:
         return {
             name

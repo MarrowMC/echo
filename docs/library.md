@@ -86,6 +86,8 @@ The [external reader](../examples/reader/session_tests.blood) demonstrates a req
 blood run echo_index.main -- examples/subjects.json examples/content catalog.json
 ```
 
+Choose distinct output files outside the content directory. Neither output can replace the subjects file.
+
 The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. Each [source](../examples/content) is an array of typed declarations with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
 
 The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.

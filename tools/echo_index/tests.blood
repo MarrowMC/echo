@@ -51,3 +51,20 @@ test "guide discovery is optional and rejects invalid additions before writing e
         assert assemble("subjects.json", "content").is_ok()
     }
 }
+
+test "preflight protects authored JSON before either output can change" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("content/pier")?
+        std.sys.Fs.write_atomic("subjects.json", "[]")?
+        std.sys.Fs.write_atomic("content/pier/page.json", "[]")?
+        std.sys.Fs.write_atomic("index.json", "keep")?
+        assert build_indexes(["subjects.json", "content", "./subjects.json"]) is .Err("output would replace subjects")
+        assert build_indexes(["subjects.json", "content", "index.json", "--guide", "content/pier/page.json"]) is .Err("write indexes outside the content directory")
+        assert build_indexes(["subjects.json", "content", "index.json", "--guide", "./index.json"]) is .Err("use separate catalog and guide outputs")
+        assert read_file("subjects.json") is .Ok("[]")
+        assert read_file("content/pier/page.json") is .Ok("[]")
+        assert read_file("index.json") is .Ok("keep")
+        assert build_indexes(["subjects.json", "content", "content-index.json", "--guide", "guide.json"]).is_ok()
+        assert read_file("guide.json") is .Ok(doc) && doc == echo_guide.index_json([])
+    }
+}
