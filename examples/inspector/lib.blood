@@ -27,29 +27,33 @@ priv struct Report {
     rows: Vec<Row>
 }
 
-priv fn show_branch(catalog: echo.Catalog, root: echo.Ref, mut rows: Vec<Row>) -> Result<(), str> {
-    // The inspector requires its query roots; a broken decoration is optional.
-    let links = match catalog.descendants(root) {
-        .Ok(found) => move found,
-        .Err(error) => return .Err(error.describe()),
-    }
-    if rows.len() >= MAX_ROWS { return .Err("Too many results; narrow the queried subjects") }
-    let count = links.len()
+priv fn show_branch(snapshot: echo.Snapshot, root: echo.Ref, mut rows: Vec<Row>) -> Result<(), str> {
+    // Reserve one row for the subject. A single excess leaf rejects the report,
+    // so don't build paths or copy the rest of an oversized branch.
+    let count = 0u64
+    let leaves = Vec.new<echo.Ref>()
+    let walk = snapshot.visit_descendants(root, { key, _, leaf =>
+        count += 1
+        if leaf { leaves.push(key.clone()) }
+        if rows.len() + leaves.len() >= MAX_ROWS { .Stop } else { .Continue }
+    })
+    if walk is .Err(error) { return .Err(error.describe()) }
+    if rows.len() + leaves.len() >= MAX_ROWS { return .Err("Too many results; narrow the queried subjects") }
     rows.push(Row { id: root.id.clone(), label: "${root.id}  /  $count contributions", style: .Subject })
-    for item in links {
-        if !item.is_leaf { continue }
-        if rows.len() >= MAX_ROWS { return .Err("Too many results; narrow the queried subjects") }
-        let path = match catalog.trace(item.key) {
-            .Ok(ids) => move ids,
-            .Err(error) => return .Err(error.describe()),
-        }
-        rows.push(Row { id: item.key.id.clone(), label: std.text.join(path, " / "), style: .Path })
+    for leaf in move leaves {
+        let label = ""
+        let path = snapshot.visit_path(leaf, { key =>
+            if !label.is_empty() { label.push(" / ") }
+            label.push(key.id)
+            .Continue
+        })
+        if path is .Err(error) { return .Err(error.describe()) }
+        rows.push(Row { id: move leaf.id, label: move label, style: .Path })
     }
     .Ok(())
 }
 
 priv fn build_report(publication: echo.Snapshot, name: str) -> Result<Report, str> needs { marrow.Assets } {
-    let catalog = publication.read()
     let .Some(input) = read_asset("inspector:queries.json") else {
         return .Err("Cannot read queries")
     }
@@ -59,10 +63,10 @@ priv fn build_report(publication: echo.Snapshot, name: str) -> Result<Report, st
     if queries.len() > 8 { return .Err("Inspector accepts at most 8 queries") }
     let rows = Vec.new<Row>()
     for query in queries {
-        show_branch(catalog, query, mut rows)?
+        show_branch(publication, query, mut rows)?
     }
     // Unresolved branches are intentionally absent from successful discovery.
-    for notice in catalog.diagnostics() {
+    for notice in publication.read().diagnostics() {
         if rows.len() >= MAX_ROWS { return .Err("Too many results; inspect the importer diagnostics") }
         let reason = match notice.issue {
             .Incompatible { id, .. } => "incompatible $id",

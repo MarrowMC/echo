@@ -47,7 +47,7 @@ These are authored diagrams, not world reads. The [keyboard controls](docs/field
 
 ## Check scaling
 
-Run `blood --json bench benchmarks` for [the public workloads](benchmarks/catalog.blood). Compare `allocs_per_iter` and `heap_bytes_per_iter` for 1, 64 and 1,000 siblings. The named lookup returns a single owned reference. The borrowed variants use a prebuilt snapshot; the publication case includes construction and sorting. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
+Use [snapshot visitors](docs/library.md#visit-links-without-building-lists) to inspect links without copying whole branches. Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter` for 1, 64 and 1,000 siblings. The [catalog workloads](benchmarks/catalog.blood) separate construction from lookup. The [guide workloads](benchmarks/guide.blood) open the expected page and go Back. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
 
 ## Versions and upgrades
 
@@ -77,7 +77,7 @@ python3 scripts/verify_pack.py --prepare --out dist/harbor
 
 Omitting both flags requests live `mc-driver` verification. **The v0.3.3 driver rejects Minecraft 26.4.1.** For a [live run](docs/field-guide.md#live-prerequisites) use a compatible development checkout with `--channel nightly`. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
-The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
+The pack verifier runs the [inspector tests](examples/inspector/report_tests.blood) against an isolated SDK once per invocation. The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
 
 | Case | Expected observation |
 | --- | --- |

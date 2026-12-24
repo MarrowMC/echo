@@ -1,0 +1,43 @@
+namespace inspector
+
+priv fn marker(id: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: "test:marker", version: 1 }
+}
+
+priv fn rejected_cost(width: u64) -> u64 {
+    let root = marker("test:station")
+    let draft = echo.Catalog.new()
+    assert draft.add(root, .None).is_ok()
+    for i in 0..width {
+        assert draft.add(marker("test:long_public_marker_name_$i"), .Some(root.clone())).is_ok()
+    }
+    let snapshot = echo.Catalog.publish(move draft)
+    let rows = Vec.new<Row>()
+    let before = std.perf.heap_allocs()
+    let report = show_branch(snapshot, root, mut rows)
+    let cost = std.perf.heap_allocs() - before
+    assert report is .Err("Too many results; narrow the queried subjects")
+    assert rows.is_empty()
+    cost
+}
+
+test "a full inspector never copies the remaining subjects" {
+    assert rejected_cost(MAX_ROWS) == rejected_cost(1000)
+}
+
+test "count intermediate links but render only leaves in breadth-first order" {
+    let root = marker("pier:start")
+    let leg = marker("pier:leg")
+    let draft = echo.Catalog.new()
+    assert draft.add(marker("pier:arrival"), .Some(leg.clone())).is_ok()
+    assert draft.add(marker("pier:stop"), .Some(root.clone())).is_ok()
+    assert draft.add(leg, .Some(root.clone())).is_ok()
+    assert draft.add(root, .None).is_ok()
+    let snapshot = echo.Catalog.publish(move draft)
+    let rows = Vec.new<Row>()
+    assert show_branch(snapshot, root, mut rows).is_ok()
+    assert rows.len() == 3
+    assert rows[0].label == "pier:start  /  3 contributions"
+    assert rows[1].label == "pier:stop / pier:start"
+    assert rows[2].label == "pier:arrival / pier:leg / pier:start"
+}

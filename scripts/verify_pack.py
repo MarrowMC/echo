@@ -419,6 +419,7 @@ def main() -> None:
         tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
     ):
         out = fresh_output(args.out) if args.out else Path(tmp)
+        check_consumer(runtime, ROOT / "examples/inspector", "echo")
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
             ["blood", "build", "echo_index.main", "-o", indexer], cwd=ROOT, check=True
