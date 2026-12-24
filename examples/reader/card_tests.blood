@@ -36,8 +36,8 @@ test "pack cards use source names as stable IDs, reuse subjects and read each fi
     assert calls == 3 && reader.count() == 2
     let .Some(oak) = echo.BlockState.parse("minecraft:oak_log[axis=y]") else { assert false; return }
     assert reader.follow(oak.subject()) is .Ok(.Choices)
-    assert reader.result(0) is .Some(first) && first.anchor.id == "grove:logs" && first.title == "Lay a log sideways"
-    assert reader.result(1) is .Some(second) && second.anchor.id == "port:beam"
+    assert reader.result(0) is .Some(first) && first.anchor.id == "grove:logs#page" && first.title == "Lay a log sideways"
+    assert reader.result(1) is .Some(second) && second.anchor.id == "port:beam#page"
     let .Ok(indexed) = reader.snapshot().block_details() else { assert false; return }
     let rows = Vec.new<str>()
     indexed.visit(oak, { source, label, text =>
@@ -64,6 +64,21 @@ test "a rejected card cannot leak a root, a page or a line into a working catalo
     assert catalog.add_block_card("mill:guide", note) is .Err(.Duplicate(_))
     let .Ok(guide) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
     assert guide.count() == 1 && guide.follow(target) is .Ok(.Opened)
+}
+
+test "a taken page fragment rejects both the detail and its inferred subject" {
+    let catalog = echo.Catalog.new()
+    let taken = echo.Ref { id: "mill:press#page", kind: "mill:note", version: 1 }
+    assert catalog.add(taken, .None).is_ok()
+    let card = echo.BlockCard {
+        block: "mill:press",
+        page: .Some(echo.Article { title: "Press", text: "Apply power." }),
+        detail: .Some(echo.BlockDetail { label: "Tip", text: .Some("Wear goggles") })
+    }
+    assert catalog.add_block_card("mill:press", card) is .Err(.Duplicate("mill:press#page"))
+    let .Some(press) = echo.BlockState.parse(card.block) else { assert false; return }
+    assert catalog.require_path(press.subject()) is .Err(.Missing("mill:press"))
+    assert catalog.add_block_card("mill:press", echo.BlockCard { page: .None, ..card.clone() }).is_ok()
 }
 
 test "card data cannot claim an unlisted block in a published pack" {
@@ -167,6 +182,16 @@ test "card validation uses author field names rather than internal lesson vocabu
     assert !problem.contains("edition") && !problem.contains("summary")
 }
 
+test "a mod can name a card after its own block without competing for the registry name" {
+    let c = echo.Catalog.new()
+    let page = echo.Article { title: "The press", text: "Apply power." }
+    assert c.add_block_card("mill:press", echo.BlockCard { block: "mill:press", page: .Some(page) }).is_ok()
+    let .Some(press) = echo.BlockState.parse("mill:press") else { assert false; return }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [], "en_us") else { assert false; return }
+    assert reader.follow(press.subject()) is .Ok(.Opened)
+    assert reader.current() is .Some(article) && article.anchor.id == "mill:press#page"
+}
+
 test "one card feeds inspection, search and a resumable project without a separate subject or lesson" {
     let catalog = echo.Catalog.new()
     let card = echo.BlockCard {
@@ -180,7 +205,7 @@ test "one card feeds inspection, search and a resumable project without a separa
     assert reader.count() == 1 && reader.result(0) is .Some(hit) && hit.locale == "en_us"
     let .Some(block) = echo.BlockState.parse("minecraft:oak_log[axis=y]") else { assert false; return }
     assert reader.follow(block.subject()) is .Ok(.Opened)
-    assert reader.current() is .Some(page) && page.title == "Lay a log sideways" && page.anchor.id == "grove:logs"
+    assert reader.current() is .Some(page) && page.title == "Lay a log sideways" && page.anchor.id == "grove:logs#page"
     let .Ok(details) = reader.snapshot().block_details() else { assert false; return }
     let rows = 0u64
     details.visit(block, { source, label, value =>

@@ -78,7 +78,7 @@ test "card preview uses the real reader and property mapping without writing any
          "detail":{"label":"Grain", "property":"axis", "values":{"x":"Across"}}}
         """)?
         let .Ok(pages) = preview("starter", .None) else { assert false; return }
-        assert pages.contains("Beams") && pages.contains("Place on a side.") && pages.contains("woodshop:logs")
+        assert pages.contains("Beams") && pages.contains("Place on a side.") && pages.contains("[woodshop:logs#page]")
         let .Ok(report) = preview("starter", .Some("minecraft:oak_log[axis=x]")) else { assert false; return }
         assert report.contains("Grain: Across") && report.contains("Beams")
         assert preview("starter", .Some("minecraft:oak_log[axis=z]")) is .Ok(other) && !other.contains("Grain:")

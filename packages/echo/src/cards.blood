@@ -93,6 +93,11 @@ priv fn read_card(name: str, raw: str) -> Result<CardSource, Issue> {
     .Ok(CardSource { name: name.clone(), id: id.clone(), card: move card })
 }
 
+// A publisher can document its own block using the exact registry name.
+// Only the fragments belong to the card. The bare ID stays available.
+priv fn article_id(id: str) -> str { "${id}#page" }
+priv fn detail_id(id: str) -> str { "${id}#detail" }
+
 priv fn register_card(mut c: Catalog, source: CardSource) -> Result<(), Issue> {
     if c.add_block_card(source.id, source.card) is .Err(issue) {
         let reason = match move issue {
@@ -102,10 +107,10 @@ priv fn register_card(mut c: Catalog, source: CardSource) -> Result<(), Issue> {
         return .Err(invalid_card(source.name, move reason))
     }
     if source.card.page.is_some() {
-        c.origins.insert(source.id.clone(), Origin { asset: source.name.clone(), index: 0 })
+        c.origins.insert(article_id(source.id), Origin { asset: source.name.clone(), index: 0 })
     }
     if source.card.detail.is_some() {
-        c.origins.insert("${source.id}#detail", Origin { asset: source.name.clone(), index: 0 })
+        c.origins.insert(detail_id(source.id), Origin { asset: source.name.clone(), index: 0 })
     }
     .Ok(())
 }
@@ -114,7 +119,7 @@ priv fn article_lesson(id: str, article: Article) -> Result<Lesson, Issue> {
     if article.title.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.title")) }
     if article.text.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.text")) }
     if article.locale.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.locale or omit it")) }
-    let key = Ref { id: id.clone(), kind: "echo:article", version: 1 }
+    let key = Ref { id: article_id(id), kind: "echo:article", version: 1 }
     let edition = Edition {
         locale: article.locale.clone(), title: article.title.clone(), summary: article.text.clone(),
         keywords: article.keywords.clone(), captions: Map.new<str, str>()
@@ -126,8 +131,8 @@ priv fn invalid_card(id: str, move reason: str) -> Issue {
     .InvalidExtension { id: id.clone(), origin: .None, reason: move reason }
 }
 
-/// Add the whole card or nothing. The page keeps id, and the inspection line
-/// keeps id#detail even when one or the other is omitted.
+/// Add the whole card or nothing. The page keeps id#page and the inspection
+/// line keeps id#detail, even when one or the other is omitted.
 pub fn Catalog.add_block_card(mut c: Catalog, id: str, card: BlockCard) -> Result<(), Issue> {
     if !qualified(id, false) { return .Err(.Invalid(id.clone())) }
     if !valid_block_id(card.block) { return .Err(invalid_card(id, "Expected a block ID like minecraft:oak_log")) }
@@ -140,14 +145,16 @@ pub fn Catalog.add_block_card(mut c: Catalog, id: str, card: BlockCard) -> Resul
     }
     let article: Option<Lesson> = .None
     if card.page is .Some(page) {
-        if id == target.id || c.entries.contains(id) { return .Err(.Duplicate(id.clone())) }
-        article = .Some(article_lesson(id, page)?)
+        let lesson = article_lesson(id, page)?
+        if !lesson.anchor.valid() { return .Err(.Invalid(lesson.anchor.id.clone())) }
+        if c.entries.contains(lesson.anchor.id) { return .Err(.Duplicate(lesson.anchor.id.clone())) }
+        article = .Some(move lesson)
     }
-    // The detail is the only fallible insertion left. Its fragment cannot
-    // collide with the preflighted block and page, which have no fragments.
+    // Only the detail can still fail. Its fragment is distinct from both
+    // the validated page and the fragment-free block.
     if card.detail is .Some(detail) {
         if detail.validate(target) is .Err(reason) { return .Err(invalid_card(id, move reason)) }
-        let key = Ref { id: "${id}#detail", kind: "echo:block_detail", version: 1 }
+        let key = Ref { id: detail_id(id), kind: "echo:block_detail", version: 1 }
         c.add_payload(key, target, detail)?
     }
     if !known { c.add(target, .None)? }
