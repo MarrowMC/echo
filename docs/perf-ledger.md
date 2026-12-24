@@ -1,5 +1,18 @@
 # Echo catalog measurements
 
+## Guide loading and extension dispatch
+
+[Guide loading](../examples/fieldguide/book.blood) now reuses one local 64 KiB buffer for the entire open or language change. Every read still checks its own length and UTF-8 validity. The [regression](../examples/fieldguide/asset_tests.blood) alternates full, short, invalid, empty, missing and oversized assets. An earlier returned string must survive later reads.
+
+Blood 0.0.22, Linux ARM64, Marrow SDK simulator at `7a1e8ba3`. Each measurement uses 15 samples of the same `open_desk` call and the same fixture bytes. Asset setup happens outside the measured loop. Values are allocations / cumulative heap bytes per open, including the SDK simulator.
+
+| Pack | Before (`cd0e742`) | With buffer reuse and typed payload support |
+| --- | ---: | ---: |
+| Base, 12 assets | 195 / 843,392 | 184 / 124,456 |
+| Keeper, 15 assets | 252 / 1,059,920 | 238 / 144,608 |
+
+These counters do not measure peak memory, elapsed time or FPS. The [standalone kiln alarm](../examples/reader/extension_tests.blood) binds once and performs 1,000 evaluation and presentation pairs with zero measured allocations. Other extensions control their own costs. Wayfinder only rebuilds its display model on a changed bearing or binding.
+
 ## Guide navigation and borrowed walks
 
 Blood 0.0.22 (8172ba85), native release, Linux ARM64, CPUs 15–19. The [same workloads](../benchmarks/guide.blood) ran against `c3fc25d` and the traversal change. Each iteration follows a link, checks the exact page and returns. Setup and the first history allocation happen before measurement.

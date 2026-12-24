@@ -98,6 +98,12 @@ A **binding** connects a need to an offer. A rule can request a signal strength 
 
 A **composition** can itself be published. A pack author combines a measurement, comparison and duration into a named requirement, exposes the threshold and subject as parameters, and reuses it in multiple chapters. Its definition is shared; each use gets distinct progress unless sharing is explicitly declared. New native behavior still needs Blood. No-code composition means connecting exposed operations, not executing arbitrary code from content.
 
+### Typed extensions in this preview
+
+[Echo’s extension contract](packages/echo/src/extensions.blood) separates selection from execution. A publisher attaches a JSON payload to one normal typed edge. A consuming Blood type declares the kind and version it understands. Echo validates ownership at load, selects the exact direct offer at binding, and only then decodes and validates the chosen payload. Other types remain discoverable without needing their code. Neither a key nor JSON registers executable behavior.
+
+The binding owns its validated definition and identity. Repeated samples and presentations never look up assets. A caller can prepare a new binding before replacing the old one. Queued work should use [session revisions](docs/library.md#replace-a-catalog-safely); an owned binding is not itself a revocable capability. [Wayfinder](examples/wayfinder) and the [kiln consumer](examples/reader/extension_tests.blood) provide different validation, decision and presentation types without any domain branch in Echo. This proves linked composition only.
+
 ### Who can extend what
 
 - **Discover:** resolve a public subject or named part; find incoming and outgoing relationships filtered for the viewer. Merely knowing an ID does not bypass a visibility rule.
@@ -120,7 +126,7 @@ These are caller responsibilities, not six mandatory interfaces. A mod contribut
 
 ## Getting content and behavior into Marrow
 
-**Start with an explicit pack-time catalog.** Offline tools accept selected sources, check namespace ownership against the pack configuration, validate declared bindings and emit a small index plus bounded assets. The runtime knows the index key and requests payloads on demand. This avoids executable code in every source, directory enumeration and a single giant read. The asset path, visibility across packages and read limits are first-proof items.
+**Start with an explicit pack-time catalog.** Offline tools check namespace ownership and structural rules and emit an index of bounded assets. The runtime reads the listed files on load. Domain validation belongs to the selected consumer at binding time. The pack contains data, not executable plug-ins.
 
 Split public content from restricted server material **before** packaging, including search terms, translations, previews and reverse links. A concealed entry already in the client pack is a spoiler preference, not a secret. If server-only distribution is unavailable, do not promise confidential content.
 

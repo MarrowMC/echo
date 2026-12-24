@@ -124,13 +124,71 @@ Choose distinct output files outside the content directory. Neither output can r
 
 The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. Each [source](../examples/content) is an array of typed declarations with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
 
-The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
+The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. The pack verifier preserves validated index bytes. Only deliberate test variants change the source list, and they must still fit the byte limit. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
 
 A malformed or unreadable listed file prevents publication. A missing or incompatible relationship instead leaves unrelated content usable. The importer reports the publishing asset, zero-based entry, expected and observed contracts, and a possible repair. For example, requesting an unsupported cue version yields:
 
 ```text
 access:pulse.json[0] access:pulse: bells:ready expected sound:cue@2, found sound:cue@1; update the reference or install a compatible definition
 ```
+
+## Define an extension
+
+Use [`echo.Extension<Input, Decision, View>`](../packages/echo/src/extensions.blood) for behavior supplied by a Blood consumer. The record type owns validation, the decision and its presentation. Echo owns exact selection and the lifetime of the decoded data. No renderer, game service or global registration is required.
+
+```blood
+namespace guest
+
+@derive(Copy, std.Json)
+priv struct Level { minimum: u32 }
+
+impl echo.Extension<u32, bool, str> for Level {
+    fn contract() -> (str, u32) { ("mill:level", 1) }
+
+    fn validate(level: Level, target: echo.Ref) -> Result<(), str> {
+        if target.kind != "mill:tank" || target.version != 1 { return .Err("Expected a v1 tank") }
+        if level.minimum > 100 { return .Err("Invalid percentage") }
+        .Ok(())
+    }
+
+    fn evaluate(level: Level, percent: u32) -> bool { percent >= level.minimum }
+
+    fn present(_level: Level, ready: bool) -> str {
+        if ready { "Ready" } else { "Refill" }
+    }
+}
+
+test "a linked extension needs no game or renderer" {
+    let tank = echo.Ref { id: "plant:coolant", kind: "mill:tank", version: 1 }
+    let key = echo.Ref { id: "yard:gauge", kind: "mill:level", version: 1 }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(tank, .None).is_ok()
+    assert catalog.add_payload(key, tank, Level { minimum: 35 }).is_ok()
+    let snapshot = echo.Catalog.publish(move catalog)
+    let .Ok(gauge) = snapshot.bind<Level, u32, bool, str>(tank, .None) else { assert false; return }
+    assert gauge.present(gauge.evaluate(34)) == "Refill"
+    assert gauge.present(gauge.evaluate(35)) == "Ready"
+}
+```
+
+Instead of `add_payload`, a publisher can put the same contribution in `yard/gauge.json`. The target must already exist in the catalog or arrive from another source before binding.
+
+```json
+[
+  {
+    "key": {"id":"yard:gauge","kind":"mill:level","version":1},
+    "target": {"id":"plant:coolant","kind":"mill:tank","version":1},
+    "payload": {"minimum":35}
+  }
+]
+```
+
+- **Load:** The importer checks the publisher and link structure, not the rules of every downstream mod. A payload needs a parent and cannot share a declaration with `recipe`. A plain link can still be discovered. JSON cannot install code or grant access to another mod.
+- **Bind:** The linked type supplies its own kind and version. `.None` requires exactly one compatible direct offer. Use `.Some("yard:gauge")` to choose by ID. Multiple matches return `Ambiguous`. A missing, malformed or rejected payload returns `InvalidExtension` with the selected ID, reason and source location when loaded from a pack. Echo never tries a different provider after rejection.
+- **Run:** The binding owns its key, target and validated definition. Evaluation and presentation take no asset callbacks. The consumer supplies the sample, decides whether to use the result and renders the view. A decision is not proof of an authoritative event.
+- **Reload:** Build a replacement before dropping the working binding. An owned binding does not automatically follow a changed catalog. For asynchronous work, use `Catalog.prepare` and [session revisions](#replace-a-catalog-safely) as in the [kiln alarm tests](../examples/reader/extension_tests.blood). A stored binding alone does not protect a queued task from stale delivery.
+
+[Wayfinder](../examples/wayfinder) uses the same contract for directions. It reads a waypoint from [Voyage](../examples/content/voyage/channel.json) and selects an offer by `wayfinder.marker`. The default `pilots:east` and alternative `ferries:west` use different publishers. [`ferries:closed`](../tests/addons/ferries/marks.json) deliberately has an invalid radius. The [game test](../scripts/verify_pack.py) checks the specific error, the retained destination and subsequent recovery. The marker tracks a client camera, not a server-verified player position.
 
 ## Use rules without Minecraft
 
