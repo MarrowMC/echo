@@ -1,0 +1,219 @@
+namespace fieldguide
+
+priv fn shown(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> bool {
+    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+        for node in st.tree { if node.id == id { return true } }
+        false
+    })
+}
+
+priv fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: u32) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    marrow.sim_advance_frame(sim)
+    marrow.sim_tap_key(sim, key)
+    on_client_tick()
+    draw_session()
+}
+
+priv fn captured(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| { st.mouse_captured })
+}
+
+test "a passive HUD never consumes gameplay input and survives the guide closing" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        draw_session()
+        assert marrow.Core.state_handle_get() == 0
+        press(sim, marrow.KEY_H)
+        assert captured(sim) && shown(sim, "hud_apply") && !shown(sim, "widget.2")
+        press(sim, marrow.KEY_TAB)
+        press(sim, marrow.KEY_SPACE)
+        press(sim, marrow.KEY_ENTER)
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert !captured(sim) && shown(sim, "hud.timer") && !shown(sim, "hud_apply")
+        marrow.sim_tap_key(sim, marrow.KEY_T)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        press(sim, marrow.KEY_G)
+        assert shown(sim, "error") && !shown(sim, "hud.timer")
+        press(sim, marrow.KEY_ESCAPE)
+        assert marrow.sim_event_cancelled(sim) && shown(sim, "hud.timer")
+        marrow.sim_set_event_cancelled(sim, false)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
+    }
+}
+
+test "cancel and scope changes cannot publish a draft into another profile" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        press(sim, marrow.KEY_H)
+        press(sim, marrow.KEY_SPACE)
+        press(sim, marrow.KEY_ESCAPE)
+        assert marrow.Core.state_handle_get() == 0
+        press(sim, marrow.KEY_H)
+        press(sim, marrow.KEY_TAB)
+        press(sim, marrow.KEY_SPACE)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+        on_client_tick()
+        bind_world(sim, "other")
+        draw_session()
+        assert !shown(sim, "hud.timer") && !shown(sim, "hud_apply")
+        assert marrow.Core.state_handle_get() == 0
+    }
+}
+
+test "opening retries a failed read but passive draws never overwrite or repeatedly load it" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        let key = hud_key(current_scope())
+        let reads = 0u64
+        for _ in 0..5 {
+            draw(true, world_frame, { id =>
+                assert id == key
+                reads += 1
+                .Ok(.Some("damaged"))
+            }, { _, _ => assert false; false })
+            assert !captured(sim) && !shown(sim, "error")
+            marrow.sim_advance_frame(sim)
+        }
+        assert reads == 1
+        assert marrow.Save.save_blob(key, "damaged")
+        marrow.sim_tap_key(sim, marrow.KEY_H)
+        on_client_tick()
+        draw_world()
+        marrow.sim_advance_frame(sim)
+        draw_world()
+        assert shown(sim, "error") && !shown(sim, "hud_apply")
+        let bytes: [u8; 8] = [0u8; 8]
+        assert marrow.Save.load_blob(key, mut bytes) == 7 && std.bytes.eq(bytes[0..7], "damaged")
+        marrow.sim_click(sim, "close")
+        draw_world()
+        let .Ok(clean) = echo.HudProfile.open("local", .None) else { assert false; return }
+        assert clean.save({ data => write_world(key, data) }).is_ok()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_H)
+        on_client_tick()
+        draw_world()
+        assert shown(sim, "hud_apply") && shown(sim, "widget.2")
+        on_shutdown()
+    }
+}
+
+test "a rejected HUD write is retryable; only an accepted layout survives a restart" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        for key in [marrow.KEY_H, marrow.KEY_TAB, marrow.KEY_SPACE] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, key)
+            on_client_tick()
+            draw_world()
+        }
+        let writes = 0u64
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "hud_apply")
+        draw(true, world_frame, read_world, { _, _ => writes += 1; false })
+        assert writes == 1 && read_world(hud_key(current_scope())) is .Ok(.None)
+        marrow.sim_advance_frame(sim)
+        draw_world()
+        assert shown(sim, "hud_error") && shown(sim, "hud_apply")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "hud_apply")
+        draw_world()
+        on_shutdown()
+        marrow.sim_advance_frame(sim)
+        draw_world()
+        assert shown(sim, "hud.timer") && !captured(sim)
+        assert load_plans() is .Ok(j) && j.book.entries().is_empty()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.config.insert("fieldguide.profile", "guest")
+        })
+        marrow.sim_advance_frame(sim)
+        draw_world()
+        assert !shown(sim, "hud.timer")
+        on_shutdown()
+    }
+}
+
+test "the library can edit the HUD and return to the same search without replaying Escape" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    desk.reader.search("signal")
+    provide { marrow.SimHost(sim) } {
+        with_client(true, |mut client: Client| { client.screen = .Guide(App { desk: desk.clone() }) })
+        draw_session()
+        assert shown(sim, "hud_layout")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "hud_layout")
+        draw_session()
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert shown(sim, "hud_apply") && !shown(sim, "search")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        on_input()
+        on_client_tick()
+        draw_session()
+        assert shown(sim, "search") && !shown(sim, "hud_apply")
+        with_client(false, |mut client: Client| {
+            assert client.screen is .Guide(app) && app.desk.reader.query() == "signal"
+        })
+        on_shutdown()
+    }
+}
+
+test "an unreadable layout cannot draw error controls beyond a tiny viewport" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        assert write_world(hud_key(current_scope()), "bad")
+        marrow.sim_tap_key(sim, marrow.KEY_H)
+        on_client_tick()
+        draw_world()
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.viewport_w = 16
+            st.viewport_h = 16
+        })
+        draw_world()
+        assert !shown(sim, "error") && !shown(sim, "close")
+        bind_world(sim, "pier")
+        draw_world()
+        assert shown(sim, "error") && shown(sim, "close")
+        on_shutdown()
+    }
+}
+
+test "a hidden HUD does not leave an invisible modal consuming the player's keys" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        press(sim, marrow.KEY_H)
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.config.insert("hud.hidden", "true")
+        })
+        marrow.sim_tap_key(sim, marrow.KEY_T)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        on_client_tick()
+        draw_session()
+        assert !captured(sim) && !shown(sim, "hud_apply")
+        assert marrow.Core.state_handle_get() == 0
+    }
+}

@@ -32,13 +32,13 @@ test "text and Enter in the same frame open the filtered result, not the old sel
         let _ = st.submitted_inputs.insert("search")
     })
     marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+    let app = App { desk: move desk }
     provide { marrow.SimHost(sim) } {
-        let action = keyboard(desk)
-        apply(mut desk, move action)
-        assert tick(mut desk)
+        handle_keys(mut app)
+        assert session_frame(mut app)
     }
-    assert desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
-    assert desk.reader.back() && desk.reader.query() == "signal"
+    assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+    assert app.desk.reader.back() && app.desk.reader.query() == "signal"
 }
 
 test "the guide stays closed when another screen has focus, then releases resources on escape" {

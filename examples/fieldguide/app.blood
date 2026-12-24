@@ -2,6 +2,7 @@ namespace fieldguide
 
 priv enum View {
     Reading
+    Layout
     Opening
     Editing { editor: Editor }
     Notice { text: str }
@@ -18,7 +19,7 @@ priv struct App {
 // A client tick and its HUD pass may see different world or profile settings.
 priv fn retire_stale(mut app: App) -> bool needs { marrow.Core, marrow.Ui } {
     if app.view is .Editing(e) {
-        if !active(e.journal) {
+        if e.journal.scope != current_scope() {
             app.view = .Reading
             app.pending = .Idle
             marrow.Ui.set_focus(0)
@@ -60,24 +61,9 @@ priv fn handle_keys(mut app: App) needs { marrow.Core, marrow.Input, marrow.Asse
     }
 }
 
-priv fn project_button(reader: echo.Reader) -> bool needs { marrow.Ui } {
-    let (sw, sh) = marrow.Ui.viewport()
-    let .Some(r) = bounds(sw, sh) else { return false }
-    let page = reader.current().is_some()
-    let reserve = if page { 128.0f32 } else if reader.can_back() { 139.0f32 } else { 84.0f32 }
-    let space = r.w - reserve - 160.0f32
-    if space < 24.0f32 { return false }
-    let text = if space < 62.0f32 { "F6" } else if page { "Pin   F6" } else { "Plans  F6" }
-    button("projects", text, r.x + 154.0f32, r.y + 7.0f32, std.num.min(space, 64.0f32), false)
-}
-
 // Both entry points drive this state machine. Only the storage callbacks differ.
 priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) -> bool) -> bool from { load, write } needs { marrow.Core, marrow.Ui, marrow.Assets } {
-    if app.view is .Reading {
-        if !tick(mut app.desk) { return false }
-        if project_button(app.desk.reader) { app.view = .Opening }
-        return true
-    }
+    if app.view is .Reading { return read_frame(mut app) }
     if retire_stale(mut app) { return true }
     app.editor_visible = false
     let action = std.mem.replace(mut app.pending, Edit.Idle)
@@ -111,7 +97,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
                 app.view = .Notice(move text)
             }
         },
-        .Reading | .Opening => (),
+        .Reading | .Layout | .Opening => (),
     }
     if app.view is .Reading { marrow.Ui.set_focus(0) }
     if sh >= r.h + 45.0f32 {
@@ -130,14 +116,13 @@ priv fn world_frame(mut app: App) -> bool needs { marrow.Core, marrow.Ui, marrow
 }
 
 priv struct SessionSave {
-    world: str
-    profile: str
+    scope: SaveScope
     bytes: str
 }
 
 priv fn open_session(saved: Option<SessionSave>) -> Result<Journal, str> needs { marrow.Core } {
     if saved is .Some(data) {
-        if data.world != marrow.Core.cfg_get_str("world_dir", "") || data.profile != profile() {
+        if data.scope != current_scope() {
             return .Err("World or profile changed. Reopen the guide.")
         }
         return open_journal(true, { _ => .Ok(.Some(data.bytes.clone())) })
@@ -151,7 +136,7 @@ priv fn session_frame(mut app: App) -> bool needs { marrow.Core, marrow.Ui, marr
     let previous = std.mem.replace(mut app.session, .None)
     let updated: Option<SessionSave> = .None
     let keep = frame(mut app, { => open_session(previous) }, { _, bytes =>
-        updated = .Some(SessionSave { world: marrow.Core.cfg_get_str("world_dir", ""), profile: profile(), bytes: bytes.clone() })
+        updated = .Some(SessionSave { scope: current_scope(), bytes: bytes.clone() })
         true
     })
     app.session = if updated.is_some() { move updated } else { move previous }

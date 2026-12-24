@@ -1,153 +1,130 @@
 namespace fieldguide
 
 priv enum Screen {
-    Ready { app: App }
+    Closed
+    Guide { app: App }
+    OpenLayout { scope: SaveScope }
+    Layout { editor: HudEditor }
     Invalid { error: str }
 }
 
-priv fn screen() -> Screen needs { marrow.Assets, marrow.Core } {
-    match open_desk() {
-        .Ok(desk) => .Ready(App { desk: move desk }),
-        .Err(reason) => .Invalid(move reason),
-    }
+priv struct Client {
+    screen: Screen = .Closed
+    hud: Option<HudBinding> = .None
+    return_to: Option<App> = .None
+    paused: bool = false
 }
 
-priv fn tick(mut desk: Desk) -> bool needs { marrow.Core, marrow.Ui, marrow.Assets } {
-    let now = marrow.Core.wall_time_ns() / 1000000u64
-    if desk.last_ms > 0 && now >= desk.last_ms { desk.reader.advance(now - desk.last_ms) }
-    desk.last_ms = now
-    if desk.focus_search {
-        marrow.Ui.set_focus(std.hash.xxh64("mod:fieldguide/search", 0))
-        desk.focus_search = false
-    }
-    let action = render(mut desk)
-    desk.submit = false
-    if action is .Close { return false }
-    let open_before = desk.reader.current().is_some()
-    apply(mut desk, move action)
-    if !open_before && desk.reader.current().is_some() { marrow.Ui.set_focus(0) }
-    true
+priv fn idle(client: Client) -> bool {
+    client.screen is .Closed && client.hud.is_none() && client.return_to.is_none()
 }
 
-priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
-    if desk.reader.can_back() && marrow.Input.key_just_pressed(marrow.KEY_BACKSPACE) { return .Back }
-    if desk.reader.current().is_some() {
-        if marrow.Input.key_just_pressed(marrow.KEY_RIGHT) { return .Next }
-        if marrow.Input.key_just_pressed(marrow.KEY_LEFT) { return .Previous }
-        if marrow.Input.key_just_pressed(marrow.KEY_SPACE) { return .Toggle }
-        if marrow.Input.key_just_pressed(marrow.KEY_R) { return .Replay }
-    } else {
-        if marrow.Input.key_just_pressed(marrow.KEY_TAB) { return .Focus }
-        if marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
-        if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
-        if marrow.Input.key_just_pressed(marrow.KEY_DELETE) { return .Search("") }
-        if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(266) { return .Shortcut(0) }
-        if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(267) { return .Shortcut(1) }
-        let selected = desk.reader.selected()
-        if marrow.Input.key_just_pressed(marrow.KEY_DOWN) && selected + 1 < desk.reader.count() {
-            return .Highlight(selected + 1)
-        }
-        if marrow.Input.key_just_pressed(marrow.KEY_UP) && selected > 0 {
-            return .Highlight(selected - 1)
-        }
-    }
-    .Idle
-}
-
-priv fn dismiss() needs { marrow.Core, marrow.Ui } {
-    marrow.Ui.set_focus(0)
-    on_shutdown()
-}
-
-/// Marrow records input for the UI before dispatching this hook. Consume it
-/// here, not in the next HUD frame, or a click can also break a block and
-/// typing a search can open vanilla chat or inventory.
-pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui } {
-    if marrow.Core.state_handle_get() == 0 || marrow.Ui.gui_screen_open() { return }
-    marrow.Core.cancel_event()
-    if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) { dismiss() }
-}
-
-// The modal input hook cannot identify which key a release belongs to. Only
-// enter on a lone G so the game still receives releases for its own presses.
-// Inspect the GLFW key range once on opening, never in the render loop.
-priv fn can_open() -> bool needs { marrow.Ui, marrow.Input } {
-    if marrow.Ui.gui_screen_open() || marrow.Input.mouse_buttons() != 0 { return false }
-    for key in 32u32..349u32 {
-        if key != marrow.KEY_G && marrow.Input.key_down(key) { return false }
-    }
-    true
-}
-
-/// Client ticks own key edges. HUD frames can repeat or miss an entire tap.
-pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+// One owner across input, ticks and rendering. A claimed box must be returned
+// before it can be dropped, even if the callback closed the last screen.
+priv fn with_client(create: bool, run: (mut Client) -> ()) from { run } needs { marrow.Core } {
     let h = marrow.Core.state_handle_get()
     if h == 0 {
-        if !marrow.Input.key_just_pressed(marrow.KEY_G) || !can_open() { return }
-        let .Ok(handle) = std.hot.try_box_new_shared<Screen>(screen()) else { return }
+        if !create { return }
+        let client = Client {}
+        run(mut client)
+        if idle(client) { return }
+        let .Ok(handle) = std.hot.try_box_new_shared<Client>(move client) else { return }
         marrow.Core.state_handle_set(handle)
-        if marrow.Core.state_handle_get() != handle { let _ = std.hot.try_box_drop<Screen>(handle) }
+        if marrow.Core.state_handle_get() != handle { let _ = std.hot.try_box_drop<Client>(handle) }
         return
     }
-    if marrow.Ui.gui_screen_open() { dismiss(); return }
-    // The agent delivers key taps directly to ClientTick, without a physical input hook.
-    if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) {
-        marrow.Core.cancel_event()
-        dismiss()
-        return
-    }
-    if std.hot.try_box_claim<Screen>(h) is .Claimed { value } {
-        let next: Screen = match move value {
-            .Ready(app) => {
-                handle_keys(mut app)
-                .Ready(move app)
-            },
-            .Invalid(error) => .Invalid(move error),
-        }
-        let _ = std.hot.try_box_put<Screen>(h, move next)
-    }
-}
-
-priv fn guide_keys(mut desk: Desk) needs { marrow.Input, marrow.Assets, marrow.Ui } {
-    let action = keyboard(desk)
-    if action is .Shortcut(_) { marrow.Ui.set_focus(0) }
-    apply(mut desk, move action)
-}
-
-// The entry point supplies the active view and its capabilities. The base
-// guide never has a save service, even when the host would grant one.
-priv fn draw(draw_app: (mut App) -> bool) from { draw_app } needs { marrow.Core, marrow.Ui } {
-    let h = marrow.Core.state_handle_get()
-    if h == 0 { return }
-    let state = match std.hot.try_box_claim<Screen>(h) {
-        .Claimed { value } => move value,
-        .Invalid => { marrow.Core.state_handle_set(0); return },
-        .Busy => return,
-    }
-    marrow.Ui.capture_mouse()
-    let open = true
-    let next: Screen = match move state {
-        .Ready(app) => {
-            open = draw_app(mut app)
-            .Ready(move app)
+    match std.hot.try_box_claim<Client>(h) {
+        .Claimed { value } => {
+            run(mut value)
+            let release = idle(value)
+            let _ = std.hot.try_box_put<Client>(h, move value)
+            if release { on_shutdown() }
         },
-        .Invalid(error) => {
-            label("error", error, 15.0f32, 45.0f32, GOLD)
-            if button("close", "Close", 15.0f32, 60.0f32, 52.0f32, false) { open = false }
-            .Invalid(move error)
-        },
-    }
-    let _ = std.hot.try_box_put<Screen>(h, move next)
-    if !open {
-        marrow.Ui.set_focus(0)
-        on_shutdown()
+        .Invalid => marrow.Core.state_handle_set(0),
+        .Busy => (),
     }
 }
 
 pub fn on_shutdown() needs { marrow.Core } {
     let h = marrow.Core.state_handle_get()
-    if h != 0 {
-        marrow.Core.state_handle_set(0)
-        let _ = std.hot.try_box_drop<Screen>(h)
+    if h == 0 { return }
+    marrow.Core.state_handle_set(0)
+    let _ = std.hot.try_box_drop<Client>(h)
+}
+
+priv fn dismiss(mut client: Client) needs { marrow.Ui } {
+    if client.screen is .Closed { return }
+    marrow.Ui.set_focus(0)
+    client.paused = true
+    client.screen = .Closed
+    if client.hud is .Some(hud) && hud.data is .Ok(board) && !board.persistent && board.profile.is_empty() {
+        client.hud = .None
     }
+}
+
+// A host screen, a hidden HUD or a scope change retires the entire stack.
+// Escape, in contrast, only dismisses the top layer.
+priv fn close_all(mut client: Client) needs { marrow.Ui } {
+    client.return_to = .None
+    client.paused = true
+    dismiss(mut client)
+}
+
+// Marrow records input for the UI before this hook. Swallow it while modal,
+// not a frame later when clicks and typed keys may have reached the game.
+pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui } {
+    with_client(false, |mut client: Client| {
+        if client.screen is .Closed { return }
+        if hidden() { close_all(mut client); return }
+        marrow.Core.cancel_event()
+        if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) { dismiss(mut client) }
+    })
+}
+
+// Don't swallow a release for a held gameplay key or mouse button.
+priv fn shortcut() -> Option<u32> needs { marrow.Core, marrow.Input, marrow.Ui } {
+    let guide = marrow.Input.key_just_pressed(marrow.KEY_G)
+    let layout = marrow.Input.key_just_pressed(marrow.KEY_H)
+    if guide == layout || marrow.Input.mouse_buttons() != 0 || hidden() { return .None }
+    let pressed = if guide { marrow.KEY_G } else { marrow.KEY_H }
+    for key in 32u32..349u32 {
+        if key != pressed && marrow.Input.key_down(key) { return .None }
+    }
+    .Some(pressed)
+}
+
+priv fn open_screen(key: u32) -> Screen needs { marrow.Assets, marrow.Core } {
+    if key == marrow.KEY_H { return .OpenLayout(current_scope()) }
+    match open_desk() {
+        .Ok(desk) => .Guide(App { desk: move desk }),
+        .Err(reason) => .Invalid(move reason),
+    }
+}
+
+/// Ticks own key edges. HUD frames can repeat or miss an entire tap.
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    let key = shortcut()
+    with_client(key.is_some(), |mut client: Client| {
+        if client.screen is .Closed {
+            if client.return_to.is_none() && key is .Some(code) { client.screen = open_screen(code) }
+            return
+        }
+        if hidden() { close_all(mut client); return }
+        // Injected taps can reach a tick without a physical input hook.
+        if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) {
+            marrow.Core.cancel_event()
+            dismiss(mut client)
+            return
+        }
+        if client.screen is .Layout(_) && client.hud is .Some(hud) && hud.scope != current_scope() {
+            close_all(mut client)
+            return
+        }
+        let screen = std.mem.replace(mut client.screen, Screen.Closed)
+        client.screen = match move screen {
+            .Guide(app) => { handle_keys(mut app); .Guide(move app) },
+            .Layout(editor) => { hud_keys(mut editor); .Layout(move editor) },
+            other => move other,
+        }
+    })
 }

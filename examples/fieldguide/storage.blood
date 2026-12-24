@@ -2,52 +2,57 @@ namespace fieldguide
 
 // World paths are only a transient guard. Marrow scopes the actual blob to
 // this mod and save directory. A profile is a local label, not authentication.
-priv struct Journal {
+@derive(Eq)
+priv struct SaveScope {
     world: str
     profile: str
+}
+
+priv fn current_scope() -> SaveScope needs { marrow.Core } {
+    SaveScope {
+        world: marrow.Core.cfg_get_str("world_dir", ""),
+        profile: marrow.Core.cfg_get_str("fieldguide.profile", "local")
+    }
+}
+
+priv struct Journal {
+    scope: SaveScope
     key: u64
     book: echo.Projects
     temporary: bool
 }
 
-priv fn profile() -> str needs { marrow.Core } {
-    marrow.Core.cfg_get_str("fieldguide.profile", "local")
-}
-
-priv fn read_projects(key: u64) -> Result<Option<str>, str> needs { marrow.Save } {
+// Only a confirmed miss starts a new document. A corrupt or oversized blob
+// must not turn into a blank, writable replacement.
+priv fn read_world(key: u64) -> Result<Option<str>, str> needs { marrow.Save } {
     let buf = Vec.filled<u8>(echo.SAVE_LIMIT, 0)
     let n = marrow.Save.load_blob(key, mut buf.view_of_mut())
     if n == -1 { return .Ok(.None) }
-    if n < 0 { return .Err("Cannot read projects in this world") }
-    if n.to_u64() > buf.len() { return .Err("Projects file too large. Original kept.") }
+    if n < 0 { return .Err("Cannot read this world save.") }
+    if n.to_u64() > buf.len() { return .Err("Save too large. Original kept.") }
     let .Ok(text) = try std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) else {
-        return .Err("Unreadable projects. Original kept.")
+        return .Err("Unreadable save. Original kept.")
     }
     .Ok(.Some(move text))
 }
 
 priv fn load_plans() -> Result<Journal, str> needs { marrow.Core, marrow.Save } {
-    open_journal(false, read_projects)
+    open_journal(false, read_world)
 }
 
 priv fn open_journal(temporary: bool, read: u64 -> Result<Option<str>, str>) -> Result<Journal, str> from { read } needs { marrow.Core } {
-    let world = marrow.Core.cfg_get_str("world_dir", "")
-    if !temporary && world.is_empty() { return .Err("Open a local world to use projects") }
-    let owner = profile()
-    let key = std.hash.xxh64("fieldguide:projects/$owner", 0)
+    let scope = current_scope()
+    if !temporary && scope.world.is_empty() { return .Err("Open a local world to use projects") }
+    let key = std.hash.xxh64("fieldguide:projects/${scope.profile}", 0)
     let raw = read(key)?
-    let book = echo.Projects.open(owner, raw).map_err { move reason =>
+    let book = echo.Projects.open(scope.profile, raw).map_err { move reason =>
         match reason {
             .Unsupported => "Unknown project format. Original kept.",
             .WrongOwner => "Wrong project profile. Original kept.",
             _ => "Unreadable projects. Original kept.",
         }
     }?
-    .Ok(Journal { world: move world, profile: move owner, key, book: move book, temporary })
-}
-
-priv fn active(j: Journal) -> bool needs { marrow.Core } {
-    j.world == marrow.Core.cfg_get_str("world_dir", "") && j.profile == profile()
+    .Ok(Journal { scope: move scope, key, book: move book, temporary })
 }
 
 priv fn message(move problem: echo.ProjectError) -> str {
@@ -66,13 +71,13 @@ priv fn write_world(key: u64, bytes: str) -> bool needs { marrow.Save } {
 }
 
 priv fn save_plan(write: (u64, str) -> bool, mut j: Journal, draft: echo.Plan) -> Result<(), str> from { write } needs { marrow.Core } {
-    if !active(j) { return .Err("World or profile changed") }
+    if j.scope != current_scope() { return .Err("World or profile changed") }
     let key = j.key
     j.book.put(draft, { bytes => write(key, bytes) }).map_err(message)
 }
 
 priv fn forget_plan(write: (u64, str) -> bool, mut j: Journal, anchor: echo.Ref) -> Result<(), str> from { write } needs { marrow.Core } {
-    if !active(j) { return .Err("World or profile changed") }
+    if j.scope != current_scope() { return .Err("World or profile changed") }
     let key = j.key
     j.book.remove(anchor, { bytes => write(key, bytes) }).map_err(message)
 }

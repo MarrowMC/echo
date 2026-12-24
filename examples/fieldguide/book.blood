@@ -69,6 +69,8 @@ priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
 priv enum Action {
     Idle
     Close
+    Layout
+    Projects
     Back
     Highlight { index: u64 }
     Open { index: u64 }
@@ -88,7 +90,7 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
     if action is .Idle { return }
     desk.message = ""
     match move action {
-        .Idle | .Close => (),
+        .Idle | .Close | .Layout | .Projects => (),
         .Back => { let _ = desk.reader.back() },
         .Submit => { desk.submit = true },
         .Focus => { desk.focus_search = true },
