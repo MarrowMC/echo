@@ -1,0 +1,106 @@
+namespace fieldguide
+
+priv enum View {
+    Reading
+    Opening
+    Editing { editor: Editor }
+    Notice { text: str }
+}
+
+priv struct App {
+    desk: Desk
+    view: View = .Reading
+    pending: Edit = .Idle
+}
+
+// A client tick and its HUD pass may see different world or profile settings.
+priv fn retire_stale(mut app: App) -> bool needs { marrow.Core, marrow.UiV2 } {
+    if app.view is .Editing(e) {
+        if !active(e.journal) {
+            app.view = .Reading
+            app.pending = .Idle
+            marrow.UiV2.set_focus(0)
+            return true
+        }
+    }
+    false
+}
+
+priv fn handle_keys(mut app: App) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.UiV2 } {
+    if app.view is .Reading {
+        if marrow.Input.key_just_pressed(marrow.KEY_F6) {
+            app.view = .Opening
+        } else {
+            guide_keys(mut app.desk)
+        }
+        return
+    }
+    if retire_stale(mut app) { return }
+    // Apply keyboard actions after reading this frame's final text edits.
+    if marrow.Input.key_just_pressed(marrow.KEY_F6) { app.pending = .Back }
+    if marrow.Input.key_just_pressed(marrow.KEY_F8) { app.pending = .Save }
+    if marrow.Input.key_just_pressed(marrow.KEY_F9) { app.pending = .Resume }
+}
+
+priv fn project_button(reader: echo_guide.Reader) -> bool needs { marrow.UiV2 } {
+    let (sw, sh) = marrow.UiV2.viewport()
+    let .Some(r) = bounds(sw, sh) else { return false }
+    let page = reader.current().is_some()
+    let reserve = if page { 128.0f32 } else if reader.can_back() { 139.0f32 } else { 84.0f32 }
+    let space = r.w - reserve - 160.0f32
+    if space < 24.0f32 { return false }
+    let text = if space < 62.0f32 { "F6" } else if page { "Pin   F6" } else { "Plans  F6" }
+    button("projects", text, r.x + 154.0f32, r.y + 7.0f32, std.num.min(space, 64.0f32), false)
+}
+
+priv fn planner_frame(mut app: App) -> bool needs { marrow.Core, marrow.UiV2, marrow.Assets, marrow.Save } {
+    if app.view is .Reading {
+        if !tick(mut app.desk) { return false }
+        if project_button(app.desk.reader) { app.view = .Opening }
+        return true
+    }
+    if app.view is .Opening {
+        marrow.UiV2.set_focus(0)
+        app.desk.focus_search = false
+        app.desk.submit = false
+        app.desk.reader.pause()
+        app.desk.last_ms = 0
+        let result = open_editor(app.desk.reader)
+        app.view = match move result {
+            .Ok(editor) => .Editing(move editor),
+            .Err(reason) => .Notice(move reason),
+        }
+    }
+    if retire_stale(mut app) { return true }
+    let action = std.mem.replace(mut app.pending, Edit.Idle)
+    let (sw, sh) = marrow.UiV2.viewport()
+    let .Some(r) = bounds(sw, sh) else { return !small_window() }
+    if window(r, "Projects", sw, sh) { return false }
+    let view = std.mem.replace(mut app.view, View.Reading)
+    match move view {
+        .Editing(editor) => {
+            let requested = project_form(mut editor, app.desk.reader, r, action)
+            if change(mut editor, mut app.desk.reader, requested) is .Stay {
+                app.view = .Editing(move editor)
+            }
+        },
+        .Notice(text) => {
+            clipped("notice", text, r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, GOLD)
+            if !button("return", "< Guide", r.x + 12.0f32, r.y + r.h - 32.0f32, 65.0f32, false) && !(action is .Back) {
+                app.view = .Notice(move text)
+            }
+        },
+        .Reading | .Opening => (),
+    }
+    if app.view is .Reading { marrow.UiV2.set_focus(0) }
+    if sh >= r.h + 45.0f32 {
+        let hint = "F6: Back    F8: Save    F9: Open step    Esc: Close"
+        if width(hint) < sw { centered("keys", hint, r.x, r.y + r.h + 9.0f32, r.w, INK) }
+    }
+    true
+}
+
+/// World saves are an explicit build choice, never a grant to the base guide.
+pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Assets, marrow.Save } {
+    draw(planner_frame)
+}

@@ -4,50 +4,74 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 
-from verify_pack import ROOT, check_consumer, drive, fuse, stage_index, text_node
+from verify_pack import (
+    MC,
+    ROOT,
+    check_consumer,
+    copy_sources,
+    drive,
+    fuse,
+    stage_index,
+    text_node,
+)
 
 
-def scenario(extended: bool) -> dict:
-    steps = [
-        {
-            "method": "POST",
-            "path": "/wait",
-            "body": {"splash_done": True, "timeout_ms": 90000},
-        },
-        {
-            "method": "POST",
-            "path": "/wait",
-            "body": {
-                "state_eq": {"field": "in_world", "value": True},
-                "timeout_ms": 90000,
-            },
-        },
-        {"type": "wait", "frames": 20},
+def health() -> list[dict]:
+    return [
+        {"type": "state_eq", "field": "in_world", "value": True},
+        {"type": "state_eq", "field": "trap_count", "value": 0},
+        {"type": "state_eq", "field": "quarantined_count", "value": 0},
     ]
 
-    def act(action: dict) -> None:
-        steps.extend(
+
+class Run:
+    """One Minecraft process. Every interaction observes a fresh semantic tree."""
+
+    def __init__(self):
+        self.steps = [
+            {
+                "method": "POST",
+                "path": "/wait",
+                "body": {"splash_done": True, "timeout_ms": 90000},
+            },
+            {
+                "method": "POST",
+                "path": "/wait",
+                "body": {
+                    "state_eq": {"field": "in_world", "value": True},
+                    "timeout_ms": 90000,
+                },
+            },
+            {"type": "wait", "frames": 20},
+        ]
+        self.key("G")
+
+    def act(self, **body) -> None:
+        self.steps.extend(
             [
-                {"type": "act", "body": action},
+                {"type": "act", "body": body},
                 {"type": "wait", "frames": 5},
                 {"type": "tree"},
             ]
         )
 
-    def key(k: str) -> None:
-        act({"type": "key", "key": k, "action": "tap"})
+    def key(self, key: str | int) -> None:
+        field = "key" if isinstance(key, str) else "code"
+        self.act(type="key", action="tap", **{field: key})
 
-    def click(widget: str) -> None:
-        act({"type": "click", "id": "mod:fieldguide/" + widget})
+    def click(self, widget: str) -> None:
+        self.act(type="click", id="mod:fieldguide/" + widget)
 
-    def search(term: str) -> None:
-        act({"type": "text", "id": "mod:fieldguide/search", "value": term})
+    def text(self, widget: str, value: str) -> None:
+        self.act(type="text", id="mod:fieldguide/" + widget, value=value)
 
-    def shot(name: str) -> None:
-        steps.append(
+    def expect(self, *labels: str) -> None:
+        self.steps.extend(text_node(label) for label in labels)
+
+    def shot(self, name: str) -> None:
+        self.steps.append(
             {
                 "type": "screenshot",
                 "stage": "final",
@@ -56,141 +80,204 @@ def scenario(extended: bool) -> dict:
             }
         )
 
-    key("G")
-    key("Tab")
-    if extended:
-        # The base UI fits three rows. Reach a fourth page without a keyboard.
-        steps.append(text_node("4 results"))
-        click("next_list")
-        steps.append(text_node("Channel crossing"))
-        click("open")
-        steps.append(text_node("voyage:channel#jetty"))
-        click("back")
-        click("prior_list")
-        steps.append(text_node("Mark the jetty"))
-        search("tide")
-        steps.append(text_node("1 result"))
-        click("shortcut.0")
-        steps.extend(
-            [
-                text_node("Related pages"),
-                text_node("2 results"),
-                text_node("Lamp wiring"),
-                text_node("Harbor signal"),
-            ]
-        )
-        shot("choices")
-        click("result.0")
-        steps.append(text_node("keeper:circuit"))
-        shot("addon")
-        click("back")
-        click("result.1")
-        steps.append(text_node("harbor:signal#test"))
-        click("back")
-        click("topic_back")
-        steps.extend([text_node("1 result"), text_node("Channel crossing")])
-        key("Enter")
-        steps.append(text_node("voyage:channel#jetty"))
-        click("back")
-        # The hint still links directly to the original named step.
-        click("shortcut.1")
-        steps.append(text_node("harbor:signal#test"))
-    else:
-        steps.extend(
-            [
-                text_node("Field guide"),
-                text_node("Harbor signal"),
-                text_node("Channel crossing"),
-            ]
-        )
-        shot("library")
-        click("shortcut.0")
-        steps.extend([text_node("harbor:signal#test"), text_node("Step 1 / 3")])
-        click("next")
-        steps.append(text_node("Step 2 / 3"))
-        shot("powered")
-        click("play")
-        steps.append(text_node("Pause"))
-        click("play")
-        steps.append(text_node("Play"))
-        steps.append(text_node("Step 2 / 3"))
-        click("previous")
-        steps.append(text_node("Step 1 / 3"))
-        click("replay")
-        steps.append(text_node("Pause"))
-        click("back")
-        click("shortcut.1")
-        steps.append(text_node("harbor:signal#test"))
-        click("back")
-        click("language")
-        steps.append(text_node("Lámpara del puerto"))
-        search("señal")
-        steps.append(text_node("1 result"))
-        shot("search")
-        key("Enter")
-        steps.extend([text_node("harbor:signal#test"), text_node("Step 1 / 3")])
-        click("next")
-        steps.append(text_node("Step 2 / 3"))
-        shot("spanish")
-        click("next")
-        steps.append(text_node("Step 3 / 3"))
-        click("replay")
-        steps.append(text_node("Step 1 / 3"))
-        click("play")
-        click("back")
-        steps.append(text_node("1 result"))
-        search("unfindable")
-        steps.append(text_node("No lessons found"))
-        click("clear")
-        steps.append(text_node("2 results"))
-        click("result.1")
-        steps.append(text_node("voyage:channel#jetty"))
-        steps.append(text_node("Showing en_us"))
-        shot("article")
-        click("close")
-        key("G")
-        steps.append(text_node("2 results"))
-        # Use the keyboard alone, including the two subject shortcuts.
-        act({"type": "key", "code": 266, "action": "tap"})
-        steps.append(text_node("harbor:signal#test"))
-        act({"type": "key", "code": 262, "action": "tap"})
-        steps.append(text_node("Step 2 / 3"))
-        act({"type": "key", "code": 259, "action": "tap"})
-        act({"type": "key", "code": 267, "action": "tap"})
-        steps.append(text_node("Step 1 / 3"))
-        act({"type": "key", "code": 259, "action": "tap"})
-        act({"type": "key", "code": 264, "action": "tap"})
-        key("Enter")
-        steps.append(text_node("voyage:channel#jetty"))
-    key("Escape")
-    shot("closed")
-    steps.append({"type": "state_eq", "field": "mc_screen_open", "value": False})
-    return {
+    def quit_world(self) -> None:
+        self.key("Escape")
+        # The relaunch driver runs assertions after quit. Cache state before each exit.
+        self.steps.append({"type": "state"})
+        self.steps.extend(health())
+
+
+def projects(first: Run, again: Run) -> None:
+    empty = "Open a lesson and press F6 to pin it."
+    note = "Keep the east pier lit"
+    first.click("projects")
+    first.expect(empty)
+    first.click("return")
+    first.click("shortcut.1")
+    first.click("next")
+    first.expect("Step 2 / 3")
+    first.click("projects")
+    first.expect("Harbor signal  /  power")
+    first.text("note", note)
+    first.text("material", "Redstone lamp")
+    first.text("quantity", "2")
+    first.click("add")
+    first.text("material", "Redstone block")
+    first.click("add")
+    first.click("check.0")
+    first.expect("1 / 2 ready")
+    first.click("save")
+    first.expect("Queued for world save")
+    first.shot("saved")
+    first.quit_world()
+
+    again.key(295)  # F6
+    again.expect(
+        "Harbor signal  /  power",
+        "1 / 2 ready",
+        "2 x Redstone lamp",
+        "1 x Redstone block",
+    )
+    again.steps.append(
+        {**text_node(note), "role": "Input", "id": "mod:fieldguide/note"}
+    )
+    again.shot("restored")
+    again.click("resume")
+    again.expect("harbor:signal#test", "Step 2 / 3", "Play")
+    again.shot("resumed")
+    again.click("back")
+    again.click("projects")
+    again.click("unpin")
+    again.expect("Unpin again to delete this project.")
+    again.click("unpin")
+    again.click("projects")
+    again.expect(empty)
+    again.quit_world()
+
+
+def related(r: Run) -> None:
+    r.expect("4 results")
+    r.click("next_list")
+    r.expect("Channel crossing")
+    r.click("open")
+    r.expect("voyage:channel#jetty")
+    r.click("back")
+    r.click("prior_list")
+    r.expect("Mark the jetty")
+    r.text("search", "tide")
+    r.expect("1 result")
+    r.click("shortcut.0")
+    r.expect("Related pages", "2 results", "Lamp wiring", "Harbor signal")
+    r.shot("choices")
+    r.click("result.0")
+    r.expect("keeper:circuit")
+    r.shot("addon")
+    r.click("back")
+    r.click("result.1")
+    r.expect("harbor:signal#test")
+    r.click("back")
+    r.click("topic_back")
+    r.expect("1 result", "Channel crossing")
+    r.key("Enter")
+    r.expect("voyage:channel#jetty")
+    r.click("back")
+    r.click("shortcut.1")
+    r.expect("harbor:signal#test")
+
+
+def lessons(r: Run) -> None:
+    r.expect("Field guide", "Harbor signal", "Channel crossing")
+    r.shot("library")
+    r.click("shortcut.0")
+    r.expect("harbor:signal#test", "Step 1 / 3")
+    r.click("next")
+    r.expect("Step 2 / 3")
+    r.shot("powered")
+    r.click("play")
+    r.expect("Pause")
+    r.click("play")
+    r.expect("Play", "Step 2 / 3")
+    r.click("previous")
+    r.expect("Step 1 / 3")
+    r.click("replay")
+    r.expect("Pause")
+    r.click("back")
+    r.click("shortcut.1")
+    r.expect("harbor:signal#test")
+    r.click("back")
+    r.click("language")
+    r.expect("Lámpara del puerto")
+    r.text("search", "señal")
+    r.expect("1 result")
+    r.shot("search")
+    r.key("Enter")
+    r.expect("harbor:signal#test", "Step 1 / 3")
+    r.click("next")
+    r.expect("Step 2 / 3")
+    r.shot("spanish")
+    r.click("next")
+    r.expect("Step 3 / 3")
+    r.click("replay")
+    r.expect("Step 1 / 3")
+    r.click("play")
+    r.click("back")
+    r.expect("1 result")
+    r.text("search", "unfindable")
+    r.expect("No lessons found")
+    r.click("clear")
+    r.expect("2 results")
+    r.click("result.1")
+    r.expect("voyage:channel#jetty", "Showing en_us")
+    r.shot("article")
+    r.click("close")
+    r.key("G")
+    r.expect("2 results")
+    # Navigate both shortcuts and a search result using only keys.
+    r.key(266)
+    r.expect("harbor:signal#test")
+    r.key(262)
+    r.expect("Step 2 / 3")
+    r.key(259)
+    r.key(267)
+    r.expect("Step 1 / 3")
+    r.key(259)
+    r.key(264)
+    r.key("Enter")
+    r.expect("voyage:channel#jetty")
+
+
+def scenario(extended: bool, planner: bool) -> dict:
+    first = Run()
+    game = {
         "version": 1,
-        "id": "echo_guide",
-        "mc_versions": ["26.1.2"],
+        "id": "echo_projects" if planner else "echo_guide",
+        "mc_versions": [MC],
         "timeout_ms": 90000,
         "world": {"name": "guide", "preset": "superflat"},
-        "steps": steps,
-        "assertions": [
-            {"type": "state_eq", "field": "in_world", "value": True},
-            {"type": "state_eq", "field": "trap_count", "value": 0},
-            {"type": "state_eq", "field": "quarantined_count", "value": 0},
-        ],
+        "steps": first.steps,
+        "assertions": health(),
     }
+    if planner:
+        again = Run()
+        projects(first, again)
+        game["relaunch"] = {
+            "reuse_game_dir": True,
+            "expected_msav_files": ["saves/guide/data/marrow/fieldguide.msav"],
+        }
+        game["reload_steps"] = again.steps
+    else:
+        first.key("Tab")
+        if extended:
+            related(first)
+        else:
+            lessons(first)
+        first.key("Escape")
+        first.shot("closed")
+        first.steps.append(
+            {"type": "state_eq", "field": "mc_screen_open", "value": False}
+        )
+    return game
 
 
-def verify(sdk: Path, work: Path, pack_only: bool, extended: bool) -> None:
+def verify(
+    sdk: Path, work: Path, pack_only: bool, extended: bool, planner: bool
+) -> None:
     work.mkdir(parents=True, exist_ok=False)
-    check_consumer(sdk, "fieldguide", "echo", "guide")
     mods = work / "mods"
-    shutil.copytree(ROOT / "packages/echo", mods / "echo")
-    shutil.copytree(ROOT / "packages/guide", mods / "echo_guide")
-    client = shutil.copytree(ROOT / "examples/fieldguide", mods / "fieldguide")
+    libraries = ["echo", "guide"]
+    client = copy_sources(ROOT / "examples/fieldguide", mods / "fieldguide")
+    if planner:
+        # Only this profile replaces the entry point and grants world saves.
+        libraries.append("plan")
+        copy_sources(ROOT / "examples/planner", client, overlay=True)
+    for library in libraries:
+        mod_id = "echo" if library == "echo" else f"echo_{library}"
+        copy_sources(ROOT / "packages" / library, mods / mod_id)
+    check_consumer(sdk, client, *libraries)
     content = ROOT / "examples/content"
     if extended:
-        content = shutil.copytree(content, work / "content", symlinks=True)
-        shutil.copytree(ROOT / "tests/addons/keeper", content / "keeper")
+        content = copy_sources(content, work / "content")
+        copy_sources(ROOT / "tests/addons/keeper", content / "keeper")
     index = work / "index.json"
     lessons = work / "lessons.json"
     subprocess.run(
@@ -214,10 +301,15 @@ def verify(sdk: Path, work: Path, pack_only: bool, extended: bool) -> None:
         manifest = json.loads(path.read_text())
         stage_index(content, client / "assets", "fieldguide", name, manifest)
         expected_assets += len(manifest["sources"])
-    pack = fuse(sdk, work, "guide", expected_assets)
+    caps = {"Input", "Hud", "Assets"}
+    if planner:
+        caps.add("WorldWrite")
+    pack = fuse(sdk, work, "guide", expected_assets, grants={"fieldguide": caps})
     if not pack_only:
         path = work / "scenario.json"
-        path.write_text(json.dumps(scenario(extended), ensure_ascii=False, indent=2))
+        path.write_text(
+            json.dumps(scenario(extended, planner), ensure_ascii=False, indent=2)
+        )
         drive(sdk, work, pack, path)
 
 
@@ -230,6 +322,11 @@ if __name__ == "__main__":
         action="store_true",
         help="include a second author with two more articles",
     )
+    parser.add_argument(
+        "--planner",
+        action="store_true",
+        help="enable the local world notebook and verify a full game restart",
+    )
     args = parser.parse_args()
     if not os.environ.get("MARROW_SDK"):
         parser.error("set MARROW_SDK to a built Marrow checkout")
@@ -238,4 +335,5 @@ if __name__ == "__main__":
         args.out.resolve(),
         args.pack_only,
         args.extended,
+        args.planner,
     )

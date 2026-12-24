@@ -1,0 +1,12 @@
+namespace fieldguide
+
+priv struct App { desk: Desk }
+
+priv fn handle_keys(mut app: App) needs { marrow.Input, marrow.Assets, marrow.UiV2 } {
+    guide_keys(mut app.desk)
+}
+
+/// Render the read-only guide with no storage or world capabilities.
+pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Assets } {
+    draw(|mut app: App| -> bool { tick(mut app.desk) })
+}

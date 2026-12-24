@@ -1,14 +1,13 @@
-"""Probe Marrow 63d0096 in a disposable integrated-server world, never a user save."""
+"""Probe server observations in a disposable integrated-server world, never a user save."""
 
 import argparse
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import tempfile
 
-from verify_pack import ROOT, check_consumer, drive, fuse, text_node
+from verify_pack import MC, ROOT, copy_sources, check_consumer, drive, fuse, text_node
 
 
 def scenario(target: dict) -> tuple[dict, list[str]]:
@@ -24,7 +23,7 @@ def scenario(target: dict) -> tuple[dict, list[str]]:
         "version": 1,
         "id": "echo_station",
         "world": {"name": "echo_station", "preset": "superflat"},
-        "mc_versions": ["26.1.2"],
+        "mc_versions": [MC],
         "timeout_ms": 90000,
         "steps": [
             {
@@ -134,16 +133,18 @@ def server_checks(log: str, expected: list[str]) -> list[str]:
 
 def verify(sdk: Path, work: Path) -> None:
     work.mkdir(parents=True, exist_ok=False)
-    # A literal zero cannot pass the simulated nonzero control.
-    check_consumer(sdk, "station", "echo")
     mods = work / "mods"
-    shutil.copytree(ROOT / "packages/echo", mods / "echo")
-    probe = shutil.copytree(ROOT / "examples/station", mods / "station")
+    copy_sources(ROOT / "packages/echo", mods / "echo")
+    probe = copy_sources(ROOT / "examples/station", mods / "station")
+    # A literal zero cannot pass the simulated nonzero control.
+    check_consumer(sdk, probe, "echo")
     target = json.loads((probe / "assets/station/target.json").read_text())
     steps, expected = scenario(target)
     path = work / "scenario.json"
     path.write_text(json.dumps(steps, indent=2))
-    pack = fuse(sdk, work, "station", 1)
+    pack = fuse(
+        sdk, work, "station", 1, grants={"station": {"WorldRead", "Hud", "Assets"}}
+    )
     with tempfile.TemporaryDirectory(prefix="echo-world-") as temp:
         drive(sdk, work, pack, path, game_root=Path(temp))
         (stdout,) = Path(temp).glob("opencode/marrow-e2e-*/stdout.log")

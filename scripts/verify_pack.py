@@ -12,6 +12,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+MC = "26.1.2"
 CASES = (
     "baseline",
     "reordered",
@@ -30,7 +31,25 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
     node["label"] = expected
 
 
-def check_consumer(sdk: Path, name: str, *libraries: str) -> None:
+def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
+    """Stage only authored Blood and JSON, never local caches, links or saves."""
+
+    def skip(folder: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name.startswith(".")
+            or (Path(folder) / name).is_symlink()
+            or (
+                not name.endswith((".blood", ".json"))
+                and not (Path(folder) / name).is_dir()
+            )
+        }
+
+    return shutil.copytree(source, target, ignore=skip, dirs_exist_ok=overlay)
+
+
+def check_consumer(sdk: Path, source: Path, *libraries: str) -> None:
     """Build and test an out-of-tree consumer against the distributed SDK."""
     with tempfile.TemporaryDirectory(prefix="echo-sdk-") as directory:
         root = Path(directory) / "sdk"
@@ -38,11 +57,11 @@ def check_consumer(sdk: Path, name: str, *libraries: str) -> None:
             [sdk / "dist/marrow", "sdk", "install", "--from", sdk, "--dest", root],
             check=True,
         )
-        client = Path("examples") / name
-        shutil.copytree(ROOT / client, root / client)
+        client = Path("examples") / source.name
+        copy_sources(source, root / client)
         for library in libraries:
-            source = Path("packages") / library
-            shutil.copytree(ROOT / source, root / source)
+            package = Path("packages") / library
+            copy_sources(ROOT / package, root / package)
         members = sorted(
             file.parent.relative_to(root).as_posix()
             for file in root.rglob("package.blood")
@@ -76,10 +95,9 @@ def without_bell(scenario: dict) -> None:
     )
 
 
-def stage_reloads(scenario: dict, assets: Path, index: dict) -> None:
-    """Compare every visible branch before and after each change in one world."""
+def stage_reloads(assets: Path, index: dict) -> None:
     inspector = assets / "inspector"
-    shutil.copytree(ROOT / "tests/addons/tides", assets / "tides")
+    copy_sources(ROOT / "tests/addons/tides", assets / "tides")
     (inspector / "invalid.json").write_text("[")
     original = index["sources"]
     for name, sources in [
@@ -92,6 +110,9 @@ def stage_reloads(scenario: dict, assets: Path, index: dict) -> None:
             json.dumps({**index, "sources": sources})
         )
 
+
+def reload_steps(scenario: dict) -> None:
+    """Compare every visible branch before and after each change in one world."""
     expanded = {"assertions": deepcopy(scenario["assertions"])}
     with_tides(expanded)
     quiet = {"assertions": deepcopy(scenario["assertions"])}
@@ -126,13 +147,14 @@ def stage_reloads(scenario: dict, assets: Path, index: dict) -> None:
     # The scenario's original assertions run after the final restoration.
 
 
-def stage(work: Path, case: str, indexer: Path) -> Path:
+def stage(work: Path, case: str, indexer: Path) -> None:
     mods = work / "mods"
-    shutil.copytree(ROOT / "packages/echo", mods / "echo")
-    shutil.copytree(ROOT / "examples/inspector", mods / "inspector")
+    copy_sources(ROOT / "packages/echo", mods / "echo")
+    copy_sources(ROOT / "examples/inspector", mods / "inspector")
     assets = mods / "inspector/assets"
-    content = shutil.copytree(ROOT / "examples/content", work / "content")
-    scenario = json.loads((ROOT / "tests/harbor.json").read_text())
+    content = copy_sources(ROOT / "examples/content", work / "content")
+    index_file = work / "index.json"
+    command = [indexer, ROOT / "examples/subjects.json", content, index_file]
     if case in ("reordered", "missing", "restored"):
         guide = content / "harbor/lesson.json"
         entries = json.loads(guide.read_text())
@@ -141,18 +163,39 @@ def stage(work: Path, case: str, indexer: Path) -> Path:
         bell = content / "bells/cue.json"
         bell.unlink()
         if case == "restored":
+            # Observe the gap before restoring, then refresh the same index.
+            subprocess.run(command, check=True)
+            if "bells:cue.json" in json.loads(index_file.read_text())["sources"]:
+                raise RuntimeError("The removed cue survived reindexing")
             shutil.copyfile(ROOT / "examples/content/bells/cue.json", bell)
-        else:
-            without_bell(scenario)
     if case == "extended":
         # Only the add-on folder changes. The consumer knows neither cue's ID.
-        shutil.copytree(ROOT / "tests/addons/tides", content / "tides")
-        with_tides(scenario)
+        copy_sources(ROOT / "tests/addons/tides", content / "tides")
     if case == "mismatch":
         pulse = content / "access/pulse.json"
         data = json.loads(pulse.read_text())
         data[0]["target"]["version"] = 2
         pulse.write_text(json.dumps(data))
+
+    subprocess.run(command, check=True)
+    index = json.loads(index_file.read_text())
+    if case == "reordered":
+        # Exercise the runtime independently of the importer's canonical ordering.
+        index["sources"].reverse()
+    stage_index(content, assets, "inspector", "catalog.json", index)
+    if case == "reload":
+        stage_reloads(assets, index)
+
+
+def write_scenario(work: Path, case: str) -> Path:
+    scenario = json.loads((ROOT / "tests/harbor.json").read_text())
+    if case == "missing":
+        without_bell(scenario)
+    elif case == "extended":
+        with_tides(scenario)
+    elif case == "reload":
+        reload_steps(scenario)
+    elif case == "mismatch":
         replace_label(
             scenario, "minecraft:", "minecraft:redstone_lamp  /  5 contributions"
         )
@@ -168,17 +211,6 @@ def stage(work: Path, case: str, indexer: Path) -> Path:
             scenario, "Echo  /", "Echo  /  Extension explorer    4 paths    1 issue"
         )
 
-    index_file = work / "index.json"
-    subprocess.run(
-        [indexer, ROOT / "examples/subjects.json", content, index_file], check=True
-    )
-    index = json.loads(index_file.read_text())
-    if case == "reordered":
-        # Exercise the runtime independently of the importer's canonical ordering.
-        index["sources"].reverse()
-    stage_index(content, assets, "inspector", "catalog.json", index)
-    if case == "reload":
-        stage_reloads(scenario, assets, index)
     scenario_file = work / "scenario.json"
     scenario_file.write_text(json.dumps(scenario))
     return scenario_file
@@ -200,14 +232,23 @@ def stage_index(
 def verify(sdk: Path, work: Path, case: str, pack_only: bool, indexer: Path) -> None:
     print(f"{case}: {work}", flush=True)
     work.mkdir(parents=True, exist_ok=False)
-    scenario = stage(work, case, indexer)
+    stage(work, case, indexer)
     expected_assets = {"missing": 7, "extended": 9, "reload": 14}.get(case, 8)
-    pack = fuse(sdk, work, "harbor", expected_assets)
+    pack = fuse(
+        sdk, work, "harbor", expected_assets, grants={"inspector": {"Hud", "Assets"}}
+    )
     if not pack_only:
-        drive(sdk, work, pack, scenario)
+        drive(sdk, work, pack, write_scenario(work, case))
 
 
-def fuse(sdk: Path, work: Path, name: str, expected_assets: int) -> Path:
+def fuse(
+    sdk: Path,
+    work: Path,
+    name: str,
+    expected_assets: int,
+    *,
+    grants: dict[str, set[str]],
+) -> Path:
     cli = sdk / "dist/marrow"
     pack = work / f"{name}.clot"
     subprocess.run(
@@ -219,7 +260,7 @@ def fuse(sdk: Path, work: Path, name: str, expected_assets: int) -> Path:
             "--sdk",
             sdk,
             "--mc",
-            "26.1.2",
+            MC,
             "--no-vessel-patches",
             "-o",
             pack,
@@ -239,6 +280,20 @@ def fuse(sdk: Path, work: Path, name: str, expected_assets: int) -> Path:
         or metadata["assets"] != expected_assets
     ):
         raise RuntimeError(f"Unexpected contents in {pack}")
+    # Only the consuming mod may register hooks or request capabilities.
+    for mod in metadata["mods"]:
+        mod_id = mod["id"]
+        caps = {
+            item.strip().removeprefix(".")
+            for item in mod["caps"].strip("[]").split(",")
+            if item
+        }
+        if caps != grants.get(mod_id, set()) or (
+            mod_id not in grants and mod["hooks_mask"]
+        ):
+            raise RuntimeError(
+                f"Unexpected grants in {mod_id}: {mod['caps']}, {mod['hooks']}"
+            )
     return pack
 
 
@@ -251,7 +306,7 @@ def drive(
         "mc-driver",
         "--require-runtime",
         "--mc",
-        "26.1.2",
+        MC,
         "--clot",
         pack,
         "--scenario",

@@ -32,6 +32,9 @@ generated_dispatch.blood
 /logs/
 /crash-reports/
 *.log
+*.msav
+*.msav.bak
+*.msav.tmp
 
 # Local environment and private credentials
 .env

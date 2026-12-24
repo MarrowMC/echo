@@ -1,0 +1,11 @@
+Package {
+    name: "fieldguide"
+    caps: []
+    unloaded: ["examples/fieldguide/marrow.blood"]
+    deps: [
+        Dep { name: "echo", caps: [] },
+        Dep { name: "echo_guide", caps: [] },
+        Dep { name: "echo_plan", caps: [] },
+        Dep { name: "marrow", caps: [] }
+    ]
+}

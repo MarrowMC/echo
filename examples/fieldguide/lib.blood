@@ -1,13 +1,13 @@
 namespace fieldguide
 
 priv enum Screen {
-    Ready { desk: Desk }
+    Ready { app: App }
     Invalid { error: str }
 }
 
 priv fn screen() -> Screen needs { marrow.Assets, marrow.Core } {
     match open_desk() {
-        .Ok(desk) => .Ready(move desk),
+        .Ok(desk) => .Ready(App { desk: move desk }),
         .Err(reason) => .Invalid(move reason),
     }
 }
@@ -98,11 +98,9 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow
     }
     if std.hot.try_box_claim<Screen>(h) is .Claimed { value } {
         let next: Screen = match move value {
-            .Ready(desk) => {
-                let action = keyboard(desk)
-                if action is .Shortcut(_) { marrow.UiV2.set_focus(0) }
-                apply(mut desk, move action)
-                .Ready(move desk)
+            .Ready(app) => {
+                handle_keys(mut app)
+                .Ready(move app)
             },
             .Invalid(error) => .Invalid(move error),
         }
@@ -110,8 +108,15 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow
     }
 }
 
-/// A closed guide owns no screen resources. Loading is deliberately lazy.
-pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Assets } {
+priv fn guide_keys(mut desk: Desk) needs { marrow.Input, marrow.Assets, marrow.UiV2 } {
+    let action = keyboard(desk)
+    if action is .Shortcut(_) { marrow.UiV2.set_focus(0) }
+    apply(mut desk, move action)
+}
+
+// The entry point supplies the active view and its capabilities. The base
+// guide never has a save service, even when the host would grant one.
+priv fn draw(draw_app: (mut App) -> bool) from { draw_app } needs { marrow.Core, marrow.UiV2 } {
     let h = marrow.Core.state_handle_get()
     if h == 0 { return }
     let state = match std.hot.try_box_claim<Screen>(h) {
@@ -122,9 +127,9 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Assets } {
     marrow.UiV2.capture_mouse()
     let open = true
     let next: Screen = match move state {
-        .Ready(desk) => {
-            open = tick(mut desk)
-            .Ready(move desk)
+        .Ready(app) => {
+            open = draw_app(mut app)
+            .Ready(move app)
         },
         .Invalid(error) => {
             label("error", error, 15.0f32, 45.0f32, GOLD)

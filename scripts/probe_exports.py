@@ -2,12 +2,12 @@
 
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
+from verify_pack import MC, ROOT, copy_sources
 
-PROVIDER = Path(__file__).resolve().parents[1] / "tests/waypoint"
+PROVIDER = ROOT / "tests/waypoint"
 
 
 def build(cli: Path, root: Path, case: str) -> Path:
@@ -20,7 +20,7 @@ def build(cli: Path, root: Path, case: str) -> Path:
             "--compile",
             "waypoint",
             "--mc",
-            "26.1.2",
+            MC,
             "--no-vessel-patches",
             "-o",
             output / "route.clot",
@@ -35,7 +35,7 @@ def main() -> None:
     cli = Path(os.environ["MARROW_SDK"]).resolve() / "dist/marrow"
     with tempfile.TemporaryDirectory(prefix="echo-exports-") as directory:
         root = Path(directory)
-        source = shutil.copytree(PROVIDER, root / "waypoint")
+        source = copy_sources(PROVIDER, root / "waypoint")
         manifest = source / "marrow.blood"
         original = manifest.read_text()
         manifest.write_text(original.replace('["waypoint.current"]', "[]"))
