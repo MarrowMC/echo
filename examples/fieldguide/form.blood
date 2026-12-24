@@ -28,10 +28,7 @@ priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
     let x = r.x + 12.0f32
     let right = r.x + r.w - 12.0f32
     let count = e.draft.row_count()
-    let ready: u64 = 0
-    for i in 0..count {
-        if e.draft.row(i) is .Some(row) && row.ready { ready += 1 }
-    }
+    let ready = e.draft.ready_count()
     let offset = recipe_space(e)
     let top = r.y + offset + 86.0f32
     label("materials", "Materials", x, top, MINT)

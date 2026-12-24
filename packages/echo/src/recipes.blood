@@ -107,6 +107,22 @@ pub fn Plan.recipe_rows(plan: Plan) -> u64 {
 /// Count both sections of the checklist without joining their storage.
 pub fn Plan.row_count(plan: Plan) -> u64 { plan.recipe_rows() + plan.materials.len() }
 
+priv fn marked(rows: [Material]) -> u64 {
+    let count = 0u64
+    for row in rows {
+        if row.ready { count += 1 }
+    }
+    count
+}
+
+/// Count player-marked rows, not item quantities or inventory matches.
+@budget(max_heap_allocs: 0)
+pub fn Plan.ready_count(plan: Plan) -> u64 {
+    let manual = marked(plan.materials.view_of())
+    if plan.recipe is .Some(recipe) { return manual + marked(recipe.materials.view_of()) }
+    manual
+}
+
 /// Borrow a row, even when its publisher is absent.
 pub fn Plan.row(plan: Plan, index: u64) -> Option<view Material> from { plan } {
     if plan.recipe is .Some(recipe) {

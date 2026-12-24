@@ -102,6 +102,7 @@ test "explicit switch resets only recipe marks and a rejected save keeps the pre
     assert plan.choose(snapshot, ash.key).is_ok()
     assert plan.recipe is .Some(selected) && selected.key == ash.key
     assert plan.recipe_rows() == 1 && plan.row_count() == 2 && !plan.remove_manual(0)
+    assert previous.ready_count() == 2 && plan.ready_count() == 1
     assert plan.row(0) is .Some(row) && !row.ready
     assert plan.row(1) is .Some(row) && row.ready && row.name == "Rope"
     assert book.put(plan, { _ => false }) is .Err(.Rejected)
@@ -141,6 +142,7 @@ test "recipe reads do not rebuild checklists or allocate errors when a publisher
         assert plan.recipe_status(detached) is .Unavailable
         assert plan.choose(snapshot, key).is_ok()
         assert plan.row(0) is .Some(row) && row.quantity == 2
+        assert plan.ready_count() == 0
     }
     assert std.perf.heap_allocs() == start
 }
