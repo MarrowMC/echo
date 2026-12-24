@@ -1,4 +1,17 @@
-# Echo catalog measurements
+# Echo measurements
+
+## HUD preferences and sampling
+
+The [lookup workload](../benchmarks/hud.blood) reads the last inserted widget and one absent contract per iteration. First implementation: linear scan of saved entries. Current implementation: exact-key map, scanning its dense keys for four or fewer entries. The [round-trip test](../examples/reader/hud_tests.blood) checks every remaining value after deleting an early key and inserting a replacement.
+
+| Overrides | Linear scan | Indexed profile | Heap allocations per pair |
+| ---: | ---: | ---: | ---: |
+| 3 | 16.93 ns | 18.58 ns | 0 in both |
+| 64 | 342.37 ns | 26.84 ns | 0 in both |
+
+Blood 0.0.22, Linux ARM64, one performance core. Median of five run medians per version, alternating order. Command: `taskset -c 15 blood --json bench --samples 25 --warmup-ms 200 --min-ms 300 -k hud benchmarks`. The full profile is about 12.8 times faster for this pair. The three-entry case costs about 1.65 ns **more**. This excludes profile load, edits, save, host calls and rendering.
+
+The [field guide](../examples/fieldguide/dashboard.blood) resolves preferences on load and successful Apply, not every draw. A [simulator test](../examples/fieldguide/dashboard_tests.blood) holds measurements steady for 128 sampling passes and checks for zero additional heap allocations or notebook reads. This is not a claim about drawing, changing text, or game FPS.
 
 ## Guide loading and extension dispatch
 

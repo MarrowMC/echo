@@ -19,7 +19,7 @@ blood test
 blood lint
 ```
 
-Copy [packages/echo](../packages/echo) into a Blood workspace, list its directory in the workspace members and add `Dep { name: "echo", caps: [] }` to the consuming package. See the [standalone reader](../examples/reader) for a complete example. The library itself requires no game, UI or filesystem capability.
+Copy [packages/echo](../packages/echo) into a Blood workspace, list its directory in the workspace members and add `Dep { name: "echo", caps: [] }` to the consuming package. See the [standalone consumer tests](../examples/reader/tests.blood) for a complete example. The library itself requires no game, UI or filesystem capability.
 
 ```blood
 let lamp = echo.Ref { id: "minecraft:redstone_lamp", kind: "minecraft:block", version: 1 }
@@ -207,6 +207,35 @@ Set `horizontal` and `vertical` independently to `.Start` (default), `.Center` o
 
 Use the returned `x`, `y`, `w` and `h` for both clipping and interaction. Recompute on resize. This function has no renderer, persistent state or heap allocation. It does not detect other overlays or replace vanilla screens.
 
+## Share a live value
+
+A [signal](../packages/echo/src/signal.blood) belongs to the caller. Sample it once per increasing frame number and borrow the result from the screen or overlay. A duplicate or older frame returns false without running the callback. A missing measurement is a real update: it clears the previous value. Reading any other frame returns `.None`. Use one frame clock per signal; recreate it when the clock resets. This is a linked API, not a global runtime registry.
+
+```blood
+let key = echo.Ref { id: "mill:power", kind: "mill:readout", version: 1 }
+let .Some(power) = echo.Signal.new<u64>(key, "Output", "W") else { assert false; return }
+assert power.sample(12, { => .Some(80) })
+assert power.read(12) is .Some(watts) && watts == 80
+assert power.sample(13, { => .None })
+assert power.read(13).is_none()
+
+let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+let draft = profile.clone()
+let right = echo.Widget { visible: true, horizontal: .End, scale: 125 }
+assert draft.set(power.key(), right).is_ok()
+let bytes = ""
+assert draft.save({ json => bytes = json.clone(); true }).is_ok()
+let .Ok(restored) = echo.HudProfile.open("pilot", .Some(bytes)) else { assert false; return }
+let widget = restored.get(power.key(), echo.Widget {})
+let size = echo.Panel { width: 80.0f32, height: 24.0f32 }
+assert widget.place(400.0f32, 240.0f32, size) is .Some(r) && r.x == 300.0f32
+```
+
+- **Publisher:** provide a valid reference, a nonblank label (96 UTF-8 bytes maximum) and a unit (32 bytes maximum, empty for unitless). A [noncopy reading](../examples/reader/signal_tests.blood) can contain a name and quantity. The consumer decides how to format it.
+- **Player:** a [HUD profile](../packages/echo/src/hud.blood) holds up to 64 overrides and 64 KiB encoded. The lookup matches ID, kind and version. A missing key uses the current publisher default. `reset(key)` removes only that override. Do not rebuild the profile from available publishers: their absent peers may return.
+- **Host:** pass `.None` only for a confirmed missing document. Keep the active profile while editing a clone. Adopt the draft only after the save callback accepts the complete replacement. The owner label detects a mismatch; it does not authenticate the user. Keep world and profile selection outside the library.
+- **Placement:** widgets default to hidden, top left and 100%. Scale applies to the preferred size and readability floor, not insets. Supply earlier rectangles as the final argument to `Widget.place` to avoid overlap. A widget shifts vertically within its column, or returns `.None` if hidden, outside 75–200%, or unable to fit. The host scales the contents and chooses priority. See the [dashboard](../examples/fieldguide/dashboard.blood) and [edge cases](../examples/reader/hud_tests.blood).
+
 ## Use rules without Minecraft
 
 ```sh
@@ -279,7 +308,7 @@ assert restored.index(dock) == .Some(0) && restored.entries()[0] == project
 
 - The host chooses one writer and a separate storage location for each world and owner. The owner label is checked on load, not authenticated. Pass `.None` **only** for a missing document. Never turn a read error into an empty notebook.
 - The callback receives the complete versioned JSON document. Return true only if the host accepted the replacement. A refusal keeps the previous state. Repeating an unchanged `put` or removing an absent anchor skips the callback. Never store a position from `index` as identity.
-- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes), up to 32 personal rows and an optional recipe with 1–32 ingredients. Material and recipe names have a 48-byte limit. Quantities are positive and checkmarks belong to the player. The total byte limit applies even below the row limits.
+- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes), up to 32 personal rows and an optional recipe with 1–32 ingredients. Material and recipe names have a 48-byte limit. Quantities are positive and checkmarks belong to the player. `Plan.ready_count()` counts checked rows across both sections, not quantities. The total byte limit applies even below the row limits.
 - Format 1 still loads and an unchanged save writes nothing. An explicit save that includes recipe or item identities advances to format 2. Removing a recipe never downgrades the document. Old clients reject format 2 rather than losing fields on a later edit.
 
 ### Use a recipe from a guide

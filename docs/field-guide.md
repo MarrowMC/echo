@@ -10,6 +10,18 @@ Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned
 - **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
 - **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. The reader remembers up to 32 transitions including the highlighted result and paused frame. A changed search starts a new history.
 
+## Player HUD
+
+Press **H** alone in the world, or choose **HUD** in the guide’s library when the header has room. The latter returns to the same search. Widgets start hidden. The game continues while editing.
+
+1. Choose **Frame time** or **Timer** with a click or **Tab**. **Space** toggles visibility. The nine anchor cells and arrow keys position the widget. Use **−** and **+** (keyboard minus and equals) for 25-point steps from 75% to 200%.
+2. **R** resets just the selected widget to its author default. **Enter** or **Apply** accepts the draft. **Cancel**, the close button and **Esc** discard it. If the world refuses a save, the draft stays open.
+3. Close the guide to see the overlay. Widgets sharing an anchor stack when there is room. A panel that cannot fit is omitted rather than drawn over another. The example reserves the bottom 48 logical pixels; it does not measure or replace the vanilla hotbar.
+
+**Frame time** is the rounded interval between consecutive HUD passes, not server tick time. The first interval and gaps longer than a second have no value. **Timer** shows minutes and seconds since this dashboard started sampling, not the age of the world. The timer itself is not saved.
+
+**Session only** keeps the layout across guide openings until the client unloads or its world or profile changes. **Local world** (`--world-save`) restores preferences in the same world and profile. This build also offers **Materials**: checked rows across all saved projects, not inventory quantities or pending edits. If the notebook cannot be read, the editor shows **Unavailable** and the overlay omits the reading. The HUD and notebook use separate keys.
+
 ## Local projects
 
 Every build includes the same project editor. **The default keeps projects only until you close the guide.** To keep them across launches in a local world, use `python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner`. The old `--planner` flag is an alias for `--world-save`. Neither flag installs another mod.
@@ -121,8 +133,8 @@ python3 scripts/verify_guide.py --channel nightly --world-save --extended --out 
 
 The [stable development tools](../README.md#run-the-minecraft-proof) built and inspected the packs and validated the scenarios. The stable `mc-driver` rejects the selected game before launching it. The driver fix landed [after the release](https://github.com/MarrowMC/marrow/pull/133). Live tests on Linux ARM64 used the development commit above. Both storage modes check the compiled grants.
 
-- The [default guide run](../scripts/verify_guide.py) passed 193 checks, including translations, search, navigation, recipe selection from the keyboard, session retention and clearing on close.
-- The extended world-save run passed 162 checks across two game processes. It restored the Wire run recipe, ready marks, manual row, note and paused step. It also verified that discarding a recipe removal keeps the saved choice, and that unpinning requires confirmation. This was a clean restart, not a crash-durability test.
+- The [default guide run](../scripts/verify_guide.py) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
+- Both world-save runs restored the passive overlay before any shortcut in a second game process. The saved tally was **2 / 3 ready** with the base catalog and **2 / 4 ready** with Keeper. Each run checked the selected recipe, marks, manual row, note and paused step. Discarding a recipe removal kept the saved choice. Confirming **Unpin** changed the overlay to **0 / 0 ready**. This tests a clean restart, not crash durability.
 - A separate three-launch test used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
 - The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, held inputs and narrow text. A separate desktop-input run checked G, Tab, typing `tide`, Enter and Escape. Unlike injected widget clicks, this exercise requires the host to translate SDL input and start native text entry on focus.
 - **Host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.

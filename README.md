@@ -23,13 +23,13 @@ python3 -B -m unittest discover -s scripts
 blood run research.main -- examples/research/voyage.json
 ```
 
-Start with the [standalone reader](examples/reader) or [catalog example](docs/library.md#use-the-library). The [research example](examples/research) evaluates a sailing rule without a book or renderer.
+Start with the [standalone consumer tests](examples/reader/tests.blood) or [catalog example](docs/library.md#use-the-library). The [research example](examples/research) evaluates a sailing rule without a book or renderer.
 
 ## Build a mod interface
 
 Use [`echo.Panel`](docs/library.md#place-a-panel) to fit a HUD or screen inside a logical viewport. Set a minimum readable size, choose the alignment on each axis and reserve the edges your host already uses. The [field guide](examples/fieldguide/layout.blood) and [inspector](examples/inspector/lib.blood) use the same operation. The host still draws the result and handles input.
 
-For an example without a game, the [kiln alarm](examples/reader/extension_tests.blood) supplies its own temperature rule and lamp indicator. The [layout tests](examples/reader/layout_tests.blood) show how to position a panel without depending on any game-specific types.
+Use [`echo.Signal<T>` and `echo.HudProfile`](docs/library.md#share-a-live-value) to display one measurement in several places and keep a player’s layout even when a provider is absent. The [kiln alarm](examples/reader/extension_tests.blood) demonstrates custom logic; the [signal tests](examples/reader/signal_tests.blood) show how to share a reading without copying it. Neither needs Minecraft.
 
 ## Try the field guide
 
@@ -45,13 +45,15 @@ python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/gui
 
 **Try the whole flow:** open **Quest hint**, advance a step, then press **F6** to pin it. Press **F7** for recipes, compare the ingredients and choose **Use recipe**. Add a note or personal materials, check rows, and press **F8** to save. **F9** returns to the exact step. The [Keeper add-on](tests/addons/keeper/notes.json) contributes another recipe without editing the original lesson.
 
+**Build a HUD:** press **H** in the world or choose **HUD** in the library. Show a widget, change its anchor and size, then **Apply**. The [layout editor](docs/field-guide.md#player-hud) and passive overlay share the same readings. With `--world-save`, enable **Materials** to see your saved checkmarks while building.
+
 The default notebook lasts until you close the guide. For [local world saves](docs/field-guide.md#local-projects), build with `--world-save`. The pinned SDK bundles that service with `WorldWrite`, so the default pack never requests it.
 
 These are authored diagrams, not world reads. The [keyboard controls](docs/field-guide.md#controls) avoid a host issue where the camera follows pointer movement. Some accented glyphs display as question marks.
 
 ## Check scaling
 
-Use [snapshot visitors](docs/library.md#visit-links-without-building-lists) to inspect links without copying whole branches. Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter` for 1, 64 and 1,000 siblings. The [catalog workloads](benchmarks/catalog.blood) separate construction from lookup. The [guide workloads](benchmarks/guide.blood) open the expected page and go Back. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
+Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter`. The [catalog](benchmarks/catalog.blood) and [guide](benchmarks/guide.blood) workloads vary owned selection and navigation across 1, 64 and 1,000 siblings. Borrowed lookup uses 1,000. The [HUD workload](benchmarks/hud.blood) compares a three-widget layout with a full profile. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
 
 ## Versions and upgrades
 

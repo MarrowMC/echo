@@ -48,9 +48,9 @@ Now remove the lamp from the design entirely. A sailing developer publishes a ro
 
 Echo owns how players arrange, read and interact with information. Marrow owns game state, input and rendering primitives, authorized actions, configuration storage and lifecycle signals. A mod can expose a value once; a HUD, a screen and a guide should use the same identity. Pack authors should supply defaults, and players should be able to change presentation without gaining permission to change gameplay.
 
-**Implemented:** [panel placement](docs/library.md#place-a-panel) is pure Blood, with no game dependencies. The field guide uses a centered panel with a compact fallback. The inspector uses a bounded overlay. Both use the public API.
+**Implemented:** [panels](docs/library.md#place-a-panel), [typed signals and HUD profiles](docs/library.md#share-a-live-value) are pure Blood. The inspector and field guide share placement rules. In the guide, the editor and overlay share one dashboard; the overlay never owns input. Only the world-save entry point reads the saved checklist. A widget resolves against its exact publisher contract, not its position in the editor.
 
-**Planned:** shared data bindings, layout preferences and a player HUD editor come before menu replacements. Screen customization must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
+**Planned:** schema-driven settings and replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
 ### Responsibilities inside one project
 
