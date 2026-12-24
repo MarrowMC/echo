@@ -2,7 +2,7 @@ Mod {
     id: "waypoint"
     name: "Waypoint"
     version: "1.0.0"
-    sdk: "^0.3.2"
+    sdk: "^0.3.6"
     mc: ["26.4.1"]
     side: .Client
     provides: ["route_api"]

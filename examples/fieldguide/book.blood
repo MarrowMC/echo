@@ -25,7 +25,7 @@ priv struct Desk {
 }
 
 priv fn read_asset(name: str, mut data: Vec<u8>) -> Option<str> needs { marrow.Assets } {
-    let n = marrow.Assets.read_asset(std.hash.xxh64(name, 0), mut data.view_of_mut())
+    let n = marrow.Assets.read_asset(echo.marrow_asset_hash(name)?, mut data.view_of_mut())
     if n <= 0 || n.to_u64() > data.len() { return .None }
     (try std.text.from_utf8_slice(data.view_of()[0..n.to_u64()])).ok()
 }

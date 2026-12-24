@@ -29,6 +29,34 @@ pub const ASSET_LIMIT: u64 = 65536
 
 pub const SOURCE_LIMIT: u64 = 64
 
+/// Translate a logical publisher:path into the key Marrow's packer gives
+/// assets/publisher/path. Only the SDK adapter needs this; indexes keep their IDs.
+@budget(max_heap_allocs: 0)
+pub fn marrow_asset_hash(name: str) -> Option<u64> {
+    if !qualified(name, false) { return .None }
+    let bytes: [u8] = name
+    let prefix: [u8] = "assets/"
+    let path: [u8; 263] = [0u8; 263] // Seven prefix bytes plus one qualified name.
+    if prefix.len() + bytes.len() > path.len() { return .None }
+    for i in 0..prefix.len() { path[i] = prefix[i] }
+    let start = 0u64
+    for i in 0..bytes.len() + 1 {
+        let end = i == bytes.len()
+        if end || bytes[i] == ':' || bytes[i] == '/' {
+            if start == 0 && !end && bytes[i] == '/' { return .None }
+            let part = bytes[start..i]
+            if part.is_empty() || std.bytes.eq(part, ".") || std.bytes.eq(part, "..") { return .None }
+            if end { break }
+            path[prefix.len() + i] = '/'
+            start = i + 1
+        } else {
+            if bytes[i] == '\\' { return .None }
+            path[prefix.len() + i] = bytes[i]
+        }
+    }
+    .Some(std.hash.xxh64(path[0..prefix.len() + bytes.len()], 0))
+}
+
 /// Emit the format-1 manifest. Canonical order does not change the caller's inputs.
 /// Validate the returned index and all source documents together with Catalog.load.
 pub fn index_json(subjects: Vec<Ref>, sources: Vec<str>) -> str {

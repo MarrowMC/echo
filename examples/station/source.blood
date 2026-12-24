@@ -12,7 +12,7 @@ priv struct Position {
 
 priv fn read_position() -> Option<Position> needs { marrow.Assets } {
     let bytes: [u8; 512] = [0u8; 512]
-    let n = marrow.Assets.read_asset(std.hash.xxh64("station:target.json", 0), mut bytes)
+    let n = marrow.Assets.read_asset(echo.marrow_asset_hash("station:target.json")?, mut bytes)
     if n <= 0 || n > 512 { return .None }
     let .Ok(text) = try std.text.from_utf8_slice(bytes[0..n.to_u64()]) else { return .None }
     let .Ok(site) = try std.json.decode<Position>(text) else { return .None }

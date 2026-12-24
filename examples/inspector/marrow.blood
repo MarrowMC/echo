@@ -2,7 +2,7 @@ Mod {
     id: "inspector"
     name: "Echo reference inspector"
     version: "0.2.0"
-    sdk: "^0.3.2"
+    sdk: "^0.3.6"
     side: .Client
     mc: ["26.4.1"]
     caps: [.Hud, .Assets]

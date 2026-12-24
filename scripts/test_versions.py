@@ -61,7 +61,8 @@ class SourceChecks(unittest.TestCase):
                 )
                 manifest = (app / "marrow.blood").read_text()
                 self.assertIn('deps: ["echo"]', manifest)
-                self.assertEqual(".WorldWrite" in manifest, persistent)
+                self.assertEqual(".Save" in manifest, persistent)
+                self.assertNotIn(".WorldWrite", manifest)
                 disabled = "session_entry.blood" if persistent else "world_entry.blood"
                 self.assertIn(disabled, (app / "package.blood").read_text())
                 for path in source.glob("*.blood"):
@@ -187,7 +188,7 @@ class InstanceChecks(unittest.TestCase):
         for key, bad in (
             ("mc", "27.1"),
             ("marrow_version", "0.3.99"),
-            ("bmod_abi", 4),
+            ("bmod_abi", self.pin["bmod_abi"] + 1),
             ("sdk_schema_hash", None),
             ("digest_ok", False),
         ):
@@ -240,8 +241,8 @@ class InstanceChecks(unittest.TestCase):
                 "mc_code": self.pin["mc_code"],
                 "marrow_version": self.pin["marrow"],
                 "world_data_version": self.pin["world_data_version"],
-                "host_abi": 1,
-                "bmod_abi": 3,
+                "host_abi": self.pin["host_abi"],
+                "bmod_abi": self.pin["bmod_abi"],
                 "required_pack_hash": "0x1111111111111111",
             }
             pins = {**self.pin, "required_pack_hash": original["required_pack_hash"]}
@@ -253,6 +254,8 @@ class InstanceChecks(unittest.TestCase):
                 ("mc_code", 270100),
                 ("marrow_version", "0.4.0"),
                 ("world_data_version", 0),
+                ("host_abi", self.pin["host_abi"] + 1),
+                ("bmod_abi", self.pin["bmod_abi"] - 1),
                 ("required_pack_hash", "0x0"),
                 ("schema", 2),
             ):

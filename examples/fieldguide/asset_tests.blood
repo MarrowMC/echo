@@ -4,23 +4,23 @@ test "guide reads reuse one bounded buffer and return only the current UTF-8 byt
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.assets.insert(std.hash.xxh64("full", 0), Vec.filled<u8>(echo.ASSET_LIMIT, 65))
-        st.assets.insert(std.hash.xxh64("short", 0), [195u8, 169u8])
-        st.assets.insert(std.hash.xxh64("empty", 0), Vec.new<u8>())
-        st.assets.insert(std.hash.xxh64("invalid", 0), [195u8])
-        st.assets.insert(std.hash.xxh64("over", 0), Vec.filled<u8>(echo.ASSET_LIMIT + 1, 66))
+        st.assets.insert(std.hash.xxh64("assets/demo/full", 0), Vec.filled<u8>(echo.ASSET_LIMIT, 65))
+        st.assets.insert(std.hash.xxh64("assets/demo/short", 0), [195u8, 169u8])
+        st.assets.insert(std.hash.xxh64("assets/demo/empty", 0), Vec.new<u8>())
+        st.assets.insert(std.hash.xxh64("assets/demo/invalid", 0), [195u8])
+        st.assets.insert(std.hash.xxh64("assets/demo/over", 0), Vec.filled<u8>(echo.ASSET_LIMIT + 1, 66))
     })
     let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
     provide { marrow.SimHost(sim) } {
-        let .Some(full) = read_asset("full", mut data) else { assert false; return }
+        let .Some(full) = read_asset("demo:full", mut data) else { assert false; return }
         assert full.len() == echo.ASSET_LIMIT && data[echo.ASSET_LIMIT - 1] == 65
         let original = std.hash.xxh64(full, 0)
-        assert read_asset("short", mut data) is .Some("é")
+        assert read_asset("demo:short", mut data) is .Some("é")
         assert data[0] == 195 && std.hash.xxh64(full, 0) == original
-        for key in ["invalid", "empty", "missing", "over"] {
+        for key in ["demo:invalid", "demo:empty", "demo:missing", "demo:over"] {
             assert read_asset(key, mut data).is_none()
         }
-        assert read_asset("short", mut data) is .Some("é")
+        assert read_asset("demo:short", mut data) is .Some("é")
     }
 }
 
@@ -34,12 +34,12 @@ test "a language change rereads the catalog and preserves the reader on failure"
         apply(mut desk, .Language)
         assert desk.message == "Missing Echo catalog"
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-            st.assets.insert(std.hash.xxh64("fieldguide:catalog.json", 0), [123u8, 125u8])
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), [123u8, 125u8])
         })
         apply(mut desk, .Language)
         assert desk.message == "Missing Echo lesson index"
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-            st.assets.insert(std.hash.xxh64("fieldguide:catalog.json", 0), [255u8])
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), [255u8])
         })
         apply(mut desk, .Language)
         assert desk.message == "Missing Echo catalog"

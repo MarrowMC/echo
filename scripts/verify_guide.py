@@ -26,18 +26,15 @@ class Run:
         self.steps = world_ready()
         self.steps.append({"type": "wait", "frames": 20})
 
-    def act(self, **body) -> None:
+    def act(self, *, until: str | None = None, **body) -> None:
+        wait = {"tree_has": "mod:fieldguide/" + until} if until else {"frames": 5}
         self.steps.extend(
-            [
-                {"type": "act", "body": body},
-                {"type": "wait", "frames": 5},
-                {"type": "tree"},
-            ]
+            [{"type": "act", "body": body}, {"type": "wait", **wait}, {"type": "tree"}]
         )
 
-    def key(self, key: str | int) -> None:
+    def key(self, key: str | int, *, until: str | None = None) -> None:
         field = "key" if isinstance(key, str) else "code"
-        self.act(type="key", action="tap", **{field: key})
+        self.act(type="key", action="tap", until=until, **{field: key})
 
     def click(self, widget: str) -> None:
         self.act(type="click", id="mod:fieldguide/" + widget)
@@ -66,12 +63,14 @@ class Run:
 
 def choose_recipe(run: Run, extended: bool, *, keyboard: bool = False) -> str:
     if keyboard:
-        run.key(296)  # F7
+        run.key(296, until="recipe_name")  # F7
     else:
         run.click("recipes")
     run.expect("Direct power", "Source: harbor:direct", "1 x Redstone block")
     if keyboard:
-        run.key(262)  # Right
+        # A ClientTick can span several rendered frames. This button appears
+        # only after leaving the first recipe; the assertions still check its data.
+        run.key(262, until="prev_recipe")  # Right
     else:
         run.click("next_recipe")
     run.expect("Lever switch", "Source: harbor:lever", "1 x Lever")
@@ -80,7 +79,7 @@ def choose_recipe(run: Run, extended: bool, *, keyboard: bool = False) -> str:
         run.expect("Wire run", "Source: keeper:wired", "4 x Redstone dust")
     run.shot("recipes")
     if keyboard:
-        run.key("Enter")
+        run.key("Enter", until="active_recipe")
     else:
         run.click("use_recipe")
     name = "Wire run" if extended else "Lever switch"
@@ -101,14 +100,14 @@ def session_projects(run: Run, extended: bool) -> None:
     run.key(295)
     run.expect(f"Recipe: {name}", "Kept until guide closes")
     run.key("Escape")
-    run.key("G")
+    run.key("G", until="search")
     run.click("projects")
     run.expect("Open a lesson and press F6 to pin it.")
     run.click("return")
 
 
 def layout(run: Run, progress: str | None = None) -> None:
-    run.key("H")
+    run.key("H", until="hud_apply")
     run.expect("HUD layout", "Frame time", "Timer", "100%")
     run.expect("Local world" if progress else "Session only")
     run.key(32)  # Space shows the selected widget.
@@ -123,7 +122,7 @@ def layout(run: Run, progress: str | None = None) -> None:
         run.click("hud_toggle")
         run.click("anchor.0")  # Share the frame-time anchor without covering it.
     run.shot("layout")
-    run.key("Enter")
+    run.key("Enter", until="hud.timer")
     run.expect("Frame time", "Timer")
     if progress:
         run.expect("Materials", progress)
@@ -161,11 +160,12 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     first.check_before_quit()
 
     # Check the passive layout before any shortcut has opened a screen.
+    again.steps.append({"type": "wait", "tree_has": "mod:fieldguide/hud.materials"})
     again.steps.append({"type": "tree"})
     again.expect("Frame time", "Timer", "Materials", progress)
     again.shot("hud-restored")
-    again.key("G")
-    again.key(295)  # F6
+    again.key("G", until="search")
+    again.key(295, until="note")  # F6
     again.expect(
         "Harbor signal  /  power",
         f"Recipe: {name}",
@@ -199,7 +199,7 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     again.click("unpin")
     again.click("projects")
     again.expect(empty)
-    again.key("Escape")
+    again.key("Escape", until="hud.materials")
     again.expect("0 / 0 ready")
     again.check_before_quit()
 
@@ -285,7 +285,7 @@ def lessons(r: Run) -> None:
     r.expect("voyage:channel#jetty", "Showing en_us")
     r.shot("article")
     r.click("close")
-    r.key("G")
+    r.key("G", until="search")
     r.expect("2 results")
     # Navigate both shortcuts and a search result using only keys.
     r.key(266)
@@ -303,7 +303,7 @@ def lessons(r: Run) -> None:
 
 def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     first = Run()
-    first.key("G")
+    first.key("G", until="search")
     game = {
         "version": 1,
         "id": "echo_projects" if persistent else "echo_fieldguide",
@@ -331,13 +331,13 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
         first.key("Escape")
         first.shot("closed")
         layout(first)
-        first.key("G")
+        first.key("G", until="search")
         first.click("hud_layout")
         first.expect("HUD layout")
         first.click("hud_reset")
         first.click("hud_cancel")
         first.expect("Field guide")
-        first.key("Escape")
+        first.key("Escape", until="hud.timer")
         first.expect("Frame time", "Timer")
         first.steps.append({"type": "state"})
         first.steps.append(
@@ -353,7 +353,7 @@ def stage_guide(mods: Path, persistent: bool) -> Path:
     if persistent:
         for name, before, after in (
             ("package.blood", "world_entry.blood", "session_entry.blood"),
-            ("marrow.blood", ".Hud, .Input]", ".Hud, .Input, .WorldWrite]"),
+            ("marrow.blood", ".Hud, .Input]", ".Hud, .Input, .Save]"),
         ):
             path = client / name
             text = path.read_text(encoding="utf-8")
@@ -402,7 +402,7 @@ def verify(
     )
     caps = {"Input", "Hud", "Assets"}
     if persistent:
-        caps.add("WorldWrite")
+        caps.add("Save")
     pack = fuse(runtime, work, "guide", expected_assets, grants={"fieldguide": caps})
     if mode != "pack":
         path = prepare(runtime, work, scenario(extended, persistent, runtime.mc))

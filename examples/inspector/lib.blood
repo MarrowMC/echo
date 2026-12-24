@@ -4,7 +4,7 @@ namespace inspector
 // needs no new hook or registration in this module.
 priv fn read_asset(name: str) -> Option<str> needs { marrow.Assets } {
     let bytes = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
-    let n = marrow.Assets.read_asset(std.hash.xxh64(name, 0), mut bytes.view_of_mut())
+    let n = marrow.Assets.read_asset(echo.marrow_asset_hash(name)?, mut bytes.view_of_mut())
     if n < 0 || n.to_u64() > bytes.len() { return .None }
     (try std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()])).ok()
 }

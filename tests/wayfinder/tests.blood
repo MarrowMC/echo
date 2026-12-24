@@ -55,8 +55,8 @@ priv fn install_markers(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
       "payload":{"name":"Bad","x":5,"z":0,"radius":0}}]
     """
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.assets.insert(std.hash.xxh64("wayfinder:catalog.json", 0), std.bytes.of_str(catalog))
-        st.assets.insert(std.hash.xxh64("pilots:marks.json", 0), std.bytes.of_str(marks))
+        st.assets.insert(std.hash.xxh64("assets/wayfinder/catalog.json", 0), std.bytes.of_str(catalog))
+        st.assets.insert(std.hash.xxh64("assets/pilots/marks.json", 0), std.bytes.of_str(marks))
     })
 }
 
