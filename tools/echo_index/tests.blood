@@ -52,6 +52,24 @@ test "guide discovery is optional and rejects invalid additions before writing e
     }
 }
 
+test "bad inspection data names its source and never replaces an index" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("content/info")?
+        std.sys.Fs.write_atomic("subjects.json", """
+        [{"id":"demo:press","kind":"minecraft:block","version":1}]
+        """)?
+        std.sys.Fs.write_atomic("content/info/tips.json", """
+        [{"key":{"id":"info:mode","kind":"echo:block_detail","version":1},
+          "target":{"id":"demo:press","kind":"minecraft:block","version":1},
+          "payload":{"label":"Mode","property":"mode","text":"Always"}}]
+        """)?
+        std.sys.Fs.write_atomic("index.json", "keep")?
+        let result = build_indexes(["subjects.json", "content", "index.json"])
+        assert result is .Err(reason) && reason.contains("info:tips.json[0] info:mode: Select text or property")
+        assert read_file("index.json") is .Ok("keep")
+    }
+}
+
 test "preflight protects authored JSON before either output can change" {
     provide { std.sys.MemFs, std.sys.SystemStdio } {
         std.sys.Fs.make_dir_all("content/pier")?

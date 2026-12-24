@@ -56,10 +56,11 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
     for diagnostic in catalog.diagnostics() {
         problems.push(diagnostic.describe())
     }
+    let snapshot = echo.Catalog.publish(move catalog)
+    if snapshot.block_details() is .Err(issue) { return .Err(issue.describe()) }
     let guide: Option<str> = .None
     if include_guide {
         let manifest = echo.lesson_index_json(pages.keys())
-        let snapshot = echo.Catalog.publish(move catalog)
         if echo.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us") is .Err(error) {
             return .Err(error.describe())
         }

@@ -1,0 +1,176 @@
+namespace echo
+
+/// All linked providers of one inspection contract. Owns only validated bindings;
+/// callers can discard the source snapshot after preparing this index.
+pub struct Inspectors<T, I, D, V> {
+    priv groups: Map<Ref, Vec<Binding<T, I, D, V>>>
+}
+
+/// Bind every direct, compatible contribution in public ID order per subject.
+/// Unresolved subjects produce no rows. Invalid matching data rejects this index.
+pub fn Snapshot.inspectors<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapshot) -> Result<Inspectors<T, I, D, V>, Issue> {
+    let (kind, version) = Extension.contract<T>()
+    let groups = Map.new<Ref, Vec<Binding<T, I, D, V>>>()
+    let targets = s.data.incoming.keys_view()
+    let offers = s.data.incoming.values_view()
+    for i in 0..targets.len() {
+        let target = targets[i]
+        if !s.has_path(target) { continue }
+        let bindings = Vec.new<Binding<T, I, D, V>>()
+        for key in offers[i] {
+            if key.kind != kind || key.version != version { continue }
+            bindings.push(bind_definition<T, I, D, V>(s, target, key)?)
+        }
+        if !bindings.is_empty() { groups.insert(target.clone(), move bindings) }
+    }
+    .Ok(Inspectors { groups: move groups })
+}
+
+/// Supply the current reading, not a cached result from the previous subject.
+/// The renderer decides when it has enough detail; Stop skips remaining work.
+pub fn Inspectors.visit<T: Extension<I, D, V>, I, D, V>(
+    index: Inspectors<T, I, D, V>, target: Ref, input: I, emit: (Ref, V) -> Visit
+) from { emit } {
+    let .Some(bindings) = index.groups.get_view(target) else { return }
+    for binding in bindings.view_of() {
+        let decision = binding.evaluate(input)
+        let view_model = binding.present(decision)
+        if emit(binding.key(), view_model) is .Stop { return }
+    }
+}
+
+/// A canonical registry name and the properties of this observation. Numeric
+/// state IDs are local to a running game and never become saved catalog keys.
+pub struct BlockState {
+    priv target: Ref
+    priv properties: Map<str, str>
+}
+
+priv fn valid_block_id(id: str) -> bool {
+    if !qualified(id, false) { return false }
+    let path = false
+    for c in id.chars() {
+        if c == ':' { path = true; continue }
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-' { continue }
+        if !path || c != '/' { return false }
+    }
+    true
+}
+
+priv fn property_token(text: str) -> bool {
+    if text.is_empty() { return false }
+    for c in text.chars() {
+        if c <= 32 || c >= 127 || c == '[' || c == ']' || c == ',' || c == '=' { return false }
+    }
+    true
+}
+
+/// Accept a complete Marrow block name, with or without [property=value,...].
+/// A truncated or duplicate property is not evidence of a usable state.
+pub fn BlockState.parse(name: str) -> Option<BlockState> {
+    if name.is_empty() || name.len() > ASSET_LIMIT { return .None }
+    let raw: [u8] = name
+    let open = (try name.find("[")).ok() ?? name.len()
+    let id: str = name[0..open]
+    if !valid_block_id(id) { return .None }
+    let properties = Map.new<str, str>()
+    if open < name.len() {
+        if raw[raw.len() - 1] != ']' || open + 2 >= raw.len() { return .None }
+        let start = open + 1
+        let equals = 0u64
+        for i in start..raw.len() {
+            let ch = raw[i]
+            if ch == ',' || i == raw.len() - 1 {
+                if equals <= start || equals + 1 >= i { return .None }
+                let key: str = name[start..equals]
+                let value: str = name[equals + 1..i]
+                if !property_token(key) || !property_token(value) || properties.contains(key) { return .None }
+                properties.insert(key.clone(), value.clone())
+                equals = 0
+                start = i + 1
+            } else if ch == '=' {
+                if equals != 0 { return .None }
+                equals = i
+            }
+        }
+    }
+    let target = Ref { id: id.clone(), kind: "minecraft:block", version: 1 }
+    .Some(BlockState { target: move target, properties: move properties })
+}
+
+/// The same exact definition may also have lessons, plans and other contributions.
+pub fn BlockState.subject(state: BlockState) -> view Ref { state.target }
+
+/// Absence is distinct from the strings "0" and "false".
+@budget(max_heap_allocs: 0)
+pub fn BlockState.property(state: BlockState, name: str) -> Option<view str> from { state } {
+    state.properties.get_view(name)
+}
+
+/// A pack's echo:block_detail v1 contribution: a note or one observed property.
+/// Optional translations are exact matches, not a fallback for missing data.
+@derive(std.Json)
+pub struct BlockDetail {
+    pub label: str
+    pub property: Option<str> = .None
+    pub text: Option<str> = .None
+    pub values: Option<Map<str, str>> = .None
+}
+
+priv fn valid_line(text: str) -> bool { text_ok(text, 128) && !text.trim().is_empty() }
+
+priv struct Line { label: str, value: str }
+
+impl Extension<BlockState, Option<str>, Option<Line>> for BlockDetail {
+    fn contract() -> (str, u32) { ("echo:block_detail", 1) }
+
+    fn validate(rule: BlockDetail, target: Ref) -> Result<(), str> {
+        if target.kind != "minecraft:block" || target.version != 1 || !valid_block_id(target.id) {
+            return .Err("Expected a block v1 with a registry ID")
+        }
+        if !valid_line(rule.label) { return .Err("Invalid inspection label") }
+        if rule.property.is_some() == rule.text.is_some() { return .Err("Select text or property") }
+        if rule.text is .Some(text) && (!valid_line(text) || rule.values.is_some()) { return .Err("Invalid static text") }
+        if rule.property is .Some(name) && !property_token(name) { return .Err("Invalid property name") }
+        if rule.values is .Some(labels) {
+            if labels.is_empty() { return .Err("Supply at least one property value") }
+            for raw in labels.keys_view() {
+                if !property_token(raw) { return .Err("Invalid property value") }
+            }
+            for value in labels.values_view() {
+                if !valid_line(value) { return .Err("Invalid property label") }
+            }
+        }
+        .Ok(())
+    }
+
+    fn evaluate(rule: BlockDetail, state: BlockState) -> Option<str> {
+        let .Some(name) = rule.property else { return rule.text.clone() }
+        let raw = state.property(name)?
+        if rule.values is .Some(labels) { return labels.lookup(raw) }
+        .Some(raw.to_owned())
+    }
+
+    fn present(rule: BlockDetail, value: Option<str>) -> Option<Line> {
+        let .Some(text) = value else { return .None }
+        .Some(Line { label: rule.label.clone(), value: text.clone() })
+    }
+}
+
+/// An owned index of all compatible block details in a published catalog.
+pub struct BlockDetails {
+    priv index: Inspectors<BlockDetail, BlockState, Option<str>, Option<Line>>
+}
+
+/// Decode and validate once, before the first target is displayed.
+pub fn Snapshot.block_details(s: Snapshot) -> Result<BlockDetails, Issue> {
+    let index = s.inspectors<BlockDetail, BlockState, Option<str>, Option<Line>>()?
+    .Ok(BlockDetails { index: move index })
+}
+
+/// Emit only known facts. The renderer controls formatting, layout and row count.
+pub fn BlockDetails.visit(details: BlockDetails, block: BlockState, emit: (Ref, str, str) -> Visit) from { emit } {
+    details.index.visit(block.subject(), block, { source, row =>
+        if row is .Some(line) { emit(source, line.label, line.value) } else { .Continue }
+    })
+}
