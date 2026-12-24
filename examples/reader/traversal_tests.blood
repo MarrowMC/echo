@@ -1,0 +1,96 @@
+namespace reader
+
+priv fn point(i: u64) -> echo.Ref {
+    echo.Ref { id: "walk:point_$i", kind: "walk:marker", version: 1 }
+}
+
+priv fn check_walk(snapshot: echo.Snapshot, target: echo.Ref) {
+    let .Ok(path) = snapshot.read().trace(target) else { assert false; return }
+    let .Ok(below) = snapshot.read().descendants(target) else { assert false; return }
+    let i: u64 = 0
+    assert snapshot.visit_path(target, { key =>
+        assert i < path.len()
+        assert key.id == path[i]
+        assert key.kind == target.kind && key.version == target.version
+        i += 1
+        .Continue
+    }).is_ok()
+    assert i == path.len()
+    let j: u64 = 0
+    assert snapshot.visit_descendants(target, { key, depth, is_leaf =>
+        assert j < below.len()
+        assert key == below[j].key
+        assert depth == below[j].depth && is_leaf == below[j].is_leaf
+        j += 1
+        .Continue
+    }).is_ok()
+    assert j == below.len()
+}
+
+test "snapshot walks agree with owned queries from every root, subtree and leaf" (seed: u64) {
+    let draft = echo.Catalog.new()
+    let random = seed
+    for offset in 0u64..48u64 {
+        let i = 47u64 - offset
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        // Sibling groups deliberately disagree with global ID order at two levels.
+        let parent: Option<echo.Ref> = match i {
+            1 | 2 => .Some(point(0)),
+            3 | 4 => .Some(point(2)),
+            5 | 6 => .Some(point(1)),
+            7 => .Some(point(4)),
+            8 => .Some(point(3)),
+            9 => .Some(point(5)),
+            46 => .Some(echo.Ref { version: 2, ..point(7) }),
+            47 => .Some(echo.Ref { kind: "walk:other", ..point(7) }),
+            _ => if i < 24 { .None } else { .Some(point((random >> 32u32) % i)) },
+        }
+        assert draft.add(point(i), parent).is_ok()
+    }
+    let snapshot = echo.Catalog.publish(move draft)
+    for i in 0u64..46u64 { check_walk(snapshot, point(i)) }
+}
+
+test "stopping a snapshot walk succeeds without visiting the rest of the path or queue" {
+    let draft = echo.Catalog.new()
+    assert draft.add(point(0), .None).is_ok()
+    assert draft.add(point(1), .Some(point(0))).is_ok()
+    assert draft.add(point(2), .Some(point(0))).is_ok()
+    assert draft.add(point(3), .Some(point(1))).is_ok()
+    let snapshot = echo.Catalog.publish(move draft)
+    let path = Vec.new<echo.Ref>()
+    assert snapshot.visit_path(point(3), { key =>
+        path.push(key.clone())
+        if path.len() == 2 { .Stop } else { .Continue }
+    }).is_ok()
+    assert path.len() == 2 && path[0] == point(3) && path[1] == point(1)
+    let below = Vec.new<echo.Ref>()
+    assert snapshot.visit_descendants(point(0), { key, depth, is_leaf =>
+        below.push(key.clone())
+        assert depth == 1 && !is_leaf
+        .Stop
+    }).is_ok()
+    assert below.len() == 1 && below[0] == point(1)
+}
+
+test "invalid chains fail at the exact broken edge before either visitor can stop" {
+    let draft = echo.Catalog.new()
+    assert draft.add(point(0), .None).is_ok()
+    assert draft.add(point(1), .Some(point(99))).is_ok()
+    assert draft.add(point(2), .Some(echo.Ref { version: 2, ..point(0) })).is_ok()
+    assert draft.add(point(3), .Some(point(4))).is_ok()
+    assert draft.add(point(4), .Some(point(3))).is_ok()
+    for i in 1u64..5u64 {
+        assert draft.add(point(i + 4), .Some(point(i))).is_ok()
+        assert draft.add(point(i + 8), .Some(point(i + 4))).is_ok()
+    }
+    let snapshot = echo.Catalog.publish(move draft)
+    for i in 5u64..9u64 {
+        let target = point(i)
+        let .Err(expected) = snapshot.read().trace(target) else { assert false; return }
+        let .Err(path) = snapshot.visit_path(target, { _ => assert false; .Stop }) else { assert false; return }
+        let .Err(below) = snapshot.visit_descendants(target, { _, _, _ => assert false; .Stop }) else { assert false; return }
+        assert path.describe() == expected.describe()
+        assert below.describe() == expected.describe()
+    }
+}

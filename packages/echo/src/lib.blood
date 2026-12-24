@@ -61,8 +61,8 @@ pub struct Catalog {
     priv entries: Map<str, Contribution>
     priv incoming: Map<Ref, Vec<Ref>>
     priv origins: Map<str, Origin>
-    // Present only when all child lists are sorted and reachability was computed.
-    priv reachable: Option<Vec<bool>> = .None
+    // Empty in drafts. Published entries point into Snapshot.order; zero means disconnected.
+    priv child_starts: Vec<u64> = []
 }
 
 pub fn Catalog.new() -> Catalog {
@@ -73,6 +73,9 @@ pub fn Catalog.new() -> Catalog {
     }
 }
 
+// The offset table and the ID ordering are built and invalidated together.
+priv fn has_index(c: Catalog) -> bool { !c.child_starts.is_empty() }
+
 /// Add an independent declaration. Targets need not exist yet.
 pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), Issue> {
     if !key.valid() { return .Err(.Invalid(key.id.clone())) }
@@ -82,7 +85,7 @@ pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), 
     if c.entries.contains(key.id) {
         return .Err(.Duplicate(key.id.clone()))
     }
-    c.reachable = .None
+    c.child_starts.clear()
     // Index the complete target contract. A dangling link can become valid later,
     // but a same-name target of the wrong kind or version can never satisfy it.
     if target is .Some(parent) {
@@ -108,23 +111,29 @@ priv fn resolve_slot(c: Catalog, request: Ref) -> Result<u64, Issue> {
     .Ok(slot)
 }
 
-/// Verify the exact contract and its ancestors without producing a path. A
-/// published catalog checks the precomputed reachability bit on success.
-pub fn Catalog.require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
+// A published root is queued before any child, so a connected entry's
+// children always start after zero, even when its own range is empty.
+priv fn connected_slot(c: Catalog, target: Ref) -> Result<u64, Issue> {
     if !target.valid() { return .Err(.Invalid(target.id.clone())) }
-    let slot = resolve_slot(c, target)?
-    if c.reachable is .Some(connected) {
-        if connected[slot] { return .Ok(()) }
+    let start = resolve_slot(c, target)?
+    if has_index(c) {
+        if c.child_starts[start] != 0 { return .Ok(start) }
     } else {
+        let slot = start
         let entries = c.entries.values_view()
         for _ in 0..entries.len() {
-            let .Some(parent) = entries[slot].target else { return .Ok(()) }
+            let .Some(parent) = entries[slot].target else { return .Ok(start) }
             slot = resolve_slot(c, parent)?
         }
     }
-    // Disconnected publication or a cycle in a draft. Only pay to recover
-    // the exact failing edge on an error; never substitute a generic miss.
+    // Recover the original diagnostic, including the precise cycle entry.
     let _ = c.trace(target)?
+    .Ok(start)
+}
+
+/// Verify the exact contract and its ancestors without materializing a path.
+pub fn Catalog.require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
+    let _ = connected_slot(c, target)?
     .Ok(())
 }
 

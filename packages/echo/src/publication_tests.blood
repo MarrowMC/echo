@@ -44,3 +44,13 @@ test "published edges agree with a scan of mixed author declarations" (seed: u64
         for i in 0..children.len() { assert children[i].id == expected[i] }
     }
 }
+
+test "an entirely disconnected snapshot retains no traversal queue" {
+    let draft = Catalog.new()
+    for i in 0u64..1024u64 {
+        assert draft.add(node(i), .Some(node((i + 1) % 1024))).is_ok()
+    }
+    let snapshot = Catalog.publish(move draft)
+    assert snapshot.order.cap() == 0
+    assert snapshot.visit_path(node(17), { _ => assert false; .Stop }) is .Err(.Cycle("graph:point_17"))
+}

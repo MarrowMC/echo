@@ -53,6 +53,33 @@ assert selected.id == guide.id
 
 This continues the example above. Publication sorts siblings once and records which entries connect to a valid root. A successful named selection looks up the ID directly, then checks the parent and contract. The borrowed form does not copy the result. To keep an answer beyond the snapshot lifetime, use the original owned operations. Automatic selection still inspects the matching sibling group to detect ambiguity. Broken paths retain their precise diagnostics.
 
+### Visit links without building lists
+
+Use a [snapshot visitor](../packages/echo/src/snapshot.blood) to find a nearby definition, count matches or stop when a view is full. Both operations validate the entire requested path **before** calling your code. A broken path returns the same issue as `trace` and calls nothing. Return `.Continue` to keep reading or `.Stop` to finish successfully.
+
+- `visit_path(target, visit)` passes each key from the target through the root. Stop at the first match for the nearest definition.
+- `visit_descendants(target, visit)` passes the key, depth and leaf flag in the same order as `descendants`. It excludes the target. Direct children have depth 1. A valid leaf makes no calls.
+
+This continues the lamp example. The caller chooses what to keep, not Echo.
+
+```blood
+let leaves = 0u64
+assert snapshot.visit_descendants(lamp, { _, _, leaf =>
+    if leaf { leaves += 1 }
+    .Continue
+}).is_ok()
+assert leaves == 1
+
+let found = false
+assert snapshot.visit_path(guide, { key =>
+    found = key.kind == "minecraft:block"
+    if found { .Stop } else { .Continue }
+}).is_ok()
+assert found
+```
+
+Successful walks borrow keys and need no heap storage of their own. Clone a key inside the callback if you need to keep it. Callbacks, diagnostics and owned results can still allocate. The [field guide](../packages/guide/src/reader.blood) keeps page indices only. The [inspector](../examples/inspector/lib.blood) stops on the first excess leaf, before formatting any paths. See the [downstream tests](../examples/reader/traversal_tests.blood) for mixed publishers and early exits.
+
 ## Replace a catalog safely
 
 The [session API](../packages/echo/src/session.blood) keeps one published snapshot and its dependent state together. Use it for a live view, a set of watches or another consumer-defined value. Plain snapshots remain sufficient for static queries.
