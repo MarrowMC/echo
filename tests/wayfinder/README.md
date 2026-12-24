@@ -8,6 +8,8 @@ Run from the repository root with the [pinned SDK](../../README.md#versions-and-
 python3 scripts/verify_pack.py --case wayfinder --prepare --out dist/test-only
 ```
 
+To verify the seven regular cases and Wayfinder together, run `python3 scripts/verify_pack.py --include-wayfinder --prepare --out dist/all-cases`. The eight packs share one CLI build and one indexer build. Each consumer still runs its own release tests and lint. This flag cannot be combined with `--case`.
+
 For a disposable live world use the [live prerequisites](../../docs/field-guide.md#live-prerequisites), a new output path and omit `--prepare`. Only the driver teleports the player. The fixture reads the client camera, not an authoritative server pose.
 
 - `wayfinder.marker` exercises two publishers. The zero-radius offer must show its specific error and preserve the active destination. A valid selection must clear the warning even when the bearing does not change.

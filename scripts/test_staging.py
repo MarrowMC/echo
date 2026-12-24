@@ -1,7 +1,10 @@
 """Exercise both staging paths without invoking Blood, the SDK or the game."""
 
+from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -310,6 +313,45 @@ class StagingTests(unittest.TestCase):
                 with patch("verify_pack.ROOT", self.work):
                     verify_pack.check_consumer(runtime, staged)
                 self.assertEqual(run.call_args.args[0][-1], expected)
+
+    def test_combined_matrix_keeps_both_consumers_and_builds_the_indexer_once(self):
+        def verify(runtime, out, case, mode, indexer):
+            out.mkdir()
+            (out / "index.json").write_bytes(catalog())
+
+        for include in (False, True):
+            args = ["verify_pack.py", "--prepare"]
+            if include:
+                args.append("--include-wayfinder")
+            with (
+                self.subTest(include=include),
+                patch.dict(os.environ, {"MARROW_SDK": str(self.work)}),
+                patch.object(sys, "argv", args),
+                patch(
+                    "versions.load_runtime", return_value=nullcontext(None)
+                ) as runtime,
+                patch("verify_pack.check_consumer") as consumer,
+                patch("verify_pack.subprocess.run") as build,
+                patch("verify_pack.verify", side_effect=verify) as check,
+            ):
+                verify_pack.main()
+                runtime.assert_called_once()
+                build.assert_called_once()
+                self.assertIn("echo_index.main", build.call_args.args[0])
+                expected = [*verify_pack.CASES]
+                if include:
+                    expected.append("wayfinder")
+                self.assertEqual(
+                    [call.args[2] for call in check.call_args_list], expected
+                )
+                self.assertEqual(
+                    {call.args[4] for call in check.call_args_list},
+                    {build.call_args.args[0][-1]},
+                )
+                self.assertCountEqual(
+                    [call.args[1].name for call in consumer.call_args_list],
+                    ["inspector", "wayfinder"] if include else ["inspector"],
+                )
 
     def test_wayfinder_is_an_explicit_internal_case_only(self):
         self.assertNotIn("wayfinder", verify_pack.CASES)
