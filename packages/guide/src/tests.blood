@@ -255,7 +255,7 @@ test "a missing bookmarked page or frame never falls back to a relative" {
     assert reader.back() && !reader.can_back()
 }
 
-priv fn binding_cost(depth: u64) -> u64 {
+priv fn binding_cost(depth: u64) -> (u64, u64) {
     let draft = echo.Catalog.new()
     let parent = lamp()
     assert draft.add(parent, .None).is_ok()
@@ -270,14 +270,20 @@ priv fn binding_cost(depth: u64) -> u64 {
     let before = std.perf.heap_allocs()
     let result = Reader.new(move snapshot, move pages, "en_us")
     let cost = std.perf.heap_allocs() - before
-    assert result is .Ok(reader) && reader.count() == 1
-    cost
+    let .Ok(reader) = result else { assert false; return (0, 0) }
+    assert reader.count() == 1
+    let start = std.perf.heap_allocs()
+    assert reader.follow(step()) is .Ok(.Opened)
+    let link_cost = std.perf.heap_allocs() - start
+    assert reader.current() is .Some(page) && page.anchor == step()
+    (cost, link_cost)
 }
 
 test "binding a page does not allocate the full ancestry of a published contribution" {
-    let direct = binding_cost(0)
-    let nested = binding_cost(1000)
+    let (direct, direct_link) = binding_cost(0)
+    let (nested, nested_link) = binding_cost(1000)
     assert nested == direct
+    assert nested_link == direct_link
 }
 
 test "binding still reports the first disconnected parent instead of accepting a present anchor" {
