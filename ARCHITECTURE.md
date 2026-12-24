@@ -50,6 +50,8 @@ Echo owns how players arrange, read and interact with information. Marrow owns g
 
 **Implemented:** [panels](docs/library.md#place-a-panel), [typed signals and HUD profiles](docs/library.md#share-a-live-value) are pure Blood. The inspector and field guide share placement rules. In the guide, the editor and overlay share one dashboard; the overlay never owns input. Only the world-save entry point reads the saved checklist. A widget resolves against its exact publisher contract, not its position in the editor.
 
+**Block inspection:** The [optional client adapter](examples/fieldguide/inspection.blood) reads Marrow’s crosshair and one loaded state. Echo turns the registry name into the same public subject used by the reader. [Inspection providers](packages/echo/src/inspection.blood) are additive: they reuse the validation behind a single typed binding, but deliver every compatible direct offer in ID order. The field guide owns the text and layout; it never treats what a client sees as proof for a quest. No second mod or input binding is required.
+
 **Planned:** schema-driven settings and replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
 ### Responsibilities inside one project

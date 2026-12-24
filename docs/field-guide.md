@@ -12,7 +12,7 @@ Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned
 
 ## Player HUD
 
-Press **H** alone in the world, or choose **HUD** in the guide’s library when the header has room. The latter returns to the same search. Widgets start hidden. The game continues while editing.
+Press **H** alone in the world, or choose **HUD** in the guide’s library when the header has room. The latter returns to the same search. The ordinary meters start hidden. The optional Block info widget uses the pack’s default. The game continues while editing.
 
 1. Choose **Frame time** or **Timer** with a click or **Tab**. **Space** toggles visibility. The nine anchor cells and arrow keys position the widget. Use **−** and **+** (keyboard minus and equals) for 25-point steps from 75% to 200%.
 2. **R** resets just the selected widget to its author default. **Enter** or **Apply** accepts the draft. **Cancel**, the close button and **Esc** discard it. If the world refuses a save, the draft stays open.
@@ -21,6 +21,24 @@ Press **H** alone in the world, or choose **HUD** in the guide’s library when 
 **Frame time** is the rounded interval between consecutive HUD passes, not server tick time. The first interval and gaps longer than a second have no value. **Timer** shows minutes and seconds since this dashboard started sampling, not the age of the world. The timer itself is not saved.
 
 **Session only** keeps the layout across guide openings until the client unloads or its world or profile changes. **Local world** (`--world-save`) restores preferences in the same world and profile. This build also offers **Materials**: checked rows across all saved projects, not inventory quantities or pending edits. If the notebook cannot be read, the editor shows **Unavailable** and the overlay omits the reading. The HUD and notebook use separate keys.
+
+## Block inspection
+
+A pack can enable a small read-only card like [Waila](https://www.curseforge.com/minecraft/mc-mods/waila). Aim at a block to see its name and registry ID, such as `minecraft:redstone_lamp`. A pack can add a live reading or a tip. Point at stone instead and the lamp’s lines disappear. Look into the sky, at an entity or into an unavailable section and there is no card. The title is derived from the registry path, not a translation or verified publisher name.
+
+- **Player:** In the HUD editor, select **Block info** to hide, move, scale or reset it. The card never captures input. If you open the guide while a cataloged block is displayed, **About: Redstone Lamp** (for example) follows that exact subject. One page opens directly; several offer a choice. Nothing opens automatically.
+- **Pack maker:** Add `--inspect` to the [guide build](../README.md#try-the-field-guide). The example [book settings](../examples/fieldguide/assets/fieldguide/book.json) choose the initial widget and `max_details` (zero for identity only). Player overrides take precedence. The display only draws whole detail lines that fit. No new shortcut is installed.
+- **Mod developer:** [Publish a note or a state property](library.md#add-block-information), or use your own linked Blood provider. No Waila jar, recipe browser or world modification is involved.
+
+For a native pack outside the verifier, select [the inspection entry](../examples/fieldguide/inspection_entry.blood) instead of the session entry in [the package](../examples/fieldguide/package.blood) and add `.WorldRead` to the client manifest. For both abilities, select [the saved inspection entry](../examples/fieldguide/inspect_saved_entry.blood) and also grant `.Save`. Exactly one HUD entry should be loaded. A data file cannot grant permissions.
+
+With the [live prerequisites](#live-prerequisites), this command uses a disposable world:
+
+```sh
+python3 scripts/verify_guide.py --inspect --extended --world-save --out dist/live-inspection
+```
+
+The driver, not the mod, places the lamp, changes its power source and replaces it with stone. It checks the lamp’s observed `lit` property, the extra author’s tip, the guide link, hiding, placement, target loss and the saved scale after a restart. This does not establish server-side power, inventory contents or quest credit.
 
 ## Local projects
 
@@ -140,4 +158,4 @@ The [stable verification commands](../README.md#run-the-minecraft-proof) check t
 - A separate three-launch test on the [earlier development host](https://github.com/MarrowMC/marrow/commit/7a1e8ba35bc98f80e6fbe950fff0c9be04d7d865) used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
 - The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, held inputs and narrow text. A separate desktop-input run on that earlier host checked G, Tab, typing `tide`, Enter and Escape. Unlike injected widget clicks, this exercise requires the host to translate SDL input and start native text entry on focus.
 - **Earlier host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.
-- The shortcut is not a crosshair inspection. The demonstration draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).
+- Quick links are authored references. Only the opt-in inspection adapter reads the actual crosshair. The lesson draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).

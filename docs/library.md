@@ -190,6 +190,46 @@ Instead of `add_payload`, a publisher can put the same contribution in `yard/gau
 - **Run:** The binding owns its key, target and validated definition. Evaluation and presentation take no asset callbacks. The consumer supplies the sample, decides whether to use the result and renders the view. A decision is not proof of an authoritative event.
 - **Reload:** Build a replacement before dropping the working binding. An owned binding does not automatically follow a changed catalog. For asynchronous work, use `Catalog.prepare` and [session revisions](#replace-a-catalog-safely) as in the [kiln alarm tests](../examples/reader/extension_tests.blood). A stored binding alone does not protect a queued task from stale delivery.
 
+## Add block information
+
+[Block info](field-guide.md#block-inspection) displays a registry identity even without an article. To add a line, declare the subject in your catalog and add a normal contribution in your publisher’s folder. Here is the complete [meter example](../tests/addons/meter/lamps.json):
+
+```json
+[
+  {
+    "key": {"id":"meter:light", "kind":"echo:block_detail", "version":1},
+    "target": {"id":"minecraft:redstone_lamp", "kind":"minecraft:block", "version":1},
+    "payload": {"label":"Light", "property":"lit", "values":{"false":"Off", "true":"On"}}
+  }
+]
+```
+
+The label belongs to the author. Choose exactly one of `property` (an observed state property) and `text` (a static note, as in [Keeper](../tests/addons/keeper/notes.json)). An optional `values` map on a property translates exact values. Unknown properties and unmapped values contribute nothing; `false` and `0` are real observations. Labels, notes and translated values must be nonblank, single-line text of at most 128 UTF-8 bytes. The indexer rejects invalid matching declarations before writing either output, with the publisher and entry number.
+
+The same public operations work in a standalone Blood consumer:
+
+```blood
+let .Some(state) = echo.BlockState.parse("minecraft:redstone_lamp[lit=false]") else { assert false; return }
+let catalog = echo.Catalog.new()
+assert catalog.add(state.subject(), .None).is_ok()
+let key = echo.Ref { id: "port:light", kind: "echo:block_detail", version: 1 }
+let rule = echo.BlockDetail { label: "Lit", property: .Some("lit") }
+assert catalog.add_payload(key, state.subject(), rule).is_ok()
+let snapshot = echo.Catalog.publish(move catalog)
+let .Ok(details) = snapshot.block_details() else { assert false; return }
+let rows = 0u64
+details.visit(state, { source, label, value =>
+    assert source == key && label == "Lit" && value == "false"
+    rows += 1
+    .Continue
+})
+assert rows == 1
+```
+
+- **Load once:** [`Snapshot.block_details()`](../packages/echo/src/inspection.blood) validates compatible providers and returns an owned index. Build a replacement before discarding a working index. Only directly attached contributions to the exact connected `minecraft:block` version 1 subject apply. No loose name matching.
+- **On target change:** resolve the complete registry name with Marrow and parse it with `BlockState.parse`. Use `subject()` for the guide and `property(name)` for raw readings. A numeric state ID is a local cache key, never a bookmark. The [client](../examples/fieldguide/inspection.blood) rechecks the aimed cell and drops the card on a miss or unknown state.
+- **Other kinds of information:** `snapshot.inspectors<T, I, D, V>()` uses the same [extension contract](#define-an-extension) as `bind`. Instead of choosing one winner, `visit(subject, current_input, emit)` evaluates all exact providers in public-ID order, stopping at `.Stop`. See the [two independent kiln providers](../examples/reader/inspection_tests.blood). A machine display should pass a fresh sample when its readings change, even if the block stays the same. The sample guide reads block states only. Data does not install code, grant permissions or expose another mod’s private state.
+
 ## Place a panel
 
 Use [`Panel.place`](../packages/echo/src/layout.blood) with a logical viewport, not framebuffer pixels. For example, center a status panel above a reserved 48-pixel strip. The caller supplies the reservation; Echo does not assume a particular hotbar or GUI scale.

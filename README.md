@@ -38,6 +38,7 @@ Use the [pinned SDK](#run-the-minecraft-proof) and a fresh output directory for 
 ```sh
 python3 scripts/verify_guide.py --pack-only --out dist/guide-test
 python3 scripts/verify_guide.py --extended --pack-only --out dist/guide-extended
+python3 scripts/verify_guide.py --inspect --extended --prepare --out dist/guide-inspection
 python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner
 ```
 
@@ -47,7 +48,9 @@ With the [live prerequisites](docs/field-guide.md#live-prerequisites), press **G
 
 **Build a HUD:** press **H** in the world or choose **HUD** in the library. Show a widget, change its anchor and size, then **Apply**. The [layout editor](docs/field-guide.md#player-hud) and passive overlay share the same readings. With `--world-save`, enable **Materials** to see your saved checkmarks while building.
 
-The default notebook lasts until you close the guide. For [local world saves](docs/field-guide.md#local-projects), build with `--world-save`. Only this opt-in build requests `Save`. Neither build requests `WorldWrite`.
+**Look at a block:** add `--inspect` for [Block info](docs/field-guide.md#block-inspection). The guide shows a small card while you aim. Open the guide and select **About** to follow that block to its lessons. [Pack authors](docs/library.md#add-block-information) can supply extra lines without changing the block or writing a renderer.
+
+The default notebook lasts until you close the guide. `--inspect` grants the example `WorldRead`; `--world-save` independently grants `Save` for [local persistence](docs/field-guide.md#local-projects). Neither grants `WorldWrite`. The Echo library requests no game permissions.
 
 These are authored diagrams, not world reads. The [controls](docs/field-guide.md#controls) belong to the example client, not the Echo library.
 
