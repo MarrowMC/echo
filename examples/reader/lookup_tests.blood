@@ -1,0 +1,48 @@
+namespace reader
+
+priv fn make_ref(id: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: "addon:public_annotation_contract", version: 1 }
+}
+
+test "an explicit choice must directly attach to the specified typed parent" {
+    let c = echo.Catalog.new()
+    let a = make_ref("guide:first")
+    let b = make_ref("guide:second")
+    let child = make_ref("addon:caption")
+    let nested = make_ref("addon:caption#timing")
+    let choice: Option<str> = .Some(child.id.clone())
+    assert c.add(a, .None).is_ok()
+    assert c.add(b, .None).is_ok()
+    assert c.add(child, .Some(a.clone())).is_ok()
+    assert c.add(nested, .Some(child.clone())).is_ok()
+    assert c.select(b, child.kind, 1, choice) is .Err(.Unavailable { .. })
+    assert c.select(a, "addon:other", 1, choice) is .Err(.Unavailable { .. })
+    assert c.select(a, child.kind, 2, choice) is .Err(.Unavailable { .. })
+    assert c.select(a, child.kind, 1, .Some(nested.id.clone())) is .Err(.Unavailable { .. })
+    assert c.select(a, a.kind, 1, .Some(b.id.clone())) is .Err(.Unavailable { .. })
+    let bad_parent = echo.Ref { version: 2, ..a.clone() }
+    let stale = make_ref("addon:stale")
+    assert c.add(stale, .Some(bad_parent.clone())).is_ok()
+    assert c.select(a, stale.kind, 1, .Some(stale.id.clone())) is .Err(.Unavailable { .. })
+    assert c.select(bad_parent, child.kind, 1, choice) is .Err(.Incompatible { .. })
+    let .Ok(result) = c.select(a, child.kind, 1, .None) else { assert false; return }
+    assert result == child
+}
+
+test "choosing one of 1000 contributions costs no more allocations than returning that one reference" {
+    let c = echo.Catalog.new()
+    let parent = make_ref("guide:the_public_subject_of_many_addons")
+    let first = make_ref("addon:public_annotation_number_1")
+    let choice: Option<str> = .Some(first.id.clone())
+    assert c.add(parent, .None).is_ok()
+    for i in 1u64..=1000u64 {
+        let key = make_ref("addon:public_annotation_number_$i")
+        assert c.add(key, .Some(parent.clone())).is_ok()
+    }
+    let before = std.perf.heap_allocs()
+    let actual = c.select(parent, first.kind, first.version, choice)
+    let cost = std.perf.heap_allocs() - before
+    assert actual is .Ok(chosen) && chosen == first
+    // An owned Ref has two potentially heap-backed strings: ID and kind.
+    assert cost <= 2
+}

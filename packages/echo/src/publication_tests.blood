@@ -1,0 +1,46 @@
+namespace echo
+
+priv fn node(i: u64) -> Ref {
+    Ref { id: "graph:point_$i", kind: "test:point", version: 1 }
+}
+
+// Compare the published index to a scan of the declarations, not to the
+// draft's own reverse index. Include cycles, dangling links and wrong versions.
+test "published edges agree with a scan of mixed author declarations" (seed: u64) {
+    let draft = Catalog.new()
+    let edges = Vec.new<Contribution>()
+    let random = seed
+    for i in 0u64..64u64 {
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let pick = random >> 32u32
+        let target: Option<Ref> = match pick % 10 {
+            0 | 1 => .None,
+            2 => .Some(node(99)),
+            3 => .Some(Ref { version: 2, ..node(pick % 64) }),
+            4 => .Some(node(i)),
+            _ => .Some(node(pick % 64)),
+        }
+        let key = node(i)
+        assert draft.add(key, target).is_ok()
+        edges.push(Contribution { key: move key, target: move target })
+    }
+    let published = Catalog.publish(move draft)
+    for subject in edges {
+        let actual = published.discover_view(subject.key)
+        if published.read().trace(subject.key) is .Err(error) {
+            let .Err(got) = actual else { assert false; return }
+            assert got.describe() == error.describe()
+            continue
+        }
+        let .Ok(children) = actual else { assert false; return }
+        let expected = Vec.new<str>()
+        for edge in edges {
+            if edge.target is .Some(parent) && parent == subject.key {
+                expected.push(edge.key.id.clone())
+            }
+        }
+        expected.sort()
+        assert children.len() == expected.len()
+        for i in 0..children.len() { assert children[i].id == expected[i] }
+    }
+}

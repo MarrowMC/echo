@@ -1,0 +1,26 @@
+[
+  {
+    "key": {
+      "id": "keeper:circuit",
+      "kind": "keeper:note",
+      "version": 1
+    },
+    "target": {
+      "id": "minecraft:redstone_lamp",
+      "kind": "minecraft:block",
+      "version": 1
+    }
+  },
+  {
+    "key": {
+      "id": "keeper:marker",
+      "kind": "keeper:note",
+      "version": 1
+    },
+    "target": {
+      "id": "voyage:channel#jetty",
+      "kind": "voyage:waypoint",
+      "version": 1
+    }
+  }
+]

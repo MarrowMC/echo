@@ -1,0 +1,28 @@
+# Echo catalog measurements
+
+### 2026-12-23 - select by identity and publish read-only indexes - kept for allocation behavior
+
+**Target:** [Catalog.select_view](../packages/echo/src/discovery.blood) and [Snapshot.discover_view](../packages/echo/src/snapshot.blood). A named lookup previously built the ancestry trace, cloned all sibling references and sorted them, even though it returned only one. The design goal was to make successful named reads independent of sibling count, without weakening contract or parent checks.
+
+**Measured:** Blood 0.0.19 (834b4810), optimized native build, Linux ARM64, pinned to CPUs 15–19 on this host. Counters are per operation, not bytes retained. The inputs are synthetic: one public subject, long names registered in descending order, and a pre-existing choice naming one of them. Inputs, setup and publication are outside the timed lookup loop. Results were checked by value on every iteration.
+
+| Direct children | Previous preview: allocations / bytes | Current owned result: allocations / bytes |
+| ---: | ---: | ---: |
+| 1 | 9 / 856 | 1 / 64 |
+| 64 | 72 / 8,928 | 1 / 64 |
+| 1,000 | 1,008 / 120,736 | 1 / 64 |
+
+The comparison used the same consumer with the old and new packages in both run orders. With 1,000 short IDs the old result was 8 allocations / 64,680 bytes and the new result was zero. Output length matters: the owned API may copy both ID and kind. The [regression test](../examples/reader/lookup_tests.blood) deliberately uses two long strings.
+
+**Trade-off:** the borrowed named selection and the borrowed 1,000-element sibling list both measured zero allocations after publication. Building the 1,000-entry example, publishing it and reading its first list allocated 711,861 bytes cumulatively. A caller requesting an *owned* list of the 1,000 long names still allocated 120,008 bytes. Implicit provider selection must still inspect candidates, and reporting conflicts, invalid paths and full traces can allocate.
+
+**Reproduce on this revision:**
+
+```sh
+blood --json bench --samples 15 --warmup-ms 100 --min-ms 100 benchmarks
+blood test --release -k "published edges agree" --seeds 64
+```
+
+Read `allocs_per_iter` and `heap_bytes_per_iter`. The [workloads](../benchmarks/catalog.blood) include the one-time build separately. See the [snapshot checks](../examples/reader/snapshot_tests.blood) for the read contract after a deep chain and after republishing. A separate run selected 10,000 permuted IDs and checked each returned reference.
+
+**Timing still open.** The paired timing tool declined the original-against-itself control because of other work on the machine. No speedup, tail-latency, resident-memory or FPS claim follows from these numbers. Retry elapsed-time comparisons on a quiet machine with matched workloads, including pack load and the actual consuming game path.

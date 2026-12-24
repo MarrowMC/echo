@@ -1,0 +1,16 @@
+namespace research
+
+test "a new voyage at the same stop has separate continuity" {
+    let .Ok(rows) = evaluate("""
+    {"minimum_knots":7, "ticks":2, "samples":[
+        {"tick":50,"leg":{"route":"west","stop":1},"knots":8},
+        {"tick":51,"leg":{"route":"east","stop":1},"knots":9},
+        {"tick":51,"leg":{"route":"east","stop":1},"knots":9},
+        {"tick":52,"leg":{"route":"east","stop":1},"knots":7}]}
+    """) else { assert false; return }
+    assert rows.len() == 4
+    assert rows[1].contains("1/2 ticks: restarted for a different subject")
+    assert rows[2].contains("ignored")
+    assert rows[3].contains("2/2 ticks: met")
+    assert evaluate("{\"minimum_knots\":7,\"ticks\":0,\"samples\":[]}").is_err()
+}

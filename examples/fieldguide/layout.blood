@@ -1,0 +1,174 @@
+namespace fieldguide
+
+priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.UiV2 } {
+    let nav = if w < 350.0f32 { 111.0f32 } else { 137.0f32 }
+    let query = desk.reader.query().to_owned()
+    let count = desk.reader.count()
+    let cursor = desk.reader.selected()
+    let choice: Action = .Idle
+    bevel(x, y, nav, h, 0x1D2B35FFu32, EDGE, 0x405661FFu32)
+    let field = marrow.rect(x + 6.0f32, y + 7.0f32, nav - 34.0f32, 18.0f32)
+    let search = marrow.UiV2.text_edit("search", query, "Search...", 80, field, 0)
+    if button("clear", "x", x + nav - 24.0f32, y + 6.0f32, 18.0f32, false) {
+        choice = .Search("")
+    } else if search.changed {
+        if search.submitted || desk.submit {
+            choice = .SearchAndOpen(move search.value)
+        } else {
+            choice = .Search(move search.value)
+        }
+    } else if count > 0 && (search.submitted || desk.submit) {
+        choice = .Open(cursor)
+    }
+    let top = y + 49.0f32
+    let links = y + h - 65.0f32
+    let visible = std.num.max(1u64, std.f32.floor((links - top) / 27.0f32).to_u64())
+    let start = (cursor / visible) * visible
+    let plural = if count == 1 { "result" } else { "results" }
+    label("count", "$count $plural", x + 9.0f32, y + 35.0f32, MUTED)
+    if start > 0 {
+        if button("prior_list", "<", x + nav - 45.0f32, y + 27.0f32, 17.0f32, false) {
+            choice = .Highlight(start - visible)
+        }
+    }
+    if start + visible < count {
+        if button("next_list", ">", x + nav - 24.0f32, y + 27.0f32, 17.0f32, false) {
+            choice = .Highlight(start + visible)
+        }
+    }
+    for i in start..std.num.min(start + visible, count) {
+        let .Some(entry) = desk.reader.result(i) else { break }
+        let ry = top + (i - start).to_f32() * 27.0f32
+        let id = "result.$i"
+        let bounds = marrow.rect(x + 4.0f32, ry, nav - 8.0f32, 25.0f32)
+        let hit = marrow.UiV2.sense(id, .Button, entry.title, bounds)
+        let selected = i == cursor
+        if selected || hit.hovered {
+            fill(bounds.x, ry, bounds.w, bounds.h, if hit.hovered { 0x3A555FFFu32 } else { 0x284944FFu32 })
+            fill(bounds.x, ry, 2.0f32, bounds.h, MINT)
+        }
+        marrow.UiV2.push_clip(bounds)
+        label("${id}.title", entry.title, x + 10.0f32, ry + 3.0f32, if selected { MINT } else { INK })
+        let detail = if entry.frames.is_empty() { "Article" } else { "${entry.frames.len()} steps" }
+        label("${id}.type", detail, x + 10.0f32, ry + 14.0f32, MUTED)
+        marrow.UiV2.pop_clip()
+        if hit.clicked { choice = .Open(i) }
+    }
+    if !desk.book.shortcuts.is_empty() { label("links", "Quick links", x + 9.0f32, links, GOLD) }
+    for i in 0..desk.book.shortcuts.len() {
+        if button("shortcut.$i", desk.book.shortcuts[i].label, x + 7.0f32, links + 13.0f32 + i.to_f32() * 24.0f32, nav - 14.0f32, false) {
+            choice = .Shortcut(i)
+        }
+    }
+    let px = x + nav + 12.0f32
+    let pw = w - nav - 16.0f32
+    if !desk.message.is_empty() {
+        lines(mut desk.paragraph, "message", desk.message, px, y + 18.0f32, pw, h - 26.0f32, GOLD)
+    } else if desk.reader.result(cursor) is .Some(page) {
+        clipped("preview", page.title, px, y + 8.0f32, pw, GOLD)
+        let show_picture = !page.frames.is_empty() && (h >= 192.0f32 || pw >= 204.0f32)
+        if show_picture {
+            picture(desk.art, page.frames[0].visual, px, y + 24.0f32, pw)
+        }
+        let py = if show_picture { y + 115.0f32 } else { y + 30.0f32 }
+        lines(mut desk.paragraph, "summary", page.summary, px, py, pw, y + h - 28.0f32 - py, INK)
+        let open = if page.frames.is_empty() { "Read article" } else { "Open lesson" }
+        if button("open", open, px, y + h - 23.0f32, pw, true) { choice = .Open(cursor) }
+    } else {
+        label("empty", "No lessons found", px, y + 18.0f32, GOLD)
+        lines(mut desk.paragraph, "advice", "Try a different term or clear the search.", px, y + 38.0f32, pw, h - 66.0f32, MUTED)
+    }
+    choice
+}
+
+priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.UiV2 } {
+    let .Some(page) = desk.reader.current() else { return .Idle }
+    let action: Action = .Idle
+    let right = x + w - 6.0f32
+    let anchor_w = std.num.min(width(page.anchor.id) + 1.0f32, w * 0.45f32)
+    clipped("heading", page.title, x + 6.0f32, y + 5.0f32, w - anchor_w - 20.0f32, GOLD)
+    clipped("anchor", page.anchor.id, right - anchor_w, y + 5.0f32, anchor_w, MUTED)
+    if button("back", "< Back", x + 5.0f32, y + h - 23.0f32, 50.0f32, false) {
+        action = .Back
+    }
+    let .Some(frame) = desk.reader.frame() else {
+        fill(x + 6.0f32, y + 26.0f32, 2.0f32, 58.0f32, MINT)
+        lines(mut desk.paragraph, "article", page.summary, x + 16.0f32, y + 27.0f32, w - 30.0f32, h - 56.0f32, INK)
+        return action
+    }
+    let position = desk.reader.position()
+    let frames = page.frames.len()
+    let strip = w - 12.0f32
+    picture(desk.art, frame.visual, x + 6.0f32, y + 21.0f32, strip)
+    let progress = y + 109.0f32
+    let done = std.f32.floor(strip * (position + 1).to_f32() / frames.to_f32())
+    fill(x + 6.0f32, progress, strip, 3.0f32, EDGE)
+    fill(x + 6.0f32, progress, done, 3.0f32, MINT)
+    label("step", "Step ${position + 1} / $frames", x + 6.0f32, progress + 9.0f32, MINT)
+    lines(mut desk.paragraph, "caption", desk.reader.caption(), x + 6.0f32, progress + 23.0f32, strip, h - 158.0f32, INK)
+    let by = y + h - 23.0f32
+    let group_w = std.f32.floor((w - 80.0f32) / 4.0f32)
+    let sx = right - group_w * 4.0f32 - 12.0f32
+    let dx = group_w + 4.0f32
+    if position > 0 {
+        if button("previous", "Prev", sx, by, group_w, false) { action = .Previous }
+    } else { centered("prev_disabled", "Prev", sx, by + 6.0f32, group_w, MUTED) }
+    let toggle = if desk.reader.playing() { "Pause" } else { "Play" }
+    if button("play", toggle, sx + dx, by, group_w, true) { action = .Toggle }
+    if position + 1 < frames {
+        if button("next", "Next", sx + 2.0f32 * dx, by, group_w, false) { action = .Next }
+    } else { centered("next_disabled", "Next", sx + 2.0f32 * dx, by + 6.0f32, group_w, MUTED) }
+    if button("replay", "Replay", sx + 3.0f32 * dx, by, group_w, false) { action = .Replay }
+    action
+}
+
+priv fn render(mut desk: Desk) -> Action needs { marrow.UiV2 } {
+    let (sw, sh) = marrow.UiV2.viewport()
+    if sw < 292.0f32 || sh < 228.0f32 {
+        label("small", "Reduce GUI scale to read Echo", 8.0f32, 45.0f32, GOLD)
+        if button("close", "Close", 8.0f32, 61.0f32, 60.0f32, false) { return .Close }
+        return .Idle
+    }
+    let w = std.num.min(sw - 12.0f32, 396.0f32)
+    let h = std.num.min(sh - 10.0f32, 248.0f32)
+    let x = std.f32.floor((sw - w) / 2.0f32)
+    let y = std.f32.floor((sh - h) / 2.0f32)
+    fill(0.0f32, 0.0f32, sw, sh, 0x0C122093u32)
+    fill(x + 2.0f32, y + 3.0f32, w, h, 0x0E1827A8u32)
+    fill(x, y, w, h, EDGE)
+    bevel(x + 1.0f32, y + 1.0f32, w - 2.0f32, h - 2.0f32, SLATE, 0x617483FFu32, 0x1B2832FFu32)
+    fill(x + 3.0f32, y + 3.0f32, w - 6.0f32, 29.0f32, 0x1C2A34FFu32)
+    book_icon(x + 11.0f32, y + 11.0f32)
+    label("brand", "ECHO", x + 36.0f32, y + 13.0f32, MINT)
+    fill(x + 68.0f32, y + 10.0f32, 1.0f32, 14.0f32, 0x4A606CFFu32)
+    let chooser = desk.reader.current().is_none() && desk.reader.can_back()
+    let heading = if chooser { "Related pages" } else { "Field guide" }
+    label("title", heading, x + 77.0f32, y + 13.0f32, INK)
+    if button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false) { return .Close }
+    if sh >= h + 45.0f32 {
+        let hint = if desk.reader.frame().is_some() {
+            "Left / Right: Step    Space: Play    R: Replay    Backspace: Back    Esc: Close"
+        } else if desk.reader.current().is_some() {
+            "Backspace: Back    Esc: Close"
+        } else if desk.reader.can_back() {
+            "Arrows: Select    Enter: Open    Backspace: Back    Esc: Close"
+        } else {
+            "Tab: Search    Arrows: Select    Enter: Open    F7: Language    Esc: Close"
+        }
+        if width(hint) < sw - 10.0f32 { centered("keys", hint, x, y + h + 9.0f32, w, INK) }
+    }
+    if desk.reader.current() is .Some(page) {
+        if page.locale != desk.book.locales[desk.language] {
+            clipped("language_note", "Showing ${page.locale}", x + w - 128.0f32, y + 13.0f32, 94.0f32, MUTED)
+        }
+        return lesson(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32)
+    }
+    if desk.reader.can_back() {
+        if button("topic_back", "< Back", x + w - 139.0f32, y + 7.0f32, 50.0f32, false) { return .Back }
+    }
+    let language = desk.book.locales[desk.language]
+    if button("language", language, x + w - 84.0f32, y + 7.0f32, 52.0f32, false) {
+        return .Language
+    }
+    library(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32)
+}

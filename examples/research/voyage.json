@@ -1,0 +1,13 @@
+{
+  "minimum_knots": 12,
+  "ticks": 3,
+  "samples": [
+    {"tick": 1, "leg": {"route": "voyage:channel", "stop": 1}, "knots": 12},
+    {"tick": 2, "leg": {"route": "voyage:channel", "stop": 1}, "knots": 13},
+    {"tick": 3, "leg": {"route": "voyage:channel", "stop": 2}, "knots": 15},
+    {"tick": 4, "leg": {"route": "voyage:channel", "stop": 2}, "knots": null},
+    {"tick": 5, "leg": {"route": "voyage:channel", "stop": 2}, "knots": 14},
+    {"tick": 6, "leg": {"route": "voyage:channel", "stop": 2}, "knots": 14},
+    {"tick": 7, "leg": {"route": "voyage:channel", "stop": 2}, "knots": 12}
+  ]
+}

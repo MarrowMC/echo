@@ -1,0 +1,23 @@
+{
+  "anchor": {
+    "id": "voyage:channel#jetty",
+    "kind": "voyage:waypoint",
+    "version": 1
+  },
+  "frames": [],
+  "editions": [
+    {
+      "locale": "en_us",
+      "title": "Channel crossing",
+      "summary": "Keep the harbor light on your left when sailing out. On your return, follow the marker on the right to reach the jetty.",
+      "keywords": [
+        "boat",
+        "sailing",
+        "route",
+        "jetty",
+        "tide"
+      ],
+      "captions": {}
+    }
+  ]
+}

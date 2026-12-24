@@ -1,0 +1,81 @@
+namespace benchmarks
+
+// Keep these names longer than Blood's inline strings so copies are observable.
+priv fn note(n: u64) -> echo.Ref {
+    echo.Ref { id: "notes:public_waypoint_record_$n", kind: "map:annotation", version: 1 }
+}
+
+priv fn route() -> echo.Ref {
+    echo.Ref { id: "voyage:channel", kind: "voyage:route", version: 1 }
+}
+
+priv fn catalog(width: u64) -> echo.Catalog {
+    let parent = route()
+    let c = echo.Catalog.new()
+    assert c.add(parent, .None).is_ok()
+    for i in 0..width {
+        let entry = note(100000 + width - i)
+        assert c.add(entry, .Some(parent.clone())).is_ok()
+    }
+    c
+}
+
+priv fn select_named(mut b: std.perf.Bencher, width: u64) -> u64 {
+    let c = catalog(width)
+    let parent = route()
+    let first = note(100001)
+    let choice = Option.Some(first.id.clone())
+    let count: u64 = 0
+    while b.step() {
+        let .Ok(item) = c.select(parent, first.kind, 1, choice) else { assert false; break }
+        assert item == first
+        count += item.version.to_u64()
+    }
+    count
+}
+
+pub fn bench_select_one(mut b: std.perf.Bencher) -> u64 { select_named(mut b, 1) }
+pub fn bench_select_64(mut b: std.perf.Bencher) -> u64 { select_named(mut b, 64) }
+pub fn bench_select_1000(mut b: std.perf.Bencher) -> u64 { select_named(mut b, 1000) }
+
+pub fn bench_select_view_1000(mut b: std.perf.Bencher) -> u64 {
+    let snapshot = echo.Catalog.publish(catalog(1000))
+    let reader = snapshot.read()
+    let parent = route()
+    let first = note(100001)
+    let choice = Option.Some(first.id.clone())
+    let count: u64 = 0
+    while b.step() {
+        let .Ok(item) = reader.select_view(parent, first.kind, 1, choice) else { assert false; break }
+        assert item.id == first.id
+        count += item.version.to_u64()
+    }
+    count
+}
+
+pub fn bench_discover_view_1000(mut b: std.perf.Bencher) -> u64 {
+    let snapshot = echo.Catalog.publish(catalog(1000))
+    let parent = route()
+    let first = note(100001)
+    let last = note(101000)
+    let count: u64 = 0
+    while b.step() {
+        let .Ok(items) = snapshot.discover_view(parent) else { assert false; break }
+        assert items.len() == 1000 && items[0] == first && items[999] == last
+        count += items.len()
+    }
+    count
+}
+
+// Keep one-time publication visible separately from steady-state reads.
+pub fn bench_publish_1000(mut b: std.perf.Bencher) -> u64 {
+    let parent = route()
+    let count: u64 = 0
+    while b.step() {
+        let snapshot = echo.Catalog.publish(catalog(1000))
+        let .Ok(items) = snapshot.discover_view(parent) else { assert false; break }
+        assert items.len() == 1000
+        count += items.len()
+    }
+    count
+}

@@ -1,0 +1,21 @@
+{
+  "anchor": {
+    "id": "keeper:marker",
+    "kind": "keeper:note",
+    "version": 1
+  },
+  "frames": [],
+  "editions": [
+    {
+      "locale": "en_us",
+      "title": "Mark the jetty",
+      "summary": "Place the light high enough to see from the water. Leave room for a boat on either side of the landing.",
+      "keywords": [
+        "pier",
+        "night",
+        "landing"
+      ],
+      "captions": {}
+    }
+  ]
+}

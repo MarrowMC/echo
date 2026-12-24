@@ -1,0 +1,6 @@
+Package {
+    name: "research"
+    entry: "research.main"
+    caps: [.Stdio, .Env, .Fs]
+    deps: [Dep { name: "echo", caps: [] }]
+}

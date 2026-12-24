@@ -1,0 +1,93 @@
+namespace station
+
+// One per-world owner. Keep a missing or malformed target as an explicit
+// disabled state instead of rereading a bad pack asset every tick.
+priv enum Slot {
+    Disabled
+    Ready { probe: Probe }
+}
+
+priv fn install_probe() -> u64 needs { marrow.Core, marrow.Assets } {
+    let slot: Slot = match open_probe() {
+        .Some(probe) => .Ready(move probe),
+        .None => .Disabled,
+    }
+    let .Ok(handle) = std.hot.try_box_new_shared<Slot>(move slot) else { return 0 }
+    marrow.Core.state_handle_set(handle)
+    if marrow.Core.state_handle_get() != handle {
+        let _ = std.hot.try_box_drop<Slot>(handle)
+        return 0
+    }
+    handle
+}
+
+// Return false only for a disabled station. A busy or retired handle has no
+// reading to display; a later server tick will recover an invalid handle.
+priv fn with_probe(handle: u64, visit: (mut Probe) -> ()) -> bool from { visit } needs { marrow.Core } {
+    if handle == 0 { return true }
+    let current = match std.hot.try_box_claim<Slot>(handle) {
+        .Claimed { value } => move value,
+        .Invalid => {
+            if marrow.Core.state_handle_get() == handle { marrow.Core.state_handle_set(0) }
+            return true
+        },
+        .Busy => return true,
+    }
+    let ready = current is .Ready(_)
+    let next: Slot = match move current {
+        .Disabled => .Disabled,
+        .Ready(probe) => {
+            visit(mut probe)
+            .Ready(move probe)
+        },
+    }
+    let _ = std.hot.try_box_put<Slot>(handle, move next)
+    ready
+}
+
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.Assets } {
+    let handle = marrow.Core.state_handle_get()
+    if handle == 0 { handle = install_probe() }
+    let _ = with_probe(handle, server_step)
+}
+
+priv fn chunk_event(kind: ChunkEvent) needs { marrow.Core } {
+    let event = marrow.Core.event_context()
+    if event.hook_id == 0 { return }
+    let _ = with_probe(marrow.Core.state_handle_get(), { mut probe =>
+        if event.dim == probe.site.dimension && event.cx == chunk_of(probe.site.x)
+            && event.cz == chunk_of(probe.site.z) {
+            probe.last_event = kind
+        }
+    })
+}
+
+pub fn on_chunk_load() needs { marrow.Core } { chunk_event(.Loaded) }
+pub fn on_chunk_unload() needs { marrow.Core } { chunk_event(.Unloaded) }
+
+/// Only a request ID crosses this boundary. It is neither a sample nor a clock.
+pub fn on_config_reload() needs { marrow.Core } {
+    let request: Option<u64> = try std.num.parse_u64(marrow.Core.cfg_get_str("station.request", ""))
+    let .Some(number) = request else { return }
+    let _ = with_probe(marrow.Core.state_handle_get(), { mut probe => probe.pending = .Some(number) })
+}
+
+pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2 } {
+    let ready = with_probe(marrow.Core.state_handle_get(), { mut probe =>
+        if probe.report is .Some(lines) { draw(lines) }
+    })
+    if !ready {
+        marrow.UiV2.glyph_run("station_error", "Echo: cannot read station:target.json", 16.0f32, 37.0f32, 0, 1.0f32, 0xFFBE75FFu32, marrow.GLYPH_FLAG_SHADOW)
+    }
+}
+
+priv fn clear_probe() needs { marrow.Core } {
+    let handle = marrow.Core.state_handle_get()
+    if handle != 0 {
+        marrow.Core.state_handle_set(0)
+        let _ = std.hot.try_box_drop<Slot>(handle)
+    }
+}
+
+pub fn on_world_load() needs { marrow.Core } { clear_probe() }
+pub fn on_shutdown() needs { marrow.Core } { clear_probe() }

@@ -1,0 +1,82 @@
+namespace reader
+
+priv fn link(id: str, kind: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: kind.clone(), version: 1 }
+}
+
+test "discover from a public subject without knowing any contributor IDs" {
+    let route = link("voyage:channel", "voyage:route")
+    let marker = link("voyage:channel#jetty", "voyage:waypoint")
+    let bell = link("music:beat", "sound:cue")
+    let flash = link("access:flash", "visual:pulse")
+    let hint = link("atlas:caption", "guide:annotation")
+    let catalog = echo.Catalog.new()
+    assert catalog.add(flash, .Some(bell.clone())).is_ok()
+    assert catalog.add(bell, .Some(marker.clone())).is_ok()
+    assert catalog.add(hint, .Some(marker.clone())).is_ok()
+    assert catalog.add(marker, .Some(route.clone())).is_ok()
+    assert catalog.add(route, .None).is_ok()
+
+    let .Ok(children) = catalog.discover(marker) else { assert false; return }
+    assert children.len() == 2
+    assert children[0] == hint
+    assert children[1] == bell
+    let .Ok(all) = catalog.descendants(route) else { assert false; return }
+    assert all.len() == 4
+    assert all[0].key == marker && all[0].depth == 1
+    assert all[1].key == hint && all[1].depth == 2
+    assert all[2].key == bell && all[2].depth == 2
+    assert all[3].key == flash && all[3].depth == 3
+    assert !all[0].is_leaf && all[1].is_leaf && !all[2].is_leaf && all[3].is_leaf
+}
+
+test "discover only matching contracts and never partial or circular paths" {
+    let c = echo.Catalog.new()
+    let lamp = link("minecraft:redstone_lamp", "minecraft:block")
+    let lesson = link("guide:light", "guide:lesson")
+    assert c.add(lesson, .Some(echo.Ref {version: 2, ..lamp.clone()})).is_ok()
+    assert c.discover(lamp) is .Err(.Missing("minecraft:redstone_lamp"))
+    assert c.add(lamp, .None).is_ok()
+    let .Ok(found) = c.discover(lamp) else { assert false; return }
+    assert found.len() == 0
+    assert c.descendants(lesson) is .Err(.Incompatible { .. })
+    let cycle = link("guide:loop", "guide:lesson")
+    assert c.add(cycle, .Some(cycle.clone())).is_ok()
+    assert c.descendants(cycle) is .Err(.Cycle("guide:loop"))
+}
+
+test "additive contributions coexist, exclusive resolution needs a compatible selection" {
+    let c = echo.Catalog.new()
+    let port = link("voyage:docks", "voyage:station")
+    let a = link("wind:east", "wind:forecast")
+    let b = link("wind:west", "wind:forecast")
+    assert c.add(port, .None).is_ok()
+    assert c.add(b, .Some(port.clone())).is_ok()
+    assert c.select(port, "wind:forecast", 1, .None) is .Ok(single) && single == b
+    assert c.select(port, "wind:forecast", 1, .Some(a.id.clone())) is .Err(.Unavailable { .. })
+    assert c.add(a, .Some(port.clone())).is_ok()
+    let .Err(.Ambiguous { candidates, .. }) = c.select(port, "wind:forecast", 1, .None) else { assert false; return }
+    assert std.text.join(candidates, ",") == "wind:east,wind:west"
+    let .Ok(chosen) = c.select(port, "wind:forecast", 1, .Some(b.id.clone())) else { assert false; return }
+    assert chosen == b
+    assert c.select(port, "wind:forecast", 2, .Some(b.id.clone())) is .Err(.Unavailable { .. })
+    assert c.select(port, "wind:forecast", 3, .None) is .Err(.Unavailable { .. })
+    let .Ok(all) = c.discover(port) else { assert false; return }
+    assert all.len() == 2
+}
+
+test "a second publisher can annotate a waypoint and disappear without changing the original branch" {
+    let waypoint = link("voyage:channel#jetty", "voyage:waypoint")
+    let atlas = link("atlas:directions", "guide:annotation")
+    let tides = link("tides:directions", "guide:annotation")
+    let orders: Vec<Vec<echo.Ref>> = [[atlas.clone()], [atlas.clone(), tides.clone()], [tides.clone(), atlas.clone()], [atlas.clone()]]
+    for annotations in orders {
+        let c = echo.Catalog.new()
+        assert c.add(waypoint, .None).is_ok()
+        for note in annotations { assert c.add(note, .Some(waypoint.clone())).is_ok() }
+        let .Ok(found) = c.discover(waypoint) else { assert false; return }
+        assert found.len() == annotations.len()
+        assert found[0] == atlas
+        if annotations.len() == 2 { assert found[1] == tides }
+    }
+}

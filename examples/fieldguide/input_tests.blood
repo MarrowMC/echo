@@ -1,0 +1,136 @@
+namespace fieldguide
+
+priv fn reading_fixture() -> Desk fails { std.Malformed } {
+    let reference = echo.Ref { id: "demo:map", kind: "demo:text", version: 1 }
+    let other = echo.Ref { id: "demo:signal", kind: "demo:text", version: 1 }
+    let draft = echo.Catalog.new()
+    assert draft.add(reference, .None).is_ok()
+    assert draft.add(other, .None).is_ok()
+    let chapters = Vec.new<echo_guide.Lesson>()
+    for key in [reference.clone(), other.clone()] {
+        let edition = echo_guide.Edition {
+            locale: "en_us", title: key.id.clone(), summary: "An article", keywords: [], captions: Map.new<str, str>()
+        }
+        chapters.push(echo_guide.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
+    }
+    let .Ok(reader) = echo_guide.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
+        fail std.Malformed { at: 0 }
+    }
+    let art = Art { tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>() }
+    let book = Book { locales: ["en_us"], shortcuts: [Shortcut { target: move other, label: "Open" }] }
+    Desk { book: move book, art: move art, reader: move reader, language: 0 }
+}
+
+test "text and Enter in the same frame open the filtered result, not the old selection" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = reading_fixture()?
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 640
+        st.viewport_h = 360
+        st.input_values.insert("search", "signal")
+        let _ = st.submitted_inputs.insert("search")
+    })
+    marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+    provide { marrow.SimHostV2(sim) } {
+        let action = keyboard(desk)
+        apply(mut desk, move action)
+        assert tick(mut desk)
+    }
+    assert desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+    assert desk.reader.back() && desk.reader.query() == "signal"
+}
+
+test "the guide stays closed when another screen has focus, then releases resources on escape" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.gui_screen_open = true })
+    marrow.sim_tap_key(sim, marrow.KEY_G)
+    provide { marrow.SimHostV2(sim) } {
+        on_client_tick()
+        assert marrow.Core.state_handle_get() == 0
+    }
+    marrow.sim_advance_frame(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.gui_screen_open = false })
+    marrow.sim_tap_key(sim, marrow.KEY_G)
+    provide { marrow.SimHostV2(sim) } {
+        on_client_tick()
+        assert marrow.Core.state_handle_get() != 0
+    }
+    marrow.sim_advance_frame(sim)
+    marrow.sim_tap_key(sim, marrow.KEY_T)
+    provide { marrow.SimHostV2(sim) } {
+        on_input()
+        assert marrow.sim_event_cancelled(sim)
+        assert marrow.Core.state_handle_get() != 0
+        marrow.sim_set_event_cancelled(sim, false)
+    }
+    marrow.sim_advance_frame(sim)
+    marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+    provide { marrow.SimHostV2(sim) } {
+        on_client_tick()
+        assert marrow.Core.state_handle_get() == 0
+        assert marrow.sim_event_cancelled(sim)
+        marrow.sim_set_event_cancelled(sim, false)
+        on_client_tick()
+        assert !marrow.sim_event_cancelled(sim)
+    }
+}
+
+test "a title or summary never reaches the button row when a viewport is narrow" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHostV2(sim) } {
+        let text = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+        let body = Paragraph {}
+        lines(mut body, "summary", text, 12.0f32, 12.0f32, 80.0f32, 24.0f32, INK)
+    }
+    let bounded = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| -> bool {
+        st.tree.len() == 2 && st.tree[0].bounds.y == 12.0f32 && st.tree[1].bounds.y == 24.0f32
+    })
+    assert bounded
+}
+
+test "the guide never steals releases from buttons held by the game" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    marrow.sim_set_key(sim, marrow.KEY_W, true)
+    marrow.sim_tap_key(sim, marrow.KEY_G)
+    provide { marrow.SimHostV2(sim) } {
+        on_client_tick()
+        assert marrow.Core.state_handle_get() == 0
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+    }
+    marrow.sim_advance_frame(sim)
+    marrow.sim_set_key(sim, marrow.KEY_W, false)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.mouse_buttons = 1 })
+    marrow.sim_tap_key(sim, marrow.KEY_G)
+    provide { marrow.SimHostV2(sim) } {
+        on_client_tick()
+        assert marrow.Core.state_handle_get() == 0
+    }
+}
+
+test "physical input is only consumed while the guide owns focus" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    marrow.sim_tap_key(sim, marrow.KEY_G)
+    provide { marrow.SimHostV2(sim) } { on_client_tick() }
+    marrow.sim_advance_frame(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.mouse_buttons = 1 })
+    provide { marrow.SimHostV2(sim) } {
+        on_input()
+        assert marrow.sim_event_cancelled(sim) && marrow.Core.state_handle_get() != 0
+        marrow.sim_set_event_cancelled(sim, false)
+    }
+    marrow.sim_advance_frame(sim)
+    marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+    provide { marrow.SimHostV2(sim) } {
+        on_input()
+        assert marrow.sim_event_cancelled(sim) && marrow.Core.state_handle_get() == 0
+        marrow.sim_set_event_cancelled(sim, false)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+    }
+}

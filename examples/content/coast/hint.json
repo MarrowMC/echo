@@ -1,0 +1,6 @@
+[
+  {
+    "key": {"id":"coast:hint","kind":"quest:hint","version":1},
+    "target": {"id":"harbor:signal#test","kind":"guide:step","version":1}
+  }
+]

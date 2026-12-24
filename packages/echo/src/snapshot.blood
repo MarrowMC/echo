@@ -1,0 +1,55 @@
+namespace echo
+
+/// One immutable catalog revision. Publish a replacement rather than modifying
+/// the entries behind readers. Views cannot outlive or mutate this owner.
+pub struct Snapshot {
+    priv data: Catalog
+}
+
+/// Take ownership of the draft and pay ordering and connectivity costs once.
+/// Dangling and cyclic branches remain available to diagnostics.
+pub fn Catalog.publish(move draft: Catalog) -> Snapshot {
+    let groups = draft.incoming.values_view_mut()
+    for group in mut groups {
+        group.sort_by { a, b => a.id.cmp(b.id) }
+    }
+    draft.reachable = .Some(mark_reachable(draft))
+    Snapshot { data: move draft }
+}
+
+/// Only roots and entries reached via exact, typed edges are connected. Each
+/// entry has at most one parent, so no cycle is reachable from a root.
+priv fn mark_reachable(c: Catalog) -> Vec<bool> {
+    let entries = c.entries.values_view()
+    let connected = Vec.filled<bool>(entries.len(), false)
+    let queue = Vec.new<u64>()
+    for i in 0..entries.len() {
+        if entries[i].target.is_none() { queue.push(i) }
+    }
+    let i: u64 = 0
+    while i < queue.len() {
+        let slot = queue[i]
+        connected[slot] = true
+        if c.incoming.get_view(entries[slot].key) is .Some(children) {
+            for child in children.view_of() {
+                let .Ok(child_slot) = try c.entries.index_of_str(child.id) else { continue }
+                queue.push(child_slot)
+            }
+        }
+        i += 1
+    }
+    connected
+}
+
+/// Use the same query API as the draft, with no mutation or extra ownership.
+pub fn Snapshot.read(s: Snapshot) -> view Catalog { s.data }
+
+/// Borrow a sorted slice, including an empty slice for a valid leaf.
+pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> from { s } {
+    require_path(s.data, target)?
+    if s.data.incoming.get_view(target) is .Some(children) {
+        return .Ok(children.view_of())
+    }
+    // Even an empty slice must borrow from the snapshot, not a temporary.
+    .Ok(s.data.incoming.keys_view()[0..0])
+}

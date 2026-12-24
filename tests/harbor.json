@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "id": "echo_harbor",
+  "world": {
+    "name": "harbor",
+    "preset": "superflat"
+  },
+  "mc_versions": [
+    "26.1.2"
+  ],
+  "timeout_ms": 90000,
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "splash_done": true,
+        "timeout_ms": 90000
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "state_eq": {
+          "field": "in_world",
+          "value": true
+        },
+        "timeout_ms": 90000
+      }
+    },
+    {
+      "type": "wait",
+      "frames": 20
+    },
+    {
+      "type": "tree"
+    },
+    {
+      "type": "screenshot",
+      "stage": "final",
+      "save": "references.png",
+      "non_blank": true
+    }
+  ],
+  "assertions": [
+    {
+      "type": "state_eq",
+      "field": "in_world",
+      "value": true
+    },
+    {
+      "type": "state_eq",
+      "field": "trap_count",
+      "value": 0
+    },
+    {
+      "type": "tree_has",
+      "label": "access:pulse / bells:ready / harbor:signal#test / harbor:signal / minecraft:redstone_lamp",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
+      "label": "coast:hint / harbor:signal#test / harbor:signal / minecraft:redstone_lamp",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "state_eq",
+      "field": "quarantined_count",
+      "value": 0
+    },
+    {
+      "type": "tree_has",
+      "label": "minecraft:redstone_lamp  /  6 contributions",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
+      "label": "harbor:signal#build / harbor:signal / minecraft:redstone_lamp",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
+      "label": "voyage:channel  /  2 contributions",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
+      "label": "music:depart / voyage:channel#jetty / voyage:channel",
+      "role": "Text",
+      "nonzero_bounds": true
+    },
+    {
+      "type": "tree_has",
+      "label": "Echo  /  Extension explorer    4 paths    0 issues",
+      "role": "Text",
+      "nonzero_bounds": true
+    }
+  ]
+}

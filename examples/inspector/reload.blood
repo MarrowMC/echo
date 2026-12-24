@@ -1,0 +1,52 @@
+namespace inspector
+
+// An invalid first load has no previous view. Once active, a failed reload
+// keeps the whole session and changes only its diagnostic.
+priv enum Inspector {
+    Unavailable { reason: str }
+    Active { session: echo.Session<Report>, warning: Option<str> }
+}
+
+priv fn prepare_report(name: str) -> Result<echo.Prepared<Report>, str> needs { marrow.Assets } {
+    if name.is_empty() || name.len() > 64 { return .Err("invalid catalog name") }
+    for ch in name.chars() {
+        if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
+            return .Err("invalid catalog name")
+        }
+    }
+    let path = "inspector:${name}.json"
+    let .Some(index) = read_asset(path) else { return .Err("cannot read $path") }
+    let draft = match echo.Catalog.load(index, read_asset) {
+        .Ok(c) => move c,
+        .Err(error) => return .Err(error.describe()),
+    }
+    echo.Catalog.prepare(move draft, { snapshot => build_report(snapshot, name) })
+}
+
+priv fn open_inspector() -> Inspector needs { marrow.Core, marrow.Assets } {
+    let name = marrow.Core.cfg_get_str("inspector.catalog", "catalog")
+    match prepare_report(name) {
+        .Ok(ready) => .Active { session: echo.Session.new(move ready), warning: .None },
+        .Err(reason) => .Unavailable("Cannot load catalog / $reason"),
+    }
+}
+
+priv fn refresh(move old: Inspector) -> Inspector needs { marrow.Core, marrow.Assets } {
+    let .Active { session, warning } = move old else { return open_inspector() }
+    let name = marrow.Core.cfg_get_str("inspector.catalog", "catalog")
+    if warning.is_none() && name == session.state().name {
+        return .Active { session: move session, warning: .None }
+    }
+    let base = session.revision()
+    let failure: str = match prepare_report(name) {
+        .Err(reason) => move reason,
+        .Ok(ready) => {
+            if session.replace(base, move ready).is_ok() {
+                return .Active { session: move session, warning: .None }
+            }
+            "stale update"
+        },
+    }
+    let message = "Kept ${session.state().name} / $failure"
+    .Active { session: move session, warning: .Some(move message) }
+}

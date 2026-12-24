@@ -1,0 +1,42 @@
+namespace echo
+
+priv const INDEX: str = """
+{"format":1,"subjects":[{"id":"coast:dock","kind":"sea:station","version":2}],"sources":["guide:advice.json"]}
+"""
+
+test "contract diagnostics pinpoint a source and an actionable fix, even for a disconnected branch" {
+    let entries = """
+    [{"key":{"id":"guide:hint","kind":"docs:hint","version":1},
+      "target":{"id":"coast:dock","kind":"sea:port","version":1}},
+     {"key":{"id":"guide:other","kind":"docs:hint","version":1},
+      "target":{"id":"coast:gone","kind":"sea:station","version":2}},
+     {"key":{"id":"guide:child","kind":"docs:hint","version":1},
+      "target":{"id":"guide:other","kind":"docs:hint","version":1}}]
+    """
+    let .Ok(c) = Catalog.load(INDEX, { _ => .Some(entries.clone()) }) else { assert false; return }
+    let issues = c.diagnostics()
+    assert issues.len() == 2
+    let mismatch = issues[0].describe()
+    assert mismatch.contains("guide:advice.json[0]")
+    assert mismatch.contains("guide:hint") && mismatch.contains("coast:dock")
+    assert mismatch.contains("expected sea:port@1") && mismatch.contains("found sea:station@2")
+    assert mismatch.contains("update")
+    assert issues[1].describe().contains("guide:advice.json[1]")
+    assert issues[1].describe().contains("missing coast:gone")
+    assert issues[1].describe().contains("sea:station@2")
+    assert issues[1].describe().contains("restore")
+}
+
+test "an isolated dependency loop produces one diagnostic and leaves valid branches intact" {
+    let c = Catalog.new()
+    let a = Ref { id: "a:link", kind: "a:node", version: 1 }
+    let b = Ref { id: "b:link", kind: "a:node", version: 1 }
+    let ok = Ref { id: "c:link", kind: "a:node", version: 1 }
+    assert c.add(b, .Some(a.clone())).is_ok()
+    assert c.add(a, .Some(b.clone())).is_ok()
+    assert c.add(ok, .None).is_ok()
+    let problems = c.diagnostics()
+    assert problems.len() == 1
+    assert problems[0].issue is .Cycle(_)
+    assert c.discover(ok).is_ok()
+}

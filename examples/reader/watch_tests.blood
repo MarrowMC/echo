@@ -1,0 +1,55 @@
+namespace reader
+
+test "changing the predicate cannot inherit evidence from the previous definition" {
+    let mild = echo.Threshold { comparison: .AtLeast, value: 7u32 }
+    let strong = echo.Threshold { comparison: .AtLeast, value: 12u32 }
+    let .Some(watch) = echo.Watch.new<str, echo.Threshold<u32>, u32>(mild, 3) else { assert false; return }
+    let _ = watch.observe("bay", 1, .Some(7u32))
+    let _ = watch.observe("bay", 2, .Some(7u32))
+    assert watch.configure(strong, 3) is .Reset
+    assert watch.observe("bay", 2, .Some(12u32)).is_none()
+    let .Some(first) = watch.observe("bay", 3, .Some(12u32)) else { assert false; return }
+    assert first.elapsed == 1 && !first.met()
+    assert watch.configure(strong, 3) is .Unchanged
+    let .Some(second) = watch.observe("bay", 4, .Some(12u32)) else { assert false; return }
+    assert second.elapsed == 2
+    assert watch.configure(mild, 0) is .InvalidDuration
+    let .Some(last) = watch.observe("bay", 5, .Some(12u32)) else { assert false; return }
+    assert last.met() && last.required == 3
+    assert watch.configure(strong, 2) is .Reset
+    let .Some(after) = watch.observe("bay", 6, .Some(8u32)) else { assert false; return }
+    assert after.required == 2 && after.reason is .Failed
+}
+
+// This predicate belongs to the reader. Echo has no concept of a wind band.
+@derive(Copy, Eq)
+priv struct WindBand {
+    low: u32
+    high: u32
+}
+
+impl echo.Predicate<u32> for WindBand {
+    fn evaluate(band: WindBand, knots: u32) -> Option<bool> {
+        if knots == 999 { return .None }
+        .Some(knots >= band.low && knots <= band.high)
+    }
+}
+
+test "external definitions work with custom identity, gaps and unavailable measurements" {
+    let safe = WindBand { low: 10, high: 18 }
+    let .Some(watch) = echo.Watch.new<Leg, WindBand, u32>(safe, 2) else { assert false; return }
+    let leg = Leg { voyage: "evening", stop: 1 }
+    let _ = watch.observe(leg, 0, .Some(10u32))
+    let .Some(gap) = watch.observe(leg, 2, .Some(18u32)) else { assert false; return }
+    assert !gap.met() && gap.reason is .Gap
+    let .Some(unavailable) = watch.observe(leg, 3, .Some(999u32)) else { assert false; return }
+    assert unavailable.reason is .Unobserved
+    let _ = watch.observe(leg, 4, .Some(16u32))
+    let next = Leg { voyage: "evening", stop: 2 }
+    let .Some(changed) = watch.observe(next, 5, .Some(15u32)) else { assert false; return }
+    assert changed.reason is .ChangedSubject && !changed.met()
+    let .Some(done) = watch.observe(next, 6, .Some(14u32)) else { assert false; return }
+    assert done.met()
+    let .Some(invalid) = watch.observe(next, 7, .None) else { assert false; return }
+    assert invalid.reason is .Unobserved && !invalid.met()
+}

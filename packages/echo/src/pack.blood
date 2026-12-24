@@ -1,0 +1,58 @@
+namespace echo
+
+/// The pack declares external public subjects, not gameplay state or authority.
+@derive(std.Json)
+priv struct Index {
+    subjects: Vec<Ref>
+    sources: Vec<str>
+    format: u32
+}
+
+/// Bound the initial, in-memory catalog. Hosts must also cap reads before allocating.
+pub const ASSET_LIMIT: u64 = 65536
+
+pub const SOURCE_LIMIT: u64 = 64
+
+/// Emit the format-1 manifest. Canonical order does not change the caller's inputs.
+/// Validate the returned index and all source documents together with Catalog.load.
+pub fn index_json(subjects: Vec<Ref>, sources: Vec<str>) -> str {
+    let roots = subjects.clone()
+    roots.sort_by { a, b => a.id.cmp(b.id) }
+    let assets = sources.clone()
+    assets.sort()
+    std.json.encode(Index { format: 1, subjects: move roots, sources: move assets })
+}
+
+/// Assemble a fresh catalog in isolation. A listed source is required, but a
+/// reference to an absent contribution only fails when its path is requested.
+pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Issue> from { read } {
+    if index.len() > ASSET_LIMIT { return .Err(.TooLarge("index")) }
+    let .Ok(spec) = try std.json.decode<Index>(index) else { return .Err(.Malformed("index")) }
+    if spec.format != 1 { return .Err(.UnsupportedFormat(spec.format)) }
+    if spec.sources.len() > SOURCE_LIMIT { return .Err(.TooLarge("index")) }
+    let c = Catalog.new()
+    for subject in spec.subjects {
+        c.add(subject, .None)?
+    }
+    let seen = Set.new<str>()
+    for name in spec.sources {
+        if !seen.insert(name.clone()) { return .Err(.Duplicate(name.clone())) }
+        if !qualified(name, false) { return .Err(.Invalid(name.clone())) }
+        let .Some(raw) = read(name) else { return .Err(.Unreadable(name.clone())) }
+        if raw.len() > ASSET_LIMIT { return .Err(.TooLarge(name.clone())) }
+        let .Ok(entries) = try std.json.decode<Vec<Contribution>>(raw) else {
+            return .Err(.Malformed(name.clone()))
+        }
+        let .Ok(colon) = try name.find(":") else { return .Err(.Invalid(name.clone())) }
+        let prefix: str = name[0..colon + 1]
+        for i in 0..entries.len() {
+            let entry = entries[i]
+            if !entry.key.id.starts_with(prefix) {
+                return .Err(.WrongPublisher { asset: name.clone(), id: entry.key.id.clone() })
+            }
+            c.add(entry.key, entry.target)?
+            c.origins.insert(entry.key.id.clone(), Origin { asset: name.clone(), index: i })
+        }
+    }
+    .Ok(move c)
+}

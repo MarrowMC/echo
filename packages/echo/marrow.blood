@@ -1,0 +1,10 @@
+Library {
+    id: "echo"
+    name: "Echo"
+    version: "0.1.0"
+    side: .Both
+    mc: ["26.1.2"]
+    caps: []
+    hooks: []
+    deps: []
+}

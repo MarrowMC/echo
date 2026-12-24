@@ -1,0 +1,12 @@
+[
+  {
+    "id": "minecraft:redstone_lamp",
+    "kind": "minecraft:block",
+    "version": 1
+  },
+  {
+    "id": "voyage:channel",
+    "kind": "voyage:route",
+    "version": 1
+  }
+]

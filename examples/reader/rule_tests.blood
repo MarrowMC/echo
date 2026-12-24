@@ -1,0 +1,32 @@
+namespace reader
+
+// Only the add-on decides what makes a leg the same across observations.
+@derive(Eq)
+priv struct Leg {
+    voyage: str
+    stop: u32
+}
+
+@derive(Copy, Ord)
+priv struct WindSpeed {
+    knots: u32
+}
+
+test "one definition has independent progress for two research projects" {
+    let threshold = echo.Threshold { comparison: .AtLeast, value: WindSpeed { knots: 12 } }
+    let .Some(first) = echo.Duration.new<Leg>(2) else { assert false; return }
+    let .Some(second) = echo.Duration.new<Leg>(2) else { assert false; return }
+    let leg = Leg { voyage: "dawn", stop: 1 }
+    let breeze = threshold.test(WindSpeed { knots: 12 })
+    assert breeze == .Some(true)
+    assert threshold.test(WindSpeed { knots: 11 }) == .Some(false)
+    let .Some(a) = first.observe(leg, 8, breeze) else { assert false; return }
+    assert !a.met()
+    let .Some(b) = first.observe(leg, 9, breeze) else { assert false; return }
+    assert b.met()
+    let .Some(c) = second.observe(leg, 9, breeze) else { assert false; return }
+    assert c.elapsed == 1 && !c.met()
+    let .Some(d) = first.observe(Leg { voyage: "dawn", stop: 2 }, 10, breeze) else { assert false; return }
+    assert !d.met() && d.elapsed == 1 && d.reason is .ChangedSubject
+    assert d.explain().contains("subject")
+}

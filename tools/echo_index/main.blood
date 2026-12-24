@@ -1,0 +1,103 @@
+namespace echo_index
+
+// The tool owns filesystem access. The same parser and resolver also run in game.
+priv struct Build {
+    index: str
+    guide: Option<str>
+    problems: Vec<str>
+}
+
+priv fn read_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, echo.ASSET_LIMIT) else {
+        return .Err("cannot read $path as a regular file of at most 64 KiB")
+    }
+    let .Ok(text) = try bytes.to_str() else { return .Err("not UTF-8: $path") }
+    .Ok(move text)
+}
+
+priv fn scan(mut assets: Map<str, str>, folder: str, prefix: str, files: Vec<std.sys.DirEntry>) -> Result<(), str> needs { std.sys.Fs } {
+    for file in files {
+        if file.kind != .File || !file.name.ends_with(".json") || file.name.starts_with(".") { continue }
+        if assets.len() >= echo.SOURCE_LIMIT { return .Err("too many sources at $folder") }
+        let data = read_file(std.path.join(folder, file.name))?
+        assets.insert("$prefix${file.name}", move data)
+    }
+    .Ok(())
+}
+
+priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> Result<Build, str> needs { std.sys.Fs } {
+    let raw = read_file(subjects_path)?
+    let .Ok(subjects) = try std.json.decode<Vec<echo.Ref>>(raw) else {
+        return .Err("expected an array of public subjects in $subjects_path")
+    }
+    let .Ok(publishers) = try std.sys.Fs.list(root) else { return .Err("cannot list $root") }
+    let assets = Map.new<str, str>()
+    let pages = Map.new<str, str>()
+    for publisher in publishers {
+        if publisher.kind != .Dir || publisher.name.starts_with(".") { continue }
+        let folder = std.path.join(root, publisher.name)
+        let .Ok(entries) = try std.sys.Fs.list(folder) else { return .Err("cannot list $folder") }
+        scan(mut assets, folder, "${publisher.name}:", entries)?
+        if !include_guide { continue }
+        for entry in entries {
+            if entry.kind == .Dir && entry.name == "guide" {
+                let dir = std.path.join(folder, entry.name)
+                let .Ok(files) = try std.sys.Fs.list(dir) else { return .Err("cannot list $dir") }
+                scan(mut pages, dir, "${publisher.name}:guide/", files)?
+            }
+        }
+    }
+    let index = echo.index_json(subjects, assets.keys())
+    let catalog = match echo.Catalog.load(index, { name => assets.lookup(name) }) {
+        .Ok(c) => move c,
+        .Err(error) => return .Err(error.describe()),
+    }
+    let problems = Vec.new<str>()
+    for diagnostic in catalog.diagnostics() {
+        problems.push(diagnostic.describe())
+    }
+    let guide: Option<str> = .None
+    if include_guide {
+        let manifest = echo_guide.index_json(pages.keys())
+        let snapshot = echo.Catalog.publish(move catalog)
+        if echo_guide.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us") is .Err(error) {
+            return .Err(error.describe())
+        }
+        guide = .Some(move manifest)
+    }
+    .Ok(Build { index: move index, guide: move guide, problems: move problems })
+}
+
+priv fn run() -> Result<(), str> needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    let include_guide = args.len() == 5 && args[3] == "--guide"
+    if args.len() != 3 && !include_guide {
+        return .Err("usage: echo-index SUBJECTS.json CONTENT_DIR OUTPUT.json [--guide LESSONS.json]")
+    }
+    if include_guide && std.path.normalize(args[2]) == std.path.normalize(args[4]) {
+        return .Err("use separate catalog and guide outputs")
+    }
+    let build = assemble(args[0], args[1], include_guide)?
+    for message in build.problems { std.sys.Stdio.eprintln(message) }
+    if build.guide is .Some(manifest) {
+        let .Ok(_) = try std.sys.Fs.write_atomic(args[4], manifest) else {
+            return .Err("cannot write ${args[4]}")
+        }
+    }
+    let .Ok(_) = try std.sys.Fs.write_atomic(args[2], build.index) else {
+        return .Err("cannot write ${args[2]}")
+    }
+    .Ok(())
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemEnv } {
+        match run() {
+            .Ok(_) => 0,
+            .Err(message) => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+        }
+    }
+}

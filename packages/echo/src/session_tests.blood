@@ -1,0 +1,100 @@
+namespace echo
+
+@derive(Copy)
+priv struct Counter {
+    value: u64
+}
+
+priv fn build_count(snapshot: Snapshot) -> Result<Counter, Issue> {
+    let root = Ref { id: "demo:root", kind: "demo:path", version: 1 }
+    let links = snapshot.discover_view(root)?
+    .Ok(Counter { value: links.len() })
+}
+
+priv fn counting_catalog(extra: bool) -> Result<Prepared<Counter>, Issue> {
+    let c = Catalog.new()
+    let root = Ref { id: "demo:root", kind: "demo:path", version: 1 }
+    c.add(root, .None)?
+    if extra {
+        let child = Ref { id: "extra:note", kind: "extra:annotation", version: 1 }
+        c.add(child, .Some(root.clone()))?
+    }
+    Catalog.prepare(move c, build_count)
+}
+
+priv fn increment(mut counter: Counter) -> u64 {
+    counter.value += 1
+    counter.value
+}
+
+test "revision checks and updates allocate nothing and never invoke a retired callback" {
+    let .Ok(first) = counting_catalog(true) else { assert false; return }
+    let active = Session.new(move first)
+    let old = active.revision()
+    let .Ok(next) = counting_catalog(false) else { assert false; return }
+    let .Ok(now) = active.replace(old, move next) else { assert false; return }
+    let calls: u64 = 0
+    let start = std.perf.heap_allocs()
+    for i in 1u64..=1024u64 {
+        let rejected = active.apply(old, { mut counter =>
+            calls += 1
+            increment(mut counter)
+        })
+        assert rejected is .Err(.Stale)
+        assert active.apply(now, increment) is .Ok(n) && n == i
+    }
+    let allocations = std.perf.heap_allocs() - start
+    assert calls == 0
+    assert allocations == 0
+}
+
+test "updates agree with a single-writer model under delayed arrivals" (seed: u64) {
+    let .Ok(initial) = counting_catalog(false) else { assert false; return }
+    let active = Session.new(move initial)
+    let root = Ref { id: "demo:root", kind: "demo:path", version: 1 }
+    let stamps: Vec<Revision> = [active.revision()]
+    let extra = false
+    let expected: u64 = 0
+    let random = seed
+    for _ in 0..128 {
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let bits = random >> 32u32
+        let current = stamps.len() - 1
+        let index = if bits % 2 == 0 { current } else { (bits / 2) % stamps.len() }
+        let base = stamps[index]
+        match (bits / 8) % 4 {
+            0 => {
+                // A syntactically valid but unusable candidate cannot be committed.
+                let rejected = Catalog.prepare(Catalog.new(), build_count)
+                assert rejected is .Err(.Missing("demo:root"))
+            },
+            1 => {
+                let enabled = bits % 7 < 3
+                let .Ok(pending) = counting_catalog(enabled) else { assert false; return }
+                let result = active.replace(base, move pending)
+                if index != current {
+                    assert result is .Err(.Stale)
+                } else {
+                    let .Ok(fresh) = result else { assert false; return }
+                    for stamp in stamps { assert fresh != stamp }
+                    stamps.push(fresh)
+                    extra = enabled
+                    expected = if extra { 1 } else { 0 }
+                }
+            },
+            _ => {
+                let result = active.apply(base, increment)
+                if index == current {
+                    expected += 1
+                    assert result is .Ok(n) && n == expected
+                } else {
+                    assert result is .Err(.Stale)
+                }
+            },
+        }
+        assert active.revision() == stamps[stamps.len() - 1]
+        assert active.state().value == expected
+        let .Ok(links) = active.snapshot().discover_view(root) else { assert false; return }
+        assert links.len() == if extra { 1u64 } else { 0u64 }
+    }
+}

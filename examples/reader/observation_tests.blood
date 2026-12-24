@@ -1,0 +1,72 @@
+namespace reader
+
+// The adapter authors own their domain, including what unavailable means.
+@derive(Copy, Eq)
+priv struct Station {
+    world: u64
+    dimension: i32
+    x: i32
+    y: i32
+    z: i32
+}
+
+@derive(Copy, Eq)
+priv enum Fault { ChunkAbsent, NoSignalService, ClockLost }
+
+priv fn pier() -> Station {
+    Station { world: 1, dimension: 0, x: -17, y: 80, z: 32 }
+}
+
+priv fn build_meter(_: echo.Snapshot) -> Result<echo.Monitor<Station, echo.Threshold<u8>, u8, Fault>, str> {
+    let rule = echo.Threshold { comparison: .Above, value: 0u8 }
+    let .Some(meter) = echo.Monitor.new<Station, echo.Threshold<u8>, u8, Fault>(rule, 100) else {
+        return .Err("invalid duration")
+    }
+    .Ok(move meter)
+}
+
+test "observed zero, missing tick and unavailable service have distinct meanings" {
+    let .Ok(prepared) = echo.Catalog.prepare(echo.Catalog.new(), build_meter) else { assert false; return }
+    let active = echo.Session.new(move prepared)
+    let origin = active.revision()
+    let here = pier()
+    let at_zero: echo.Observation<u8, Fault> = .Measured { tick: 1, value: 0 }
+    let zero = active.apply(origin, { mut meter => meter.record(here, at_zero) })
+    let .Ok(.Some(.Evaluated(p))) = zero else { assert false; return }
+    assert p.reason is .Failed && p.elapsed == 0 && !p.met()
+    let absent: echo.Observation<u8, Fault> = .Unavailable { tick: 2, reason: .ChunkAbsent }
+    assert active.apply(origin, { mut meter => meter.record(here, absent) }) is .Ok(.Some(.Unavailable(.ChunkAbsent)))
+    assert active.apply(origin, { mut meter => meter.record(here, at_zero) }) is .Ok(.None)
+    assert active.state().latest() is .Some(.Unavailable(.ChunkAbsent))
+    let blocked: echo.Observation<u8, Fault> = .Unsupported(.NoSignalService)
+    assert active.apply(origin, { mut meter => meter.record(here, blocked) }) is .Ok(.Some(.Unsupported(.NoSignalService)))
+    let later: echo.Observation<u8, Fault> = .Measured { tick: 3, value: 15 }
+    assert active.apply(origin, { mut meter => meter.record(here, later) }) is .Ok(.None)
+    assert active.state().latest() is .Some(.Unsupported(.NoSignalService))
+}
+
+test "99 ticks cannot survive a provider restart and retired faults cannot poison a new clock" {
+    let .Ok(prepared) = echo.Catalog.prepare(echo.Catalog.new(), build_meter) else { assert false; return }
+    let active = echo.Session.new(move prepared)
+    let a = active.revision()
+    let here = pier()
+    for tick in 1u64..100u64 {
+        let reading: echo.Observation<u8, Fault> = .Measured { tick, value: 15 }
+        let .Ok(.Some(.Evaluated(p))) = active.apply(a, { mut meter => meter.record(here, reading) }) else { assert false; return }
+        assert !p.met() && p.elapsed == tick
+    }
+    let .Ok(restart) = echo.Catalog.prepare(echo.Catalog.new(), build_meter) else { assert false; return }
+    let .Ok(b) = active.replace(a, move restart) else { assert false; return }
+    for tick in 1u64..=100u64 {
+        let reading: echo.Observation<u8, Fault> = .Measured { tick, value: 15 }
+        let .Ok(.Some(.Evaluated(p))) = active.apply(b, { mut meter => meter.record(here, reading) }) else { assert false; return }
+        assert p.met() == (tick == 100) && p.elapsed == tick
+        if tick == 1 {
+            let old: echo.Observation<u8, Fault> = .Measured { tick: 100, value: 15 }
+            let retired: echo.Observation<u8, Fault> = .Unsupported(.ClockLost)
+            assert active.apply(a, { mut meter => meter.record(here, old) }) is .Err(.Stale)
+            assert active.apply(a, { mut meter => meter.record(here, retired) }) is .Err(.Stale)
+            assert active.state().latest() is .Some(.Evaluated(first)) && first.elapsed == 1
+        }
+    }
+}

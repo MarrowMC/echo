@@ -1,0 +1,78 @@
+namespace station
+
+// This probe belongs to a consumer, never the Echo library. It has no world
+// writes or administrator privileges. The host owns the world lifetime.
+@derive(Copy, Eq, std.Json)
+priv struct Position {
+    dimension: i32
+    x: i32
+    y: i32
+    z: i32
+}
+
+priv fn read_position() -> Option<Position> needs { marrow.Assets } {
+    let bytes: [u8; 512] = [0u8; 512]
+    let n = marrow.Assets.read_asset(std.hash.xxh64("station:target.json", 0), mut bytes)
+    if n <= 0 || n > 512 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes[0..n.to_u64()]) else { return .None }
+    let .Ok(site) = try std.json.decode<Position>(text) else { return .None }
+    if site.dimension != 0 { return .None }
+    .Some(site)
+}
+
+// A chunk callback is an event, not continuous proof of loadedness or power.
+@derive(Copy)
+priv enum ChunkEvent { Unknown, Loaded, Unloaded }
+
+@derive(Copy)
+priv struct Mirror {
+    loaded: bool
+    block: u32
+    signal: u8
+}
+
+// Arithmetic shift floors negative block positions to the containing chunk.
+priv fn chunk_of(block: i32) -> i32 { block >> 4i32 }
+
+priv fn read_mirror(site: Position) -> Mirror needs { marrow.WorldRead } {
+    Mirror {
+        loaded: marrow.WorldRead.is_loaded(site.dimension, chunk_of(site.x), chunk_of(site.z))
+        block: marrow.WorldRead.get_block(site.dimension, site.x, site.y, site.z)
+        signal: marrow.WorldRead.redstone_get(site.dimension, site.x, site.y, site.z)
+    }
+}
+
+@derive(Copy)
+priv enum Limitation { OverrideOnly }
+
+priv struct Probe {
+    site: Position
+    meter: echo.Monitor<Position, echo.Threshold<u8>, u8, Limitation>
+    last_event: ChunkEvent = .Unknown
+    last_frame: Option<u64> = .None
+    diverged: bool = false
+    pending: Option<u64> = .Some(0)
+    report: Option<Report> = .None
+}
+
+priv fn open_probe() -> Option<Probe> needs { marrow.Assets } {
+    let site = read_position()?
+    let rule = echo.Threshold { comparison: .Above, value: 0u8 }
+    let meter = echo.Monitor.new<Position, echo.Threshold<u8>, u8, Limitation>(rule, 100)?
+    // Marrow 63d0096 has an override lookup, not presence-tagged vanilla
+    // power. Reject this binding at activation. Never promote a diagnostic
+    // byte (even a nonzero override) or a client frame to evidence.
+    let _ = meter.record(site, .Unsupported(.OverrideOnly))
+    .Some(Probe { site, meter: move meter })
+}
+
+priv fn server_step(mut probe: Probe) needs { marrow.Core, marrow.WorldRead } {
+    let frame = marrow.Core.tick()
+    if probe.last_frame is .Some(last) && (frame <= last || frame - last != 1) {
+        probe.diverged = true
+    }
+    probe.last_frame = .Some(frame)
+    let .Some(request) = probe.pending.take() else { return }
+    let mirror = read_mirror(probe.site)
+    probe.report = .Some(describe(probe, request, mirror))
+}

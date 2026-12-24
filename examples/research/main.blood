@@ -1,0 +1,66 @@
+namespace research
+
+// One input file represents one voyage. Within that run, route and stop
+// together identify a leg; a new file always starts a fresh watch.
+@derive(std.Json, Eq)
+priv struct Leg {
+    route: str
+    stop: u32
+}
+
+@derive(std.Json)
+priv struct Sample {
+    tick: u64
+    leg: Leg
+    knots: Option<u32>
+}
+
+@derive(std.Json)
+priv struct Study {
+    minimum_knots: u32
+    ticks: u64
+    samples: Vec<Sample>
+}
+
+priv fn evaluate(input: str) -> Result<Vec<str>, str> {
+    let .Ok(study) = try std.json.decode<Study>(input) else { return .Err("invalid study JSON") }
+    let wind = echo.Threshold { comparison: .AtLeast, value: study.minimum_knots }
+    let .Some(watch) = echo.Watch.new<Leg, echo.Threshold<u32>, u32>(wind, study.ticks) else {
+        return .Err("ticks must be positive")
+    }
+    let rows = Vec.new<str>()
+    for sample in study.samples {
+        let description = match watch.observe(sample.leg, sample.tick, sample.knots) {
+            .Some(result) => result.explain(),
+            .None => "ignored stale or duplicate tick",
+        }
+        rows.push("${sample.tick}  ${sample.leg.route} stop ${sample.leg.stop}  $description")
+    }
+    .Ok(move rows)
+}
+
+priv fn run() -> Result<(), str> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 { return .Err("usage: research STUDY.json") }
+    let .Ok(file) = try std.sys.Fs.read_regular_bounded_nofollow(args[0], 1048576) else {
+        return .Err("expected a regular file of at most 1 MiB")
+    }
+    let .Ok(data) = try file.to_str() else { return .Err("expected UTF-8") }
+    let rows = evaluate(data)?
+    for row in rows {
+        let .Ok(_) = try std.sys.Stdio.write_out("${row}\n") else { return .Err("output failed") }
+    }
+    .Ok(())
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        match run() {
+            .Ok(_) => 0,
+            .Err(message) => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+        }
+    }
+}

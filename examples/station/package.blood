@@ -1,0 +1,9 @@
+Package {
+    name: "station"
+    caps: []
+    unloaded: ["examples/station/marrow.blood"]
+    deps: [
+        Dep { name: "echo", caps: [] },
+        Dep { name: "marrow", caps: [] }
+    ]
+}
