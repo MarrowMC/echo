@@ -157,50 +157,58 @@ priv fn preview_sample(mut report: str, details: echo.BlockDetails, block: echo.
     })
 }
 
-// Preview uses the very same published reader and inspection rules as the
-// client. A state supplied by the author is a sample, never a world reading.
-priv fn preview(root: str, sample: Option<str>) -> Result<str, str> needs { std.sys.Fs } {
+priv fn preview_results(mut report: str, reader: echo.Reader) {
+    for i in 0..reader.count() {
+        if reader.result(i) is .Some(page) { report.push(preview_page(page)) }
+    }
+}
+
+// Reuse one published guide. Undo each successful navigation so that a chooser
+// or a page from an earlier sample cannot change later output or grow history.
+priv fn preview_block(mut report: str, mut reader: echo.Reader, details: echo.BlockDetails, name: str) -> Result<(), str> {
+    let .Some(block) = echo.BlockState.parse(name) else { return .Err("Expected a block ID or block state, not $name") }
+    if !reader.snapshot().has_path(block.subject()) { return .Err("No subject for ${block.subject().id}") }
+    report.push("Sample: $name\n")
+    preview_sample(mut report, details, block)
+    match reader.follow(block.subject()) {
+        .Err(issue) => return .Err(issue.describe()),
+        .Ok(.NoMatch) => return .Ok(()),
+        .Ok(.Opened) => { if reader.current() is .Some(page) { report.push(preview_page(page)) } },
+        .Ok(.Choices) => preview_results(mut report, reader),
+    }
+    let _ = reader.back()
+    .Ok(())
+}
+
+priv fn preview_batch(root: str, samples: [str], emit: str -> bool) -> Result<(), str> from { emit } needs { std.sys.Fs } {
     let build = compile_sources([], root, true)?
     let .Some(reader) = move build.reader else { return .Err("No guide loaded") }
     let report = ""
     for warning in build.problems { report.push("Warning: $warning\n") }
-    if sample.is_none() {
+    if samples.is_empty() {
         build.details.visit_rules({ target, source, rule =>
             preview_rule(mut report, target, source, rule)
             .Continue
         })
-    } else if sample is .Some(name) {
-        let .Some(block) = echo.BlockState.parse(name) else { return .Err("Expected a block ID or block state, not $name") }
-        if !reader.snapshot().has_path(block.subject()) { return .Err("No subject for ${block.subject().id}") }
-        report.push("Sample: $name\n")
-        preview_sample(mut report, build.details, block)
-        match reader.follow(block.subject()) {
-            .Err(issue) => return .Err(issue.describe()),
-            .Ok(.Opened) => {
-                if reader.current() is .Some(page) { report.push(preview_page(page)) }
-                return .Ok(move report)
-            },
-            .Ok(.NoMatch) => return .Ok(move report),
-            .Ok(.Choices) => (),
-        }
+        preview_results(mut report, reader)
+        if report.is_empty() { report = "No pages or block details in this selection.\n" }
+        if !emit(report) { return .Err("Cannot print preview") }
     }
-    for i in 0..reader.count() {
-        if reader.result(i) is .Some(page) { report.push(preview_page(page)) }
+    for name in samples {
+        preview_block(mut report, mut reader, build.details, name)?
+        if !emit(report) { return .Err("Cannot print preview") }
+        report = ""
     }
-    if report.is_empty() { report = "No pages or block details in this selection.\n" }
-    .Ok(move report)
+    .Ok(())
 }
 
 priv fn build_indexes(args: Vec<str>) -> Result<(), str> needs { std.sys.Stdio, std.sys.Fs } {
-    if (args.len() == 2 || args.len() == 3) && args[0] == "--preview" {
-        let sample: Option<str> = if args.len() == 3 { .Some(args[2].clone()) } else { .None }
-        let report = preview(args[1], sample)?
-        let .Ok(_) = try std.sys.Stdio.write_out(report) else { return .Err("Cannot print preview") }
-        return .Ok(())
+    if args.len() >= 2 && args[0] == "--preview" {
+        return preview_batch(args[1], args.view_of()[2..args.len()], { text => (try std.sys.Stdio.write_out(text)).is_ok() })
     }
     let include_guide = args.len() == 5 && args[3] == "--guide"
     if args.len() != 3 && !include_guide {
-        return .Err("usage: echo-index SUBJECTS.json CONTENT OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT [BLOCK_STATE] (CONTENT is a folder or publisher/card.json)")
+        return .Err("usage: echo-index SUBJECTS.json CONTENT OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT [BLOCK_STATE ...] (CONTENT is a folder or publisher/card.json)")
     }
     let subjects = canonical(args[0])?
     // A single-file build must protect neighboring drafts as well as the input.

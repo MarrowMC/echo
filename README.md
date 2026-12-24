@@ -20,7 +20,7 @@ From this checkout with Blood 0.0.22, preview just that file. You don't need Min
 blood run echo_index.main -- --preview examples/starter/woodshop/logs.json
 ```
 
-The preview lists the page, the grain labels and a sample to try. Append `'minecraft:oak_log[axis=x]'` to see `Grain: East / west`. [Make your own pack](docs/field-guide.md#make-a-block-card) without shipping the demo content, or use the same [Blood API](docs/library.md#block-cards) in a mod.
+The preview lists the page, the grain labels and a sample to try. Append `'minecraft:oak_log[axis=x]'` to see `Grain: East / west`. Supply several states in one call to load the pack only once. [Make your own pack](docs/field-guide.md#make-a-block-card) without shipping the demo content, or use the same [Blood API](docs/library.md#block-cards) in a mod.
 
 ## Use the library
 

@@ -108,7 +108,13 @@ blood run echo_index.main -- --preview my-pack/workshop/logs.json
 blood run echo_index.main -- --preview my-pack 'minecraft:oak_log[axis=x]'
 ```
 
-Expect `Tip: Use the side face` and `Roof beams`. For a property with named values, the first command also suggests a sample. A missing property or untranslated value explains why its line stays hidden. A typo such as `page.txet` reports the file and valid fields. Fix the file and run the command again. Preview writes no indexes.
+To compare states, pass them to the same command. Echo loads the pack once, prints warnings once and reports each sample in order. An invalid sample stops the command with an error. Earlier output may already be visible.
+
+```sh
+blood run echo_index.main -- --preview examples/starter 'minecraft:oak_log[axis=y]' 'minecraft:oak_log[axis=x]'
+```
+
+For the workshop example, expect `Tip: Use the side face` and `Roof beams`. For a property with named values, the first command also suggests a sample. A missing property or untranslated value explains why its line stays hidden. A typo such as `page.txet` reports the file and valid fields. Fix the file and run the command again. Preview writes no indexes.
 
 **4. Build just your pack.** Set up the [stable SDK](../README.md#versions-and-upgrades) and choose a new output folder outside your content:
 

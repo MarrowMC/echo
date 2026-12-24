@@ -70,6 +70,12 @@ test "bad inspection data names its source and never replaces an index" {
     }
 }
 
+priv fn preview(root: str, samples: [str]) -> Result<str, str> needs { std.sys.Fs } {
+    let result = ""
+    preview_batch(root, samples, { text => result.push(text); true })?
+    .Ok(move result)
+}
+
 test "card preview uses the real reader and property mapping without writing any files" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("starter/woodshop")?
@@ -77,14 +83,56 @@ test "card preview uses the real reader and property mapping without writing any
         {"block":"minecraft:oak_log", "page":{"title":"Beams","text":"Place on a side."},
          "detail":{"label":"Grain", "property":"axis", "values":{"x":"Across"}}}
         """)?
-        let .Ok(pages) = preview("starter", .None) else { assert false; return }
+        let .Ok(pages) = preview("starter", []) else { assert false; return }
         assert pages.contains("Beams") && pages.contains("Place on a side.") && pages.contains("[woodshop:logs#page]")
-        let .Ok(report) = preview("starter", .Some("minecraft:oak_log[axis=x]")) else { assert false; return }
+        let .Ok(report) = preview("starter", ["minecraft:oak_log[axis=x]"]) else { assert false; return }
         assert report.contains("Grain: Across") && report.contains("Beams")
-        assert preview("starter", .Some("minecraft:oak_log[axis=z]")) is .Ok(other) && !other.contains("Grain:") && other.contains("axis=z in detail.values")
-        assert preview("starter", .Some("minecraft:birch_log")) is .Err(problem) && problem.contains("birch_log")
-        assert preview("starter", .Some("not-a-block")) is .Err(_)
+        assert preview("starter", ["minecraft:oak_log[axis=z]"]) is .Ok(other) && !other.contains("Grain:") && other.contains("axis=z in detail.values")
+        assert preview("starter", ["minecraft:birch_log"]) is .Err(problem) && problem.contains("birch_log")
+        assert preview("starter", ["not-a-block"]) is .Err(_)
         assert std.sys.Fs.list("starter")?.len() == 1 && std.sys.Fs.list("starter/woodshop")?.len() == 1
+    }
+}
+
+test "batch preview accepts multiple observations and checks later failures" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("content/port")?
+        std.sys.Fs.write_atomic("content/port/power.json", """
+        {"block":"port:cable", "detail":{"label":"Level", "property":"power"}}
+        """)?
+        assert build_indexes(["--preview", "content", "port:cable[power=0]", "port:cable[power=15]"]) is .Ok(())
+        let invalid = build_indexes(["--preview", "content", "port:cable[power=0]", "broken"])
+        assert invalid is .Err("Expected a block ID or block state, not broken")
+        assert std.sys.Fs.list("content/port")?.len() == 1
+    }
+}
+
+test "batched chooser, detail and article previews match independent runs in argument order" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("pack/port")?
+        std.sys.Fs.write_atomic("pack/port/north.json", """
+        {"block":"port:jetty","page":{"title":"North","text":"One"}}
+        """)?
+        std.sys.Fs.write_atomic("pack/port/south.json", """
+        {"block":"port:jetty","page":{"title":"South","text":"Two"}}
+        """)?
+        std.sys.Fs.write_atomic("pack/port/bell.json", """
+        {"block":"port:bell","detail":{"label":"Bell","text":"Ring"}}
+        """)?
+        std.sys.Fs.write_atomic("pack/port/map.json", """
+        {"block":"port:map","page":{"title":"Map","text":"Read"}}
+        """)?
+        let .Ok(choices) = preview("pack", ["port:jetty"]) else { assert false; return }
+        let .Ok(tip) = preview("pack", ["port:bell"]) else { assert false; return }
+        let .Ok(page) = preview("pack", ["port:map"]) else { assert false; return }
+        assert choices == "Sample: port:jetty\nNorth  [port:north#page]\nOne\nSouth  [port:south#page]\nTwo\n"
+        assert tip == "Sample: port:bell\nBell: Ring\n"
+        assert page == "Sample: port:map\nMap  [port:map#page]\nRead\n"
+        let samples: Vec<str> = ["port:jetty", "port:bell", "port:map", "port:jetty"]
+        assert preview("pack", samples.view_of()) is .Ok(report) && report == "$choices$tip$page$choices"
+        let calls = 0u64
+        let write = preview_batch("pack", samples.view_of(), { _ => calls += 1; calls < 2 })
+        assert write is .Err("Cannot print preview") && calls == 2
     }
 }
 
@@ -98,11 +146,11 @@ test "one file previews and builds independently of unfinished siblings" {
         {"block":"mill:press", "page":{"title":"Press", "text":"Apply power."},
          "detail":{"label":"State", "property":"run", "values":{"yes":"Working", "no":"Idle"}}}
         """)?
-        let .Ok(all) = preview(file, .None) else { assert false; return }
+        let .Ok(all) = preview(file, []) else { assert false; return }
         assert all.contains("[mill:press#page]") && all.contains("mill:press[run=no]")
         assert all.contains("Working") && all.contains("Idle")
-        assert preview(file, .Some("mill:press[run=yes]")) is .Ok(sample) && sample.contains("State: Working") && !sample.contains("Idle")
-        assert preview("pack", .None) is .Err(error) && error.contains("mill:draft.json")
+        assert preview(file, ["mill:press[run=yes]"]) is .Ok(sample) && sample.contains("State: Working") && !sample.contains("Idle")
+        assert preview("pack", []) is .Err(error) && error.contains("mill:draft.json")
         assert build_indexes(["subjects.json", file.clone(), "index.json", "--guide", "pages.json"]).is_ok()
         assert read_file("index.json") is .Ok(index) && index.contains("mill:press.json") && !index.contains("draft")
         assert read_file("pages.json") is .Ok(pages) && pages == echo.lesson_index_json([])
@@ -121,11 +169,11 @@ test "inspection-only previews explain static and unmapped details without inven
         std.sys.Fs.write_atomic("data/mill/load.json", """
         {"block":"mill:press", "detail":{"label":"Load", "property":"weight"}}
         """)?
-        let .Ok(summary) = preview("data", .None) else { assert false; return }
+        let .Ok(summary) = preview("data", []) else { assert false; return }
         assert summary.contains("Tip: Use a lever") && summary.contains("weight") && !summary.contains("No pages")
-        let .Ok(missing) = preview("data/mill/load.json", .Some("mill:press")) else { assert false; return }
+        let .Ok(missing) = preview("data/mill/load.json", ["mill:press"]) else { assert false; return }
         assert !missing.contains("Load:") && missing.contains("weight")
-        let .Ok(mixed) = preview("data", .Some("mill:press")) else { assert false; return }
+        let .Ok(mixed) = preview("data", ["mill:press"]) else { assert false; return }
         assert mixed.contains("Tip: Use a lever") && mixed.contains("Not shown: mill:load#detail")
     }
 }
@@ -152,12 +200,12 @@ test "preview explains the publisher folder and keeps optional link warnings non
         std.sys.Fs.write_atomic("pack/tips/beam.json", """
         {"block":"minecraft:oak_log","page":{"title":"Beams","text":"Make a frame."}}
         """)?
-        assert preview("pack/tips", .None) is .Err(problem) && problem.contains("publisher")
+        assert preview("pack/tips", []) is .Err(problem) && problem.contains("publisher")
         std.sys.Fs.write_atomic("pack/tips/links.json", """
         [{"key":{"id":"tips:optional","kind":"tips:link","version":1},
           "target":{"id":"other:topic","kind":"other:page","version":1}}]
         """)?
-        assert preview("pack", .None) is .Ok(report) && report.contains("other:topic") && report.contains("Beams")
+        assert preview("pack", []) is .Ok(report) && report.contains("other:topic") && report.contains("Beams")
     }
 }
 
