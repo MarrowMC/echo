@@ -1,6 +1,19 @@
 # Echo catalog measurements
 
-### 2026-12-23 - select by identity and publish read-only indexes - kept for allocation behavior
+## Binding and project edits
+
+Blood 0.0.19 (834b4810), native release mode, Linux ARM64. Measured heap allocations, not elapsed time or retained bytes.
+
+- Binding one guide page used to construct and discard its entire ancestry. With 1,000 intermediate links the reader setup used 1,055 allocations, versus 27 directly attached. Checking the published reachability index instead took **21 in both cases**. The [test](../packages/guide/src/tests.blood) compares the two costs, not a compiler-specific constant. Broken paths still report the failed reference.
+- Following that page directly used to rebuild the same ancestry. The first open measured 1,035 allocations in the deep case and seven in the shallow one. Resolving an exact, already validated page first took **one allocation in each case**. Indirect hints still follow the catalog. The same depth test checks both binding and opening.
+- Repeating the same edit on a 32-pin notebook with four rows per pin copied the document before checking equality. The provisional implementation allocated 330,000 times over 10,000 retries. Checking the stored value first measured **zero** in two runs with the order reversed. New or changed drafts still stage and encode a bounded copy. The [regression tests](../packages/plan/src/tests.blood) also check rejected writes. A timing control refused the busy host. These measurements do not imply an FPS improvement.
+
+```sh
+blood test --release -k "binding a page"
+blood test --release -k "no-op edit"
+```
+
+## Select by identity and publish read-only indexes
 
 **Target:** [Catalog.select_view](../packages/echo/src/discovery.blood) and [Snapshot.discover_view](../packages/echo/src/snapshot.blood). A named lookup previously built the ancestry trace, cloned all sibling references and sorted them, even though it returned only one. The design goal was to make successful named reads independent of sibling count, without weakening contract or parent checks.
 

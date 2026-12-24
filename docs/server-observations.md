@@ -1,18 +1,20 @@
 # What a Marrow server hook can establish
 
-**Do not award the harbor milestone from the current vanilla redstone adapter.** The integrated server confirmed the lamp changed state. The public SDK returned the same data for a lit lamp, a dark lamp and an unloaded station. This is a limitation of the tested host path, not evidence that the rule failed.
+**Live credit stays disabled.** The [current target](../README.md#versions-and-upgrades) still exposes [an override byte](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/runtime/world.blood#L634-L641) and [a frame clock](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/runtime/loader.blood#L3366-L3369). The measurements below are from an earlier host. They do not establish current vanilla server behavior.
 
 ## Reproduce
 
-Use the [Minecraft proof environment](../README.md#run-the-minecraft-proof): Blood 0.0.19 (834b4810), [Marrow 63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68), JDK 25, Minecraft 26.1.2, Linux ARM64. The test uses a new integrated-server world and the default Echo test configuration with no Vessel patches. No Marrow source edits are required.
+Build and validate the current probe with the [pinned source checkout](../README.md#versions-and-upgrades). Omit `--prepare` only with a compatible live driver, a provisioned game and a disposable test world.
 
 ```sh
-python3 scripts/verify_station.py --out dist/station-test
+python3 scripts/verify_station.py --prepare --out dist/station-test
 ```
 
-The [driver](../scripts/verify_station.py) builds its own probe pack. Use a fresh output directory. It saves the executed scenario, the pack, screenshots and the ordered vanilla markers. A nonzero exit requires investigation: the host behavior might have improved, not necessarily regressed.
+The [driver](../scripts/verify_station.py) builds the probe and runs its SDK controls. `--prepare` validates the scenario without starting the game. Only a full live run also writes screenshots and ordered vanilla markers. Investigate nonzero exits: a changed observation can indicate an improved adapter.
 
-## Independent observations
+## Historical observations
+
+Minecraft 26.1.2, JDK 25, Linux ARM64 and Blood 0.0.19. The mismatch was observed with [Marrow 63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68) and [8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293). These revisions are not current runtime pins.
 
 The driver builds a vanilla lamp at Overworld **520 80 520**, chunk **32 32**, with the power source at **521 80 520**. Only the test driver issues commands. The [Blood mod](../examples/station/marrow.blood) has world-read, asset and HUD capabilities, not administrator or world-write access. A config change carries only a request number. The next [server tick](../examples/station/source.blood) reads the SDK fields. The integrated client's HUD displays the resulting diagnostic report; it never supplies a measurement.
 
@@ -48,6 +50,6 @@ A general, read-only server query should return **one coherent result** for a wo
 - A temporary absence, such as an unloaded position, with the tick. Do not load the chunk to answer the query.
 - An unsupported or denied source, never represented by an ordinary value. A transport failure is not a sample.
 
-Bind the source to a server-owned activation. Replace the [session](../README.md#replace-a-catalog-safely) on world or clock change. Only then map known readings to `Measured`, temporary gaps to `Unavailable` and a lost capability to `Unsupported`. The library cannot authenticate a number supplied by another caller.
+Bind the source to a server-owned activation. Replace the [session](library.md#replace-a-catalog-safely) on world or clock change. Only then map known readings to `Measured`, temporary gaps to `Unavailable` and a lost capability to `Unsupported`. The library cannot authenticate a number supplied by another caller.
 
 Before enabling credit, repeat the vanilla controls with the new adapter and require positive, zero and unavailable results in their respective phases. Verify 99 qualifying ticks do not complete, tick 100 does, and an unload or activation change at tick 99 prevents completion on the next sample. The [library controls](../examples/reader/observation_tests.blood) demonstrate this policy with controlled data; real redstone-driven completion remains unverified.

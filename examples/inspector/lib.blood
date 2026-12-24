@@ -9,6 +9,7 @@ priv fn read_asset(name: str) -> Option<str> needs { marrow.Assets } {
     (try std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()])).ok()
 }
 
+@derive(Copy)
 priv enum Style { Subject, Path, Warning }
 
 priv struct Row {

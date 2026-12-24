@@ -1,0 +1,98 @@
+namespace fieldguide
+
+priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.Ui } {
+    let x = r.x + 12.0f32
+    let w = r.w - 24.0f32
+    let note = marrow.Ui.text_edit("note", e.draft.note, "Add a note...", echo_plan.NOTE_LIMIT.to_u32(),
+        marrow.rect(x, r.y + 57.0f32, w, 19.0f32), 0)
+    let item = marrow.Ui.text_edit("material", e.item, "Material...", echo_plan.NAME_LIMIT.to_u32(),
+        marrow.rect(x, r.y + 100.0f32, w - 108.0f32, 19.0f32), 0)
+    let qty = marrow.Ui.text_edit("quantity", e.count, "Qty", 10,
+        marrow.rect(x + w - 103.0f32, r.y + 100.0f32, 52.0f32, 19.0f32), marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
+    if note.changed || item.changed || qty.changed {
+        e.feedback = .None
+    }
+    if note.changed { e.draft.note = move note.value }
+    if item.changed { e.item = move item.value }
+    if qty.changed { e.count = move qty.value }
+    button("add", "+ Add", x + w - 46.0f32, r.y + 99.0f32, 46.0f32, false) || item.submitted || qty.submitted
+}
+
+priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
+    let x = r.x + 12.0f32
+    let right = r.x + r.w - 12.0f32
+    let rows = e.draft.materials.view_of()
+    let count = rows.len()
+    let ready: u64 = 0
+    for row in rows { if row.ready { ready += 1 } }
+    let top = r.y + 86.0f32
+    label("materials", "Materials", x, top, MINT)
+    label("tally", "$ready / $count ready", x + 65.0f32, top, MUTED)
+    let visible = std.f32.floor((r.h - 172.0f32) / 24.0f32).to_u64()
+    let limit = if count > visible { count - visible } else { 0u64 }
+    e.first = std.num.min(e.first, limit)
+    let action: Edit = .Idle
+    if count == 0 {
+        label("no_materials", "Add materials as you plan your build.", x, r.y + 132.0f32, MUTED)
+    }
+    for i in e.first..std.num.min(count, e.first + visible) {
+        let y = r.y + 124.0f32 + (i - e.first).to_f32() * 24.0f32
+        let row = rows[i]
+        let color = if row.ready { MINT } else { INK }
+        let mark = if row.ready { "x" } else { " " }
+        if button("check.$i", mark, x, y, 20.0f32, row.ready) { action = .Toggle(i) }
+        clipped("row.$i", "${row.quantity} x ${row.name}", x + 27.0f32, y + 6.0f32, r.w - 76.0f32, color)
+        if button("remove.$i", "-", right - 20.0f32, y, 20.0f32, false) { action = .Remove(i) }
+    }
+    // Scroll in the header, not on top of the last visible material name.
+    if e.first > 0 {
+        if button("rows_up", "^", right - 43.0f32, r.y + 78.0f32, 19.0f32, false) { action = .Scroll(e.first - 1) }
+    }
+    if e.first < limit {
+        if button("rows_down", "v", right - 19.0f32, r.y + 78.0f32, 19.0f32, false) { action = .Scroll(e.first + 1) }
+    }
+    action
+}
+
+priv fn project_form(mut e: Editor, reader: echo_guide.Reader, r: marrow.Rect, key: Edit) -> Edit needs { marrow.Ui } {
+    let x = r.x + 12.0f32
+    let right = r.x + r.w - 12.0f32
+    let action = key
+    let total = e.journal.book.entries().len()
+    let slot = e.journal.book.index(e.draft.anchor)
+    if slot is .Some(i) {
+        label("project_count", "${i + 1} / $total", right - 111.0f32, r.y + 13.0f32, MUTED)
+        if i > 0 {
+            if button("prior_pin", "<", right - 66.0f32, r.y + 7.0f32, 20.0f32, false) { action = .Select(i - 1) }
+        }
+        if i + 1 < total {
+            if button("next_pin", ">", right - 42.0f32, r.y + 7.0f32, 20.0f32, false) { action = .Select(i + 1) }
+        }
+    } else { label("new_pin", "New pin", right - 76.0f32, r.y + 13.0f32, GOLD) }
+    let title = if reader.page(e.draft.anchor) is .Some(page) { page.title.clone() } else { e.draft.anchor.id.clone() }
+    let detail = if e.draft.step is .Some(step) { "$title  /  $step" } else { title }
+    clipped("project_title", detail, x, r.y + 41.0f32, r.w - 24.0f32, GOLD)
+    if fields(mut e, r) && action is .Idle { action = .Add }
+    let row = checklist(mut e, r)
+    if !(row is .Idle) { action = row }
+    let unsaved = dirty(e)
+    let line = match e.feedback {
+        .None => if unsaved { "Unsaved edits" } else { "Local world" },
+        .Accepted => "Queued for world save",
+        .ConfirmUnpin => "Unpin again to delete this project.",
+        .Error(reason) => reason.clone(),
+    }
+    let warning = unsaved || e.feedback is .Error(_) || e.feedback is .ConfirmUnpin
+    clipped("project_status", line, x, r.y + r.h - 43.0f32, r.w - 24.0f32, if warning { GOLD } else { MINT })
+    let y = r.y + r.h - 29.0f32
+    let w = std.f32.floor((r.w - 39.0f32) / 4.0f32)
+    let back = if unsaved { "Discard" } else { "< Guide" }
+    if button("return", back, x, y, w, false) { return .Back }
+    if slot.is_some() {
+        let forget = if e.feedback is .ConfirmUnpin { "Confirm" } else { "Unpin" }
+        if button("unpin", forget, x + w + 5.0f32, y, w, false) { return .Forget }
+    }
+    if button("resume", "Open step", right - w * 2.0f32 - 5.0f32, y, w, false) { return .Resume }
+    if button("save", "Save", right - w, y, w, true) { return .Save }
+    action
+}

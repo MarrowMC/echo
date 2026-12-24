@@ -1,0 +1,174 @@
+# Echo library reference
+
+Run the examples from the repository root. [Game setup](../README.md#run-the-minecraft-proof) is only needed for the client and host probes.
+
+## Use the library
+
+With the [pinned toolchain](../README.md#versions-and-upgrades), run from the repository root:
+
+```sh
+blood check
+blood test
+blood lint
+```
+
+Copy [packages/echo](../packages/echo) into a Blood workspace, list its directory in the workspace members and add `Dep { name: "echo", caps: [] }` to the consuming package. See the [standalone reader](../examples/reader) for a complete example. The library itself requires no game, UI or filesystem capability.
+
+```blood
+let lamp = echo.Ref { id: "minecraft:redstone_lamp", kind: "minecraft:block", version: 1 }
+let guide = echo.Ref { id: "harbor:signal", kind: "guide:lesson", version: 1 }
+let catalog = echo.Catalog.new()
+assert catalog.add(lamp, .None).is_ok()
+assert catalog.add(guide, .Some(lamp.clone())).is_ok()
+
+// The consumer only needs the public subject, not a list of add-on IDs.
+let .Ok(attached) = catalog.discover(lamp) else { assert false; return }
+assert attached.len() == 1 && attached[0] == guide
+```
+
+A reference has a namespaced ID, a namespaced kind and a positive contract version. Public parts use a stable `#name`. Names are case-sensitive and limited to 256 UTF-8 bytes. Each contribution can stand alone or require one target, which may be registered later. Names are unique. Matching checks the full contract at every hop.
+
+| Public operation | Behavior |
+| --- | --- |
+| `discover(subject)` | Direct compatible contributions, sorted by public ID. Multiple annotations coexist. |
+| `descendants(subject)` | All reachable extensions, breadth-first, with depth and leaf status. Siblings use the same stable order. The subject itself is excluded. |
+| `require_path(contribution)` | Verify the path without building a list. A published snapshot uses its reachability index on success. |
+| `trace(contribution)` | Follow required links back to the root. Missing, cyclic and incompatible paths fail explicitly. |
+| `select(subject, kind, version, choice)` | Request an exclusive direct match. With `.None`, two matches are a conflict. A named choice must still match; it never silently falls back. This selects a definition, not a live provider. |
+| `diagnostics()` | Find disconnected edges and loops without knowing an add-on ID. A missing parent is reported at the broken edge, not once for every dependent. |
+
+### Publish for repeated reads
+
+Use a mutable catalog while assembling the pack. When it is ready, transfer it to one immutable snapshot. The same queries work through a borrowed reader. Changes go into a different draft, so a viewer cannot observe a half-applied update.
+
+```blood
+let snapshot = echo.Catalog.publish(move catalog)
+let .Ok(links) = snapshot.discover_view(lamp) else { assert false; return }
+assert links.len() == 1 && links[0] == guide
+let reader = snapshot.read()
+let choice = Option.Some(guide.id.clone())
+let .Ok(selected) = reader.select_view(lamp, guide.kind, guide.version, choice) else { assert false; return }
+assert selected.id == guide.id
+```
+
+This continues the example above. Publication sorts siblings once and records which entries connect to a valid root. A successful named selection looks up the ID directly, then checks the parent and contract. The borrowed form does not copy the result. To keep an answer beyond the snapshot lifetime, use the original owned operations. Automatic selection still inspects the matching sibling group to detect ambiguity. Broken paths retain their precise diagnostics.
+
+## Replace a catalog safely
+
+The [session API](../packages/echo/src/session.blood) keeps one published snapshot and its dependent state together. Use it for a live view, a set of watches or another consumer-defined value. Plain snapshots remain sufficient for static queries.
+
+1. Load a draft with `Catalog.load` or assemble it programmatically. `Catalog.prepare` publishes it in isolation and calls your builder. The builder can require particular paths, tolerate optional diagnostics, and return its own error type. Build new **transient** state here, not permanent rewards or other side effects.
+2. Create the first session with `Session.new`. Capture `session.revision()` when requesting a replacement or subscribing to observations. Carry that exact value with the work. Reading the current revision when a queued result arrives defeats the guard.
+3. End borrowed reads, then call `replace` on the single owning thread at a tick or frame boundary. The first successful replacement for that revision wins. A failed read or rejected candidate leaves the working revision and progress untouched. Successful replacement installs a fresh revision even when restoring identical content.
+4. Use `apply` to deliver queued observations. A retired revision returns `.Err(.Stale)` **without invoking the callback**. A current callback runs in place; validate before mutating because a callback returning its own error does not undo writes.
+
+```blood
+// The consumer owns the meaning of this state: a count of accepted events.
+let first = echo.Catalog.new()
+let .Ok(start) = echo.Catalog.prepare<u64, str>(move first, { _ => .Ok(0u64) }) else { assert false; return }
+let session = echo.Session.new(move start)
+let source = session.revision()
+assert session.apply(source, { mut count => count += 1 }).is_ok()
+
+let next = echo.Catalog.new()
+let .Ok(candidate) = echo.Catalog.prepare<u64, str>(move next, { _ => .Ok(0u64) }) else { assert false; return }
+let .Ok(current) = session.replace(source, move candidate) else { assert false; return }
+assert current != source
+assert session.apply(source, { mut count => count += 1 }) is .Err(.Stale)
+assert session.state().to_owned() == 0
+```
+
+The [external reader](../examples/reader/session_tests.blood) demonstrates a required route, an optional cue and a timed rule. The [Minecraft adapter](../examples/inspector/reload.blood) uses the same API for a different state type. Revisions are local to one running Blood runtime, not save IDs, network credentials, or proof of a publisher’s authority. Keep durable progress outside the replaced state. This is not a multi-writer or cross-mod transport.
+
+## Import a pack
+
+```sh
+blood run echo_index.main -- examples/subjects.json examples/content catalog.json
+```
+
+Choose distinct output files outside the content directory. Neither output can replace the subjects file.
+
+The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. Each [source](../examples/content) is an array of typed declarations with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
+
+The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
+
+A malformed or unreadable listed file prevents publication. A missing or incompatible relationship instead leaves unrelated content usable. The importer reports the publishing asset, zero-based entry, expected and observed contracts, and a possible repair. For example, requesting an unsupported cue version yields:
+
+```text
+access:pulse.json[0] access:pulse: bells:ready expected sound:cue@2, found sound:cue@1; update the reference or install a compatible definition
+```
+
+## Use rules without Minecraft
+
+```sh
+blood run research.main -- examples/research/voyage.json
+```
+
+The [research CLI](../examples/research) defines a voyage leg by route and stop. It checks wind against a typed threshold and requires three consecutive qualifying ticks. Stop 2 cannot inherit progress from stop 1. A missing sample resets the streak, which completes on tick 7 in this example.
+
+Use a `Watch<Subject, Predicate, Sample>` for a configurable rule. Feed it measurements, not booleans calculated elsewhere. Echo owns the active definition and consecutive-tick state. An external mod can implement [its own predicate and identity](../examples/reader/watch_tests.blood) without changing Echo.
+
+```blood
+let mild = echo.Threshold { comparison: .AtLeast, value: 7u32 }
+let .Some(watch) = echo.Watch.new<str, echo.Threshold<u32>, u32>(mild, 3) else { assert false; return }
+let _ = watch.observe("bay", 1, .Some(7u32))
+let _ = watch.observe("bay", 2, .Some(7u32))
+let strong = echo.Threshold { comparison: .AtLeast, value: 12u32 }
+assert watch.configure(strong, 3) is .Reset
+let .Some(progress) = watch.observe("bay", 3, .Some(12u32)) else { assert false; return }
+assert progress.elapsed == 1 && !progress.met()
+```
+
+- Equal definitions keep the current run. Changing the predicate or required duration resets it without admitting old ticks. Configuring zero ticks leaves the prior definition and evidence untouched. A predicate’s equality must include everything that determines its meaning.
+- One watch belongs to one project or owner on one monotonic clock. Choose a subject type whose equality captures continuity. Start a new watch for a new clock or provider activation. A missing sample breaks the run; duplicate and older ticks are ignored. `Progress.explain()` describes the current result, not a reward.
+- `Threshold<T>` accepts ordered measurements, returning no evidence for unordered values. `Duration<S>` remains available as a low-level primitive for already computed evidence; it cannot detect a change in the predicate that produced a boolean.
+
+## Distinguish an observation from a missing value
+
+Use a [monitor](../packages/echo/src/observation.blood) when an adapter can lose a measurement or its ability to observe at all. A monitor wraps a watch and owns the last accepted assessment. The measurement and fault types belong to the consuming mod, not a list maintained by Echo.
+
+```blood
+let dark = echo.Threshold { comparison: .Equal, value: 0u8 }
+let .Some(meter) = echo.Monitor.new<str, echo.Threshold<u8>, u8, str>(dark, 1) else { assert false; return }
+let gap = meter.record("pier", .Unavailable { tick: 9, reason: "not loaded" })
+assert gap is .Some(.Unavailable("not loaded"))
+let read = meter.record("pier", .Measured { tick: 10, value: 0 })
+assert read is .Some(.Evaluated(p)) && p.met()
+```
+
+- `Measured` carries a source tick and a value. Zero is a value. The predicate may itself return no decision.
+- `Unavailable` carries a source tick and explanation. It breaks continuity without inventing a value. Late and duplicate ticks leave the previous assessment intact.
+- `Unsupported` retires the **whole source activation**. No tick is required because the clock itself may be unavailable. A fresh monitor is required for recovery. `record` returns `.None` when a report is ignored; `latest` borrows the last accepted result.
+
+An observation is **not** a credential. Only the host adapter decides whether it has a real measurement and a trustworthy tick. Guard queued observations, including terminal faults, with the issuing [session revision](#replace-a-catalog-safely). The [external consumer](../examples/reader/observation_tests.blood) shows how to restart a provider without inheriting its previous 99 ticks.
+
+## Instance pins
+
+[Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
+
+- **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the libraries and client, independently from the save schema and content contract versions.
+- **Build once per directory.** Set `MARROW_SDK` to the intended clean Git source checkout. The scripts compile a temporary CLI and record the exact Git revision. The compiler emits `marrow.lock` with each mod’s source digest. Echo adds a create-only `marrow.lock.json` with those exact IDs, versions and digests, the verified pack digest, channel and runtime pins. Empty `layers` describe a local build, not a registry download. Keep both files next to the `.clot`. Live runs rebuild the CLI, native library and Java host together from a temporary copy of the same Git revision. Ignored output from earlier checkouts is not part of the build.
+- **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. We rechecked a 0.3.2 planner pack and its world lock using the original compiler and SDK after moving the build default to 0.3.3. Make a separate build if you intentionally change the target.
+- **World check.** `--world` reads an existing `.marrow/pack.lock.json` under the supplied world directory. It compares schema, Minecraft version and code, world data version, Marrow version, host and mod ABI, and required pack hash. Missing metadata or differences fail the check in either direction. The host’s required pack hash does not cover every client-only change. This is a local compatibility check, not authenticity verification, backup creation or a launcher-wide policy.
+
+## Save local projects
+
+Add [echo_plan](../packages/plan) to the workspace alongside `echo`. A project can target any well-formed `echo.Ref`. It does not need a guide, a catalog or a running quest. One project belongs to each exact ID, kind and version in a notebook. A step is a stable name within the target, not a frame offset.
+
+```blood
+let .Ok(book) = echo_plan.Projects.open("player", .None) else { assert false; return }
+let dock = echo.Ref { id: "sailing:route#pier", kind: "sailing:stop", version: 1 }
+let project = echo_plan.Plan {
+    anchor: dock.clone(), step: .Some("footing"), note: "Start at the north end",
+    materials: [echo_plan.Material { name: "Oak slab", quantity: 12 }]
+}
+let saved = ""
+assert book.put(project, { bytes => saved = bytes.clone(); true }).is_ok()
+let .Ok(restored) = echo_plan.Projects.open("player", .Some(saved)) else { assert false; return }
+assert restored.index(dock) == .Some(0) && restored.entries()[0] == project
+```
+
+- The host chooses one writer and a separate storage location for each world and owner. The owner label is checked on load, not authenticated. Pass `.None` **only** for a missing document. Never turn a read error into an empty notebook.
+- The callback receives the complete versioned JSON document. Return true only if the host accepted the replacement. A refusal keeps the previous state. Repeating an unchanged `put` or removing an absent anchor skips the callback. Never store a position from `index` as identity.
+- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes) and up to 32 rows with names up to 48 bytes, positive counts and manual checkmarks. The total byte limit applies even below the row limits.
+- To reopen a guide pin, use `reader.open_exact(plan.anchor, plan.step)`. Unlike `follow` it never selects a related page. A missing or incompatible page or frame leaves the current view unchanged. Use `reader.page(anchor)` for the exact translation without navigating.

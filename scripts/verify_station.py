@@ -1,17 +1,24 @@
-"""Probe Marrow 63d0096 in a disposable integrated-server world, never a user save."""
+"""Probe server observations in a disposable integrated-server world, never a user save."""
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
-import shutil
 import tempfile
 
-from verify_pack import ROOT, check_consumer, drive, fuse, text_node
+from versions import ROOT, Runtime, arguments
+from verify_pack import (
+    check_consumer,
+    copy_sources,
+    drive,
+    fuse,
+    prepare,
+    run_modes,
+    text_node,
+)
 
 
-def scenario(target: dict) -> tuple[dict, list[str]]:
+def scenario(target: dict, mc: str) -> tuple[dict, list[str]]:
     x, y, z = target["x"], target["y"], target["z"]
     if target["dimension"] != 0 or not all(type(i) is int for i in (x, y, z)):
         raise ValueError("The server control requires an integer Overworld position")
@@ -24,7 +31,7 @@ def scenario(target: dict) -> tuple[dict, list[str]]:
         "version": 1,
         "id": "echo_station",
         "world": {"name": "echo_station", "preset": "superflat"},
-        "mc_versions": ["26.1.2"],
+        "mc_versions": [mc],
         "timeout_ms": 90000,
         "steps": [
             {
@@ -132,20 +139,25 @@ def server_checks(log: str, expected: list[str]) -> list[str]:
     return actual
 
 
-def verify(sdk: Path, work: Path) -> None:
+def verify(runtime: Runtime, work: Path, mode: str) -> None:
     work.mkdir(parents=True, exist_ok=False)
-    # A literal zero cannot pass the simulated nonzero control.
-    check_consumer(sdk, "station", "echo")
     mods = work / "mods"
-    shutil.copytree(ROOT / "packages/echo", mods / "echo")
-    probe = shutil.copytree(ROOT / "examples/station", mods / "station")
+    copy_sources(ROOT / "packages/echo", mods / "echo")
+    probe = copy_sources(ROOT / "examples/station", mods / "station")
+    # A literal zero cannot pass the simulated nonzero control.
+    check_consumer(runtime, probe, "echo")
+    pack = fuse(
+        runtime, work, "station", 1, grants={"station": {"WorldRead", "Hud", "Assets"}}
+    )
+    if mode == "pack":
+        return
     target = json.loads((probe / "assets/station/target.json").read_text())
-    steps, expected = scenario(target)
-    path = work / "scenario.json"
-    path.write_text(json.dumps(steps, indent=2))
-    pack = fuse(sdk, work, "station", 1)
+    steps, expected = scenario(target, runtime.mc)
+    path = prepare(runtime, work, steps)
+    if mode != "live":
+        return
     with tempfile.TemporaryDirectory(prefix="echo-world-") as temp:
-        drive(sdk, work, pack, path, game_root=Path(temp))
+        drive(runtime, work, pack, path, game_root=Path(temp))
         (stdout,) = Path(temp).glob("opencode/marrow-e2e-*/stdout.log")
         checks = server_checks(stdout.read_text(errors="replace"), expected)
     (work / "vanilla-checks.txt").write_text("\n".join(checks) + "\n")
@@ -162,10 +174,9 @@ def main() -> None:
         required=True,
         help="fresh directory for the probe pack and results",
     )
-    args = parser.parse_args()
-    if not os.environ.get("MARROW_SDK"):
-        parser.error("set MARROW_SDK to a built Marrow checkout")
-    verify(Path(os.environ["MARROW_SDK"]).resolve(), args.out.resolve())
+    run_modes(parser)
+    with arguments(parser) as (args, runtime):
+        verify(runtime, args.out.resolve(), args.mode)
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ pub fn Reader.new(move snapshot: echo.Snapshot, move lessons: Vec<Lesson>, local
     let pages = Map.new<str, Page>()
     let hits = Vec.new<u64>()
     for lesson in move lessons {
-        if snapshot.read().trace(lesson.anchor) is .Err(error) { return .Err(.Reference(move error)) }
+        if snapshot.read().require_path(lesson.anchor) is .Err(error) { return .Err(.Reference(move error)) }
         if pages.contains(lesson.anchor.id) { return .Err(.Duplicate(lesson.anchor.id.clone())) }
         let page = compile_page(move lesson, locale)?
         hits.push(pages.len())
@@ -97,9 +97,9 @@ priv fn remember(mut r: Reader, move results: Option<Results>) {
     r.playback = .None
 }
 
-priv fn open_page(mut r: Reader, page: u64) {
+priv fn open_page(mut r: Reader, page: u64, position: u64 = 0) {
     remember(mut r, .None)
-    r.playback = .Some(Playback { page })
+    r.playback = .Some(Playback { page, position })
 }
 
 /// Open a result from the visible list. Invalid positions leave the view unchanged.
@@ -111,9 +111,37 @@ pub fn Reader.enter(mut r: Reader, index: u64) -> bool {
     true
 }
 
+priv fn exact_index(r: Reader, anchor: echo.Ref) -> Option<u64> {
+    let .Ok(i) = try r.pages.index_of_str(anchor.id) else { return .None }
+    if r.pages.values_view()[i].anchor == anchor { .Some(i) } else { .None }
+}
+
+/// Look up one exact edition without changing the search or opening a page.
+pub fn Reader.page(r: Reader, anchor: echo.Ref) -> Option<view Page> from { r } {
+    let .Some(i) = exact_index(r, anchor) else { return .None }
+    let pages = r.pages.values_view()
+    .Some(pages[i])
+}
+
+/// Open a durable bookmark, never a related page. An unavailable page,
+/// incompatible contract or missing frame leaves even running playback intact.
+pub fn Reader.open_exact(mut r: Reader, anchor: echo.Ref, frame_id: Option<str> = .None) -> bool {
+    let .Some(index) = exact_index(r, anchor) else { return false }
+    let page = r.pages.values_view()[index]
+    let position = if frame_id is .Some(id) {
+        for i in 0..page.frames.len() {
+            if page.frames[i].id == id { break i }
+        } else { return false }
+    } else { 0u64 }
+    open_page(mut r, index, position)
+    true
+}
+
 /// Follow a direct link or a contribution about a lesson, then look for
 /// lessons describing the target itself. A failed link never changes the view.
 pub fn Reader.follow(mut r: Reader, target: echo.Ref) -> Result<Destination, echo.Issue> {
+    // Direct page bindings already proved the full path at publication.
+    if r.open_exact(target) { return .Ok(.Opened) }
     let catalog = r.snapshot.read()
     let path = catalog.trace(target)?
     for id in path {

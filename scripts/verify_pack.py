@@ -10,8 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from versions import ROOT, Runtime, arguments, write_lock
 
-ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "baseline",
     "reordered",
@@ -30,19 +30,40 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
     node["label"] = expected
 
 
-def check_consumer(sdk: Path, name: str, *libraries: str) -> None:
+def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
+    """Stage only authored Blood and JSON, never local caches, links or saves."""
+
+    if target.resolve().is_relative_to(source.resolve()):
+        raise ValueError(f"Cannot stage {target} inside its source {source}")
+
+    def skip(folder: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name.startswith(".")
+            or (Path(folder) / name).is_symlink()
+            or (
+                not name.endswith((".blood", ".json"))
+                and not (Path(folder) / name).is_dir()
+            )
+        }
+
+    return shutil.copytree(source, target, ignore=skip, dirs_exist_ok=overlay)
+
+
+def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
     """Build and test an out-of-tree consumer against the distributed SDK."""
     with tempfile.TemporaryDirectory(prefix="echo-sdk-") as directory:
         root = Path(directory) / "sdk"
         subprocess.run(
-            [sdk / "dist/marrow", "sdk", "install", "--from", sdk, "--dest", root],
+            [runtime.cli, "sdk", "install", "--from", runtime.sdk, "--dest", root],
             check=True,
         )
-        client = Path("examples") / name
-        shutil.copytree(ROOT / client, root / client)
+        client = Path("examples") / source.name
+        copy_sources(source, root / client)
         for library in libraries:
-            source = Path("packages") / library
-            shutil.copytree(ROOT / source, root / source)
+            package = Path("packages") / library
+            copy_sources(ROOT / package, root / package)
         members = sorted(
             file.parent.relative_to(root).as_posix()
             for file in root.rglob("package.blood")
@@ -76,10 +97,9 @@ def without_bell(scenario: dict) -> None:
     )
 
 
-def stage_reloads(scenario: dict, assets: Path, index: dict) -> None:
-    """Compare every visible branch before and after each change in one world."""
+def stage_reloads(assets: Path, index: dict) -> None:
     inspector = assets / "inspector"
-    shutil.copytree(ROOT / "tests/addons/tides", assets / "tides")
+    copy_sources(ROOT / "tests/addons/tides", assets / "tides")
     (inspector / "invalid.json").write_text("[")
     original = index["sources"]
     for name, sources in [
@@ -92,6 +112,9 @@ def stage_reloads(scenario: dict, assets: Path, index: dict) -> None:
             json.dumps({**index, "sources": sources})
         )
 
+
+def reload_steps(scenario: dict) -> None:
+    """Compare every visible branch before and after each change in one world."""
     expanded = {"assertions": deepcopy(scenario["assertions"])}
     with_tides(expanded)
     quiet = {"assertions": deepcopy(scenario["assertions"])}
@@ -126,13 +149,14 @@ def stage_reloads(scenario: dict, assets: Path, index: dict) -> None:
     # The scenario's original assertions run after the final restoration.
 
 
-def stage(work: Path, case: str, indexer: Path) -> Path:
+def stage(work: Path, case: str, indexer: Path) -> None:
     mods = work / "mods"
-    shutil.copytree(ROOT / "packages/echo", mods / "echo")
-    shutil.copytree(ROOT / "examples/inspector", mods / "inspector")
+    copy_sources(ROOT / "packages/echo", mods / "echo")
+    copy_sources(ROOT / "examples/inspector", mods / "inspector")
     assets = mods / "inspector/assets"
-    content = shutil.copytree(ROOT / "examples/content", work / "content")
-    scenario = json.loads((ROOT / "tests/harbor.json").read_text())
+    content = copy_sources(ROOT / "examples/content", work / "content")
+    index_file = work / "index.json"
+    command = [indexer, ROOT / "examples/subjects.json", content, index_file]
     if case in ("reordered", "missing", "restored"):
         guide = content / "harbor/lesson.json"
         entries = json.loads(guide.read_text())
@@ -141,18 +165,40 @@ def stage(work: Path, case: str, indexer: Path) -> Path:
         bell = content / "bells/cue.json"
         bell.unlink()
         if case == "restored":
+            # Observe the gap before restoring, then refresh the same index.
+            subprocess.run(command, check=True)
+            if "bells:cue.json" in json.loads(index_file.read_text())["sources"]:
+                raise RuntimeError("The removed cue survived reindexing")
             shutil.copyfile(ROOT / "examples/content/bells/cue.json", bell)
-        else:
-            without_bell(scenario)
     if case == "extended":
         # Only the add-on folder changes. The consumer knows neither cue's ID.
-        shutil.copytree(ROOT / "tests/addons/tides", content / "tides")
-        with_tides(scenario)
+        copy_sources(ROOT / "tests/addons/tides", content / "tides")
     if case == "mismatch":
         pulse = content / "access/pulse.json"
         data = json.loads(pulse.read_text())
         data[0]["target"]["version"] = 2
         pulse.write_text(json.dumps(data))
+
+    subprocess.run(command, check=True)
+    index = json.loads(index_file.read_text())
+    if case == "reordered":
+        # Exercise the runtime independently of the importer's canonical ordering.
+        index["sources"].reverse()
+    stage_index(content, assets, "inspector", "catalog.json", index)
+    if case == "reload":
+        stage_reloads(assets, index)
+
+
+def scenario_for(case: str, mc: str) -> dict:
+    scenario = json.loads((ROOT / "tests/harbor.json").read_text())
+    scenario["mc_versions"] = [mc]
+    if case == "missing":
+        without_bell(scenario)
+    elif case == "extended":
+        with_tides(scenario)
+    elif case == "reload":
+        reload_steps(scenario)
+    elif case == "mismatch":
         replace_label(
             scenario, "minecraft:", "minecraft:redstone_lamp  /  5 contributions"
         )
@@ -168,20 +214,7 @@ def stage(work: Path, case: str, indexer: Path) -> Path:
             scenario, "Echo  /", "Echo  /  Extension explorer    4 paths    1 issue"
         )
 
-    index_file = work / "index.json"
-    subprocess.run(
-        [indexer, ROOT / "examples/subjects.json", content, index_file], check=True
-    )
-    index = json.loads(index_file.read_text())
-    if case == "reordered":
-        # Exercise the runtime independently of the importer's canonical ordering.
-        index["sources"].reverse()
-    stage_index(content, assets, "inspector", "catalog.json", index)
-    if case == "reload":
-        stage_reloads(scenario, assets, index)
-    scenario_file = work / "scenario.json"
-    scenario_file.write_text(json.dumps(scenario))
-    return scenario_file
+    return scenario
 
 
 def stage_index(
@@ -197,29 +230,87 @@ def stage_index(
     (assets / owner / filename).write_text(json.dumps(index))
 
 
-def verify(sdk: Path, work: Path, case: str, pack_only: bool, indexer: Path) -> None:
+def run_modes(parser: argparse.ArgumentParser) -> None:
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--pack-only",
+        action="store_const",
+        const="pack",
+        dest="mode",
+        help="build and inspect without launching",
+    )
+    modes.add_argument(
+        "--prepare",
+        action="store_const",
+        const="prepare",
+        dest="mode",
+        help="also write and validate each scenario without launching",
+    )
+    parser.set_defaults(mode="live")
+
+
+def prepare(runtime: Runtime, work: Path, scenario: dict) -> Path:
+    """The standalone e2e validator only inspects the first launch."""
+    path = work / "scenario.json"
+    documents = {path: scenario}
+    if "relaunch" in scenario:
+        replay = {
+            k: v for k, v in scenario.items() if k not in ("relaunch", "reload_steps")
+        }
+        replay["steps"] = scenario["reload_steps"]
+        documents[work / "scenario-reload.json"] = replay
+    for dest, document in documents.items():
+        dest.write_text(
+            json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        subprocess.run(
+            [runtime.cli, "e2e", "--scenario", dest, "--validate"],
+            cwd=runtime.sdk,
+            check=True,
+        )
+    return path
+
+
+def verify(runtime: Runtime, work: Path, case: str, mode: str, indexer: Path) -> None:
     print(f"{case}: {work}", flush=True)
     work.mkdir(parents=True, exist_ok=False)
-    scenario = stage(work, case, indexer)
+    stage(work, case, indexer)
     expected_assets = {"missing": 7, "extended": 9, "reload": 14}.get(case, 8)
-    pack = fuse(sdk, work, "harbor", expected_assets)
-    if not pack_only:
-        drive(sdk, work, pack, scenario)
+    pack = fuse(
+        runtime,
+        work,
+        "harbor",
+        expected_assets,
+        grants={"inspector": {"Hud", "Assets"}},
+    )
+    if mode != "pack":
+        path = prepare(runtime, work, scenario_for(case, runtime.mc))
+        if mode == "live":
+            drive(runtime, work, pack, path)
 
 
-def fuse(sdk: Path, work: Path, name: str, expected_assets: int) -> Path:
-    cli = sdk / "dist/marrow"
+def fuse(
+    runtime: Runtime,
+    work: Path,
+    name: str,
+    expected_assets: int,
+    *,
+    grants: dict[str, set[str]],
+) -> Path:
     pack = work / f"{name}.clot"
+    lock = work / "marrow.lock.json"
+    if lock.exists() or pack.exists():
+        raise FileExistsError(f"Refusing to replace a pinned build in {work}")
     subprocess.run(
         [
-            cli,
+            runtime.cli,
             "fuse",
             "--compile",
             work / "mods",
             "--sdk",
-            sdk,
+            runtime.sdk,
             "--mc",
-            "26.1.2",
+            runtime.mc,
             "--no-vessel-patches",
             "-o",
             pack,
@@ -227,31 +318,63 @@ def fuse(sdk: Path, work: Path, name: str, expected_assets: int) -> Path:
         cwd=work,
         check=True,
     )
-    inspected = subprocess.run(
-        [cli, "inspect", pack, "--json"], cwd=work, stdout=subprocess.PIPE, check=True
-    )
-    metadata = json.loads(inspected.stdout)
-    expected_mods = {p.parent.name for p in (work / "mods").glob("*/marrow.blood")}
+    metadata = runtime.inspect(pack)
+    pins = runtime.lock(pack, metadata)
+    check_contents(pack, metadata, expected_assets, grants)
+    write_lock(lock, pins)
+    return pack
+
+
+def check_contents(
+    pack: Path, metadata: dict, expected_assets: int, grants: dict[str, set[str]]
+) -> None:
+    expected_mods = {
+        p.parent.name for p in (pack.parent / "mods").glob("*/marrow.blood")
+    }
     if (
-        not metadata["digest_ok"]
-        or metadata["mod_count"] != len(expected_mods)
+        metadata["mod_count"] != len(expected_mods)
         or {mod["id"] for mod in metadata["mods"]} != expected_mods
         or metadata["assets"] != expected_assets
     ):
         raise RuntimeError(f"Unexpected contents in {pack}")
-    return pack
+    # Only the consuming mod may register hooks or request capabilities.
+    for mod in metadata["mods"]:
+        mod_id = mod["id"]
+        caps = {
+            item.strip().removeprefix(".")
+            for item in mod["caps"].strip("[]").split(",")
+            if item
+        }
+        if caps != grants.get(mod_id, set()) or (
+            mod_id not in grants and mod["hooks_mask"]
+        ):
+            raise RuntimeError(
+                f"Unexpected grants in {mod_id}: {mod['caps']}, {mod['hooks']}"
+            )
 
 
 def drive(
-    sdk: Path, work: Path, pack: Path, scenario: Path, *, game_root: Path | None = None
+    runtime: Runtime,
+    work: Path,
+    pack: Path,
+    scenario: Path,
+    *,
+    game_root: Path | None = None,
 ) -> None:
-    cli = sdk / "dist/marrow"
+    if runtime.native is None:
+        raise ValueError("Live verification requires a freshly built runtime")
+    runtime.verify(pack)
+    cli = runtime.cli
     driver = [
         cli,
         "mc-driver",
         "--require-runtime",
+        "--agent-jar",
+        runtime.sdk / "host/build/marrow-agent-core.jar",
+        "--dll",
+        runtime.native,
         "--mc",
-        "26.1.2",
+        runtime.mc,
         "--clot",
         pack,
         "--scenario",
@@ -270,35 +393,38 @@ def drive(
             *driver,
         ]
     # This Marrow driver defaults to x86-64 on Linux when Bash hasn't exported HOSTTYPE.
-    env = {**os.environ, "HOSTTYPE": platform.machine()}
+    env = {**os.environ, "HOSTTYPE": platform.machine(), "MARROW_SDK": str(runtime.sdk)}
     if game_root is not None:
         # Keep the disposable world just long enough to check server-side evidence.
         env["TMPDIR"] = str(game_root)
         driver.append("--keep-gamedir")
-    subprocess.run(driver, cwd=sdk, env=env, check=True)
+    subprocess.run(driver, cwd=runtime.sdk, env=env, check=True)
+
+
+def fresh_output(path: Path) -> Path:
+    # Reserve the whole run before staging any case, not just one case at a time.
+    path.mkdir(parents=True, exist_ok=False)
+    return path.resolve()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES)
-    parser.add_argument(
-        "--pack-only", action="store_true", help="skip Minecraft; not a live proof"
-    )
+    run_modes(parser)
     parser.add_argument(
         "--out", type=Path, help="keep packs and results under a fresh directory"
     )
-    args = parser.parse_args()
-    if not os.environ.get("MARROW_SDK"):
-        parser.error("set MARROW_SDK to a built Marrow checkout")
-    sdk = Path(os.environ["MARROW_SDK"]).resolve()
-    with tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp:
-        out = args.out.resolve() if args.out else Path(tmp)
+    with (
+        arguments(parser) as (args, runtime),
+        tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
+    ):
+        out = fresh_output(args.out) if args.out else Path(tmp)
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
             ["blood", "build", "echo_index.main", "-o", indexer], cwd=ROOT, check=True
         )
         for case in [args.case] if args.case else CASES:
-            verify(sdk, out / case, case, args.pack_only, indexer)
+            verify(runtime, out / case, case, args.mode, indexer)
         if not args.case:
             expected = (out / "baseline/index.json").read_bytes()
             for case in ("reordered", "restored", "mismatch"):

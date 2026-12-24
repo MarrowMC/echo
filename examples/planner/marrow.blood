@@ -1,0 +1,11 @@
+Mod {
+    id: "fieldguide"
+    name: "Echo field guide with local projects"
+    version: "0.2.0"
+    sdk: "^0.3.2"
+    side: .Client
+    mc: ["26.4.1"]
+    caps: [.Assets, .Hud, .Input, .WorldWrite]
+    hooks: [.ClientTick, .Input, .Hud2d, .Shutdown]
+    deps: ["echo_guide", "echo_plan"]
+}

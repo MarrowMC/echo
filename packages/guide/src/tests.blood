@@ -228,3 +228,67 @@ test "a guide validates asset names before reading and rejects missing or malfor
     assert Reader.load(catalog(), huge, read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
     assert Reader.load(catalog(), index, { _ => .Some(huge.clone()) }, "en_us") is .Err(.Reference(.TooLarge("port:guide/x.json")))
 }
+
+test "a bookmark resumes the named frame after a reorder and restores the prior selection" {
+    let chapter = lesson()
+    let swap = chapter.frames[0].clone()
+    chapter.frames[0] = chapter.frames[1].clone()
+    chapter.frames[1] = move swap
+    let .Ok(reader) = Reader.new(catalog(), [article(), move chapter], "es_es") else { assert false; return }
+    reader.search("tide")
+    assert reader.page(step()) is .Some(local) && local.title == "Lámpara"
+    assert reader.open_exact(step(), .Some("lit"))
+    assert reader.position() == 0 && !reader.playing() && reader.caption() == "Mira la luz"
+    assert reader.back() && reader.query() == "tide" && reader.count() == 1
+    assert reader.open_exact(route()) && reader.current() is .Some(page) && page.anchor == route()
+}
+
+test "a missing bookmarked page or frame never falls back to a relative" {
+    let .Ok(reader) = Reader.new(catalog(), [lesson()], "en_us") else { assert false; return }
+    assert reader.enter(0) && reader.next() && reader.play()
+    assert reader.page(hint()).is_none() && reader.page(echo.Ref { version: 2, ..step() }).is_none()
+    assert !reader.open_exact(hint()) && !reader.open_exact(lamp())
+    assert !reader.open_exact(echo.Ref { version: 2, ..step() })
+    assert !reader.open_exact(key("port:signal#test", "other:step"))
+    assert !reader.open_exact(step(), .Some("gone"))
+    assert reader.caption() == "Observe the glow" && reader.playing()
+    assert reader.back() && !reader.can_back()
+}
+
+priv fn binding_cost(depth: u64) -> (u64, u64) {
+    let draft = echo.Catalog.new()
+    let parent = lamp()
+    assert draft.add(parent, .None).is_ok()
+    for i in 0..depth {
+        let child = key("ports:intermediate_contribution_$i", "ports:note")
+        assert draft.add(child, .Some(parent.clone())).is_ok()
+        parent = move child
+    }
+    assert draft.add(step(), .Some(parent)).is_ok()
+    let snapshot = echo.Catalog.publish(move draft)
+    let pages: Vec<Lesson> = [lesson()]
+    let before = std.perf.heap_allocs()
+    let result = Reader.new(move snapshot, move pages, "en_us")
+    let cost = std.perf.heap_allocs() - before
+    let .Ok(reader) = result else { assert false; return (0, 0) }
+    assert reader.count() == 1
+    let start = std.perf.heap_allocs()
+    assert reader.follow(step()) is .Ok(.Opened)
+    let link_cost = std.perf.heap_allocs() - start
+    assert reader.current() is .Some(page) && page.anchor == step()
+    (cost, link_cost)
+}
+
+test "binding a page does not allocate the full ancestry of a published contribution" {
+    let (direct, direct_link) = binding_cost(0)
+    let (nested, nested_link) = binding_cost(1000)
+    assert nested == direct
+    assert nested_link == direct_link
+}
+
+test "binding still reports the first disconnected parent instead of accepting a present anchor" {
+    let c = echo.Catalog.new()
+    assert c.add(step(), .Some(lamp())).is_ok()
+    let result = Reader.new(echo.Catalog.publish(move c), [lesson()], "en_us")
+    assert result is .Err(.Reference(.Missing("minecraft:redstone_lamp")))
+}

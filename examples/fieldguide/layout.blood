@@ -122,17 +122,22 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
     action
 }
 
-priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
-    let (sw, sh) = marrow.Ui.viewport()
-    if sw < 292.0f32 || sh < 228.0f32 {
-        label("small", "Reduce GUI scale to read Echo", 8.0f32, 45.0f32, GOLD)
-        if button("close", "Close", 8.0f32, 61.0f32, 60.0f32, false) { return .Close }
-        return .Idle
-    }
+priv fn bounds(sw: f32, sh: f32) -> Option<marrow.Rect> {
+    if sw < 292.0f32 || sh < 228.0f32 { return .None }
     let w = std.num.min(sw - 12.0f32, 396.0f32)
     let h = std.num.min(sh - 10.0f32, 248.0f32)
     let x = std.f32.floor((sw - w) / 2.0f32)
     let y = std.f32.floor((sh - h) / 2.0f32)
+    .Some(marrow.rect(x, y, w, h))
+}
+
+priv fn small_window() -> bool needs { marrow.Ui } {
+    label("small", "Reduce GUI scale to read Echo", 8.0f32, 45.0f32, GOLD)
+    button("close", "Close", 8.0f32, 61.0f32, 60.0f32, false)
+}
+
+priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h)
     fill(0.0f32, 0.0f32, sw, sh, 0x0C122093u32)
     fill(x + 2.0f32, y + 3.0f32, w, h, 0x0E1827A8u32)
     fill(x, y, w, h, EDGE)
@@ -141,10 +146,17 @@ priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
     book_icon(x + 11.0f32, y + 11.0f32)
     label("brand", "ECHO", x + 36.0f32, y + 13.0f32, MINT)
     fill(x + 68.0f32, y + 10.0f32, 1.0f32, 14.0f32, 0x4A606CFFu32)
+    label("title", heading, x + 77.0f32, y + 13.0f32, INK)
+    button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false)
+}
+
+priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
+    let .Some(r) = bounds(sw, sh) else { return if small_window() { .Close } else { .Idle } }
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h)
     let chooser = desk.reader.current().is_none() && desk.reader.can_back()
     let heading = if chooser { "Related pages" } else { "Field guide" }
-    label("title", heading, x + 77.0f32, y + 13.0f32, INK)
-    if button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false) { return .Close }
+    if window(r, heading, sw, sh) { return .Close }
     if sh >= h + 45.0f32 {
         let hint = if desk.reader.frame().is_some() {
             "Left / Right: Step    Space: Play    R: Replay    Backspace: Back    Esc: Close"

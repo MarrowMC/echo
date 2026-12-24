@@ -37,7 +37,8 @@ priv fn qualified(name: str, allow_part: bool) -> bool {
     colon && !empty
 }
 
-priv fn Ref.valid(r: Ref) -> bool {
+/// Check syntax and version without requiring the publisher to be installed.
+pub fn Ref.valid(r: Ref) -> bool {
     r.version != 0 && qualified(r.id, true) && qualified(r.kind, false)
 }
 
@@ -107,8 +108,9 @@ priv fn resolve_slot(c: Catalog, request: Ref) -> Result<u64, Issue> {
     .Ok(slot)
 }
 
-/// Validate without materializing a list of names just to discard it.
-priv fn require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
+/// Verify the exact contract and its ancestors without producing a path. A
+/// published catalog checks the precomputed reachability bit on success.
+pub fn Catalog.require_path(c: Catalog, target: Ref) -> Result<(), Issue> {
     if !target.valid() { return .Err(.Invalid(target.id.clone())) }
     let slot = resolve_slot(c, target)?
     if c.reachable is .Some(connected) {

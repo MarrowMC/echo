@@ -1,51 +1,39 @@
 """Compare native pack outputs. This does not exercise calls between live mods."""
 
-import os
+import argparse
 from pathlib import Path
-import shutil
-import subprocess
 import tempfile
 
+from verify_pack import copy_sources, fuse
+from versions import ROOT, Runtime, arguments
 
-PROVIDER = Path(__file__).resolve().parents[1] / "tests/waypoint"
 
-
-def build(cli: Path, root: Path, case: str) -> Path:
+def build(runtime: Runtime, root: Path, case: str, manifest: str) -> Path:
     output = root / case
-    output.mkdir()
-    subprocess.run(
-        [
-            cli,
-            "fuse",
-            "--compile",
-            "waypoint",
-            "--mc",
-            "26.1.2",
-            "--no-vessel-patches",
-            "-o",
-            output / "route.clot",
-        ],
-        cwd=root,
-        check=True,
-    )
+    source = copy_sources(ROOT / "tests/waypoint", output / "mods/waypoint")
+    (source / "marrow.blood").write_text(manifest)
+    fuse(runtime, output, "route", 0, grants={"waypoint": set()})
     return output
 
 
 def main() -> None:
-    cli = Path(os.environ["MARROW_SDK"]).resolve() / "dist/marrow"
-    with tempfile.TemporaryDirectory(prefix="echo-exports-") as directory:
+    parser = argparse.ArgumentParser(description=__doc__)
+    with (
+        arguments(parser) as (_, runtime),
+        tempfile.TemporaryDirectory(prefix="echo-exports-") as directory,
+    ):
         root = Path(directory)
-        source = shutil.copytree(PROVIDER, root / "waypoint")
-        manifest = source / "marrow.blood"
-        original = manifest.read_text()
-        manifest.write_text(original.replace('["waypoint.current"]', "[]"))
-        baseline = build(cli, root, "baseline")
-        manifest.write_text(original)
-        exported = build(cli, root, "exported")
-        manifest.write_text(
-            original.replace("[.ClientTick]", "[.ClientTick, .Shutdown]")
+        original = (ROOT / "tests/waypoint/marrow.blood").read_text()
+        baseline = build(
+            runtime, root, "baseline", original.replace('["waypoint.current"]', "[]")
         )
-        control = build(cli, root, "control")
+        exported = build(runtime, root, "exported", original)
+        control = build(
+            runtime,
+            root,
+            "control",
+            original.replace("[.ClientTick]", "[.ClientTick, .Shutdown]"),
+        )
 
         for name in ("marrow.lock", "generated_dispatch.blood", "route.clot"):
             before = (baseline / name).read_bytes()
