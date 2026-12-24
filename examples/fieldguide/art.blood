@@ -42,7 +42,7 @@ priv fn check_art(art: Art) -> Result<(), str> {
     .Ok(())
 }
 
-priv fn stamp(tile: Tile, x: f32, y: f32, scale: f32) needs { marrow.UiV2 } {
+priv fn stamp(tile: Tile, x: f32, y: f32, scale: f32) needs { marrow.Ui } {
     for row in 0u64..16u64 {
         let pixels = tile.rows[row]
         let col: u64 = 0
@@ -56,7 +56,7 @@ priv fn stamp(tile: Tile, x: f32, y: f32, scale: f32) needs { marrow.UiV2 } {
     }
 }
 
-priv fn picture(art: Art, visual: str, x: f32, y: f32, w: f32) needs { marrow.UiV2 } {
+priv fn picture(art: Art, visual: str, x: f32, y: f32, w: f32) needs { marrow.Ui } {
     bevel(x, y, w, 82.0f32, 0x12202BFFu32, 0x0B131AFFu32, 0x435865FFu32)
     let .Some(diagram) = art.diagrams.get_view(visual) else {
         label("fallback", "Diagram unavailable", x + 12.0f32, y + 35.0f32, GOLD)

@@ -3,7 +3,7 @@ Library {
     name: "Echo"
     version: "0.1.0"
     side: .Both
-    mc: ["26.1.2"]
+    mc: ["26.4.1"]
     caps: []
     hooks: []
     deps: []

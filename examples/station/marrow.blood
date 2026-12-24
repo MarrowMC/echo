@@ -3,7 +3,7 @@ Mod {
     name: "Echo station probe"
     version: "0.1.0"
     side: .Both
-    mc: ["26.1.2"]
+    mc: ["26.4.1"]
     caps: [.Hud, .WorldRead, .Assets]
     hooks: [.WorldLoad, .ServerTick, .ChunkLoad, .ChunkUnload, .Hud2d, .ConfigReload, .Shutdown]
     deps: ["echo"]

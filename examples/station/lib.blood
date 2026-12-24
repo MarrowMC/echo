@@ -72,12 +72,12 @@ pub fn on_config_reload() needs { marrow.Core } {
     let _ = with_probe(marrow.Core.state_handle_get(), { mut probe => probe.pending = .Some(number) })
 }
 
-pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2 } {
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui } {
     let ready = with_probe(marrow.Core.state_handle_get(), { mut probe =>
         if probe.report is .Some(lines) { draw(lines) }
     })
     if !ready {
-        marrow.UiV2.glyph_run("station_error", "Echo: cannot read station:target.json", 16.0f32, 37.0f32, 0, 1.0f32, 0xFFBE75FFu32, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run("station_error", "Echo: cannot read station:target.json", 16.0f32, 37.0f32, 0, 1.0f32, 0xFFBE75FFu32, marrow.GLYPH_FLAG_SHADOW)
     }
 }
 

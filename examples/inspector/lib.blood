@@ -81,23 +81,23 @@ priv fn build_report(publication: echo.Snapshot, name: str) -> Result<Report, st
     .Ok(Report { name: name.clone(), status: "Active catalog: $name", title: move title, rows: move rows })
 }
 
-priv fn draw(report: Report, status: str, failed: bool) needs { marrow.UiV2 } {
-    let (width, _) = marrow.UiV2.viewport()
-    let panel_w = marrow.UiV2.measure_text(report.title, 0, 1.0f32, 0) + 16.0f32
+priv fn draw(report: Report, status: str, failed: bool) needs { marrow.Ui } {
+    let (width, _) = marrow.Ui.viewport()
+    let panel_w = marrow.Ui.measure_text(report.title, 0, 1.0f32, 0) + 16.0f32
     for row in report.rows {
-        let w = marrow.UiV2.measure_text(row.label, 0, 1.0f32, 0) + 23.0f32
+        let w = marrow.Ui.measure_text(row.label, 0, 1.0f32, 0) + 23.0f32
         if w > panel_w { panel_w = w }
     }
-    let status_w = marrow.UiV2.measure_text(status, 0, 1.0f32, 0) + 16.0f32
+    let status_w = marrow.Ui.measure_text(status, 0, 1.0f32, 0) + 16.0f32
     if status_w > panel_w { panel_w = status_w }
     if panel_w > width - 16.0f32 { panel_w = width - 16.0f32 }
     let bounds = marrow.rect(8.0f32, 30.0f32, panel_w, 37.0f32 + report.rows.len().to_f32() * 13.0f32)
-    marrow.UiV2.surface(bounds, marrow.SurfaceStyle {
+    marrow.Ui.surface(bounds, marrow.SurfaceStyle {
         mode: marrow.SURF_SOLID_RECT, rgba0: 0x111922EEu32, rgba1: 0x49626CFFu32,
         radius_px: 0, border_half_px: 2, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: marrow.SURF_FLAG_BORDER
     })
-    marrow.UiV2.push_clip(bounds)
-    marrow.UiV2.glyph_run("title", report.title, 16.0f32, 37.0f32, 0, 1.0f32, 0x89EBCAFFu32, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.push_clip(bounds)
+    marrow.Ui.glyph_run("title", report.title, 16.0f32, 37.0f32, 0, 1.0f32, 0x89EBCAFFu32, marrow.GLYPH_FLAG_SHADOW)
     let y = 52.0f32
     for row in report.rows {
         let (x, color) = match row.style {
@@ -105,15 +105,15 @@ priv fn draw(report: Report, status: str, failed: bool) needs { marrow.UiV2 } {
             .Path => (23.0f32, 0xF0F4F6FFu32),
             .Warning => (16.0f32, 0xFFBE75FFu32),
         }
-        marrow.UiV2.glyph_run(row.id, row.label, x, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run(row.id, row.label, x, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
         y += 13.0f32
     }
     let color = if failed { 0xFFBE75FFu32 } else { 0x9BB4C8FFu32 }
-    marrow.UiV2.glyph_run("status", status, 16.0f32, y + 1.0f32, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
-    marrow.UiV2.pop_clip()
+    marrow.Ui.glyph_run("status", status, 16.0f32, y + 1.0f32, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.pop_clip()
 }
 
-priv fn draw_inspector(inspector: Inspector) needs { marrow.UiV2 } {
+priv fn draw_inspector(inspector: Inspector) needs { marrow.Ui } {
     match inspector {
         .Active { session, warning } => {
             let report = session.state()
@@ -123,14 +123,14 @@ priv fn draw_inspector(inspector: Inspector) needs { marrow.UiV2 } {
             }
         },
         .Unavailable(reason) => {
-            marrow.UiV2.glyph_run("status", reason, 16.0f32, 37.0f32, 0, 1.0f32, 0xFFBE75FFu32, marrow.GLYPH_FLAG_SHADOW)
+            marrow.Ui.glyph_run("status", reason, 16.0f32, 37.0f32, 0, 1.0f32, 0xFFBE75FFu32, marrow.GLYPH_FLAG_SHADOW)
         },
     }
 }
 
 /// The first HUD frame reads current config. Later updates arrive through
 /// Marrow's reload hook, never by scanning assets in the draw loop.
-pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Assets } {
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets } {
     let handle = marrow.Core.state_handle_get()
     if handle == 0 {
         let inspector = open_inspector()

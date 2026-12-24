@@ -3,7 +3,7 @@ Mod {
     name: "Echo reference inspector"
     version: "0.1.0"
     side: .Client
-    mc: ["26.1.2"]
+    mc: ["26.4.1"]
     caps: [.Hud, .Assets]
     hooks: [.Hud2d, .ConfigReload, .Shutdown]
     deps: ["echo"]

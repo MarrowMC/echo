@@ -1,6 +1,6 @@
 namespace fieldguide
 
-priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.UiV2 } {
+priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
     let nav = if w < 350.0f32 { 111.0f32 } else { 137.0f32 }
     let query = desk.reader.query().to_owned()
     let count = desk.reader.count()
@@ -8,7 +8,7 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
     let choice: Action = .Idle
     bevel(x, y, nav, h, 0x1D2B35FFu32, EDGE, 0x405661FFu32)
     let field = marrow.rect(x + 6.0f32, y + 7.0f32, nav - 34.0f32, 18.0f32)
-    let search = marrow.UiV2.text_edit("search", query, "Search...", 80, field, 0)
+    let search = marrow.Ui.text_edit("search", query, "Search...", 80, field, 0)
     if button("clear", "x", x + nav - 24.0f32, y + 6.0f32, 18.0f32, false) {
         choice = .Search("")
     } else if search.changed {
@@ -41,17 +41,17 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
         let ry = top + (i - start).to_f32() * 27.0f32
         let id = "result.$i"
         let bounds = marrow.rect(x + 4.0f32, ry, nav - 8.0f32, 25.0f32)
-        let hit = marrow.UiV2.sense(id, .Button, entry.title, bounds)
+        let hit = marrow.Ui.sense(id, .Button, entry.title, bounds)
         let selected = i == cursor
         if selected || hit.hovered {
             fill(bounds.x, ry, bounds.w, bounds.h, if hit.hovered { 0x3A555FFFu32 } else { 0x284944FFu32 })
             fill(bounds.x, ry, 2.0f32, bounds.h, MINT)
         }
-        marrow.UiV2.push_clip(bounds)
+        marrow.Ui.push_clip(bounds)
         label("${id}.title", entry.title, x + 10.0f32, ry + 3.0f32, if selected { MINT } else { INK })
         let detail = if entry.frames.is_empty() { "Article" } else { "${entry.frames.len()} steps" }
         label("${id}.type", detail, x + 10.0f32, ry + 14.0f32, MUTED)
-        marrow.UiV2.pop_clip()
+        marrow.Ui.pop_clip()
         if hit.clicked { choice = .Open(i) }
     }
     if !desk.book.shortcuts.is_empty() { label("links", "Quick links", x + 9.0f32, links, GOLD) }
@@ -81,7 +81,7 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
     choice
 }
 
-priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.UiV2 } {
+priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
     let .Some(page) = desk.reader.current() else { return .Idle }
     let action: Action = .Idle
     let right = x + w - 6.0f32
@@ -122,8 +122,8 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
     action
 }
 
-priv fn render(mut desk: Desk) -> Action needs { marrow.UiV2 } {
-    let (sw, sh) = marrow.UiV2.viewport()
+priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
     if sw < 292.0f32 || sh < 228.0f32 {
         label("small", "Reduce GUI scale to read Echo", 8.0f32, 45.0f32, GOLD)
         if button("close", "Close", 8.0f32, 61.0f32, 60.0f32, false) { return .Close }

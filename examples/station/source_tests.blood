@@ -10,10 +10,10 @@ test "the probe reads real SDK fields at the exact block and signed chunk" {
     assert chunk_of(0) == 0 && chunk_of(15) == 0 && chunk_of(16) == 1
     marrow.sim_set_chunk_loaded(sim, 0, -2, 2, true)
     provide { marrow.SimHost(sim) } {
-        marrow.World.set_block(0, -17, 80, 32, 71)
-        marrow.World.redstone_set(0, -17, 80, 32, 12)
+        marrow.WorldWrite.set_block(0, -17, 80, 32, 71)
+        marrow.WorldWrite.redstone_set(0, -17, 80, 32, 12)
     }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let observed = read_mirror(site)
         assert observed.loaded && observed.block == 71 && observed.signal == 12
         let next = read_mirror(Position { x: -16, ..site })
@@ -34,10 +34,10 @@ test "a server refresh delivers the sampled values to the diagnostic view but no
     })
     marrow.sim_set_chunk_loaded(sim, 0, 32, 32, true)
     provide { marrow.SimHost(sim) } {
-        marrow.World.set_block(0, 520, 80, 520, 404)
-        marrow.World.redstone_set(0, 520, 80, 520, 13)
+        marrow.WorldWrite.set_block(0, 520, 80, 520, 404)
+        marrow.WorldWrite.redstone_set(0, 520, 80, 520, 13)
     }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let .Some(probe) = open_probe() else { assert false; return }
         server_step(mut probe)
         assert probe.report is .Some(a) && a.raw == "SDK mirror: loaded=true  block=404  override=13"
@@ -52,7 +52,7 @@ test "a server refresh delivers the sampled values to the diagnostic view but no
 test "a missing station is cached until world load, and shutdown retires the handle" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         on_server_tick()
         let first = marrow.Core.state_handle_get()
         assert first != 0

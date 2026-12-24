@@ -3,7 +3,7 @@ Mod {
     name: "Echo field guide"
     version: "0.1.0"
     side: .Client
-    mc: ["26.1.2"]
+    mc: ["26.4.1"]
     caps: [.Assets, .Hud, .Input]
     hooks: [.ClientTick, .Input, .Hud2d, .Shutdown]
     deps: ["echo_guide"]
