@@ -1,0 +1,221 @@
+namespace reader
+
+priv fn card_asset(name: str) -> Option<str> {
+    if name == "grove:logs.json" {
+        return .Some("""
+        {
+          "block":"minecraft:oak_log",
+          "page":{"title":"Lay a log sideways", "text":"Place it against a side.", "keywords":["beam"]},
+          "detail":{"label":"Grain", "property":"axis", "values":{"y":"Upright"}}
+        }
+        """)
+    }
+    if name == "port:beam.json" {
+        return .Some("""
+        {"block":"minecraft:oak_log","page":{"title":"Pier beams","text":"Make a frame."}}
+        """)
+    }
+    if name == "tips:control.json" {
+        return .Some("""
+        {"block":"minecraft:oak_log","detail":{"label":"Tip","text":"Use an axe"}}
+        """)
+    }
+    .None
+}
+
+test "pack cards use source names as stable IDs, reuse subjects and read each file once" {
+    let sources: Vec<str> = ["port:beam.json", "tips:control.json", "grove:logs.json"]
+    let .Some(subject) = echo.BlockState.parse("minecraft:oak_log") else { assert false; return }
+    let index = echo.index_json([subject.subject().to_owned()], sources)
+    let calls = 0u64
+    let result = echo.Reader.from_pack(index, echo.lesson_index_json([]), { name =>
+        calls += 1
+        card_asset(name)
+    }, "en_us")
+    let .Ok(reader) = move result else { assert false; return }
+    assert calls == 3 && reader.count() == 2
+    let .Some(oak) = echo.BlockState.parse("minecraft:oak_log[axis=y]") else { assert false; return }
+    assert reader.follow(oak.subject()) is .Ok(.Choices)
+    assert reader.result(0) is .Some(first) && first.anchor.id == "grove:logs#page" && first.title == "Lay a log sideways"
+    assert reader.result(1) is .Some(second) && second.anchor.id == "port:beam#page"
+    let .Ok(indexed) = reader.snapshot().block_details() else { assert false; return }
+    let rows = Vec.new<str>()
+    indexed.visit(oak, { source, label, text =>
+        rows.push("${source.id} $label: $text")
+        .Continue
+    })
+    assert rows.len() == 2 && rows[0] == "grove:logs#detail Grain: Upright" && rows[1] == "tips:control#detail Tip: Use an axe"
+}
+
+test "a rejected card cannot leak a root, a page or a line into a working catalog" {
+    let catalog = echo.Catalog.new()
+    let page = echo.Article { title: "About the press", text: "Apply power." }
+    let note = echo.BlockCard { block: "works:press", page: .Some(move page) }
+    let detail = echo.BlockDetail { label: "Load", property: .Some("load") }
+    let bad = echo.BlockDetail { text: .Some("conflicting"), ..detail.clone() }
+    let target = echo.Ref { id: "works:press", kind: "minecraft:block", version: 1 }
+    assert catalog.add_block_card("mill:guide", echo.BlockCard { detail: .Some(bad), ..note.clone() }).is_err()
+    assert catalog.require_path(target) is .Err(.Missing(_))
+    let taken = echo.Ref { id: "mill:guide#detail", kind: "other:role", version: 1 }
+    assert catalog.add(taken, .None).is_ok()
+    assert catalog.add_block_card("mill:guide", echo.BlockCard { detail: .Some(detail), ..note.clone() }) is .Err(.Duplicate(_))
+    assert catalog.require_path(target) is .Err(.Missing(_))
+    assert catalog.add_block_card("mill:guide", note).is_ok()
+    assert catalog.add_block_card("mill:guide", note) is .Err(.Duplicate(_))
+    let .Ok(guide) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
+    assert guide.count() == 1 && guide.follow(target) is .Ok(.Opened)
+}
+
+test "a taken page fragment rejects both the detail and its inferred subject" {
+    let catalog = echo.Catalog.new()
+    let taken = echo.Ref { id: "mill:press#page", kind: "mill:note", version: 1 }
+    assert catalog.add(taken, .None).is_ok()
+    let card = echo.BlockCard {
+        block: "mill:press",
+        page: .Some(echo.Article { title: "Press", text: "Apply power." }),
+        detail: .Some(echo.BlockDetail { label: "Tip", text: .Some("Wear goggles") })
+    }
+    assert catalog.add_block_card("mill:press", card) is .Err(.Duplicate("mill:press#page"))
+    let .Some(press) = echo.BlockState.parse(card.block) else { assert false; return }
+    assert catalog.require_path(press.subject()) is .Err(.Missing("mill:press"))
+    assert catalog.add_block_card("mill:press", echo.BlockCard { page: .None, ..card.clone() }).is_ok()
+}
+
+test "card data cannot claim an unlisted block in a published pack" {
+    let untrusted = echo.index_json([], ["grove:logs.json"])
+    let result = echo.Catalog.load(untrusted, card_asset)
+    assert result is .Err(issue) && issue.describe().contains("minecraft:oak_log")
+}
+
+test "card inference cannot repair another publisher's missing dependency" {
+    let assets = Map.new<str, str>()
+    assets.insert("grove:logs.json", card_asset("grove:logs.json") ?? "")
+    assets.insert("boat:bridge.json", """
+    [{"key":{"id":"boat:beam","kind":"plans:step","version":1},
+      "target":{"id":"minecraft:oak_log","kind":"minecraft:block","version":1}}]
+    """)
+    let rejected = echo.index_content([], assets)
+    assert rejected is .Err(issue) && issue.describe().contains("subjects")
+    let .Some(oak) = echo.BlockState.parse("minecraft:oak_log") else { assert false; return }
+    let .Ok((index, draft)) = echo.index_content([oak.subject().to_owned()], assets) else { assert false; return }
+    assert draft.diagnostics().is_empty()
+    assert echo.Catalog.load(index, { name => assets.lookup(name) }) is .Ok(pack) && pack.diagnostics().is_empty()
+}
+
+test "card targets honor explicit registrations even when the card is read first" {
+    let raw = """
+    [{"key":{"id":"minecraft:oak_log","kind":"minecraft:item","version":1},"target":null}]
+    """
+    let index = echo.index_json([], ["grove:logs.json", "minecraft:items.json"])
+    for order in [index.clone(), index.replace("\"grove:logs.json\",\"minecraft:items.json\"", "\"minecraft:items.json\",\"grove:logs.json\"")] {
+        let result = echo.Catalog.load(order, { name =>
+            if name == "minecraft:items.json" { .Some(raw.clone()) } else { card_asset(name) }
+        })
+        let .Err(error) = move result else { assert false; return }
+        assert error.describe().contains("grove:logs.json") && error.describe().contains("minecraft:item")
+    }
+}
+
+test "misspelled card fields identify the file and field instead of silently dropping content" {
+    let index = echo.index_json([], ["grove:logs.json"])
+    let bad = """
+    {"block":"minecraft:oak_log", "page":{"title":"Logs","text":"Build a wall."}, "detial":{"label":"Tip","text":"Strip it"}}
+    """
+    let .Err(error) = echo.Catalog.load(index, { _ => .Some(bad.clone()) }) else { assert false; return }
+    let problem = error.describe()
+    assert problem.contains("grove:logs.json") && problem.contains("detial") && problem.contains("detail")
+}
+
+priv fn card_failure(raw: str) -> str {
+    let assets = Map.new<str, str>()
+    assets.insert("grove:logs.json", raw.clone())
+    match echo.index_content([], assets) {
+        .Err(problem) => problem.describe(),
+        .Ok(_) => "accepted",
+    }
+}
+
+test "card errors pinpoint a missing field, a duplicate mapping and a second identity" {
+    let incomplete = """
+    {"block":"minecraft:oak_log","page":{"title":"Beam"}}
+    """
+    let duplicate = """
+    {"block":"minecraft:oak_log","detail":{"label":"Grain","property":"axis","values":{"x":"one","x":"two"}}}
+    """
+    let spoofed = """
+    {"id":"foreign:page", "block":"minecraft:oak_log", "page":{"title":"Beam", "text":"Stand it up"}}
+    """
+    assert card_failure(incomplete).contains("page.text")
+    assert card_failure(duplicate).contains("detail.values.x")
+    assert card_failure(spoofed).contains("Unknown field id")
+}
+
+test "a detail-only card does not promise a guide and checking a link never changes the search" {
+    let catalog = echo.Catalog.new()
+    let tip = echo.BlockDetail { label: "Hint", text: .Some("Sneak to open") }
+    assert catalog.add_block_card("tips:press", echo.BlockCard { block: "works:press", detail: .Some(tip) }).is_ok()
+    let page = echo.Article { title: "Welcome", text: "Explore the island." }
+    for key in ["one:tour", "two:tour"] {
+        assert catalog.add_block_card(key, echo.BlockCard { block: "works:mill", page: .Some(page.clone()) }).is_ok()
+    }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
+    reader.search("island")
+    let .Some(press) = echo.BlockState.parse("works:press") else { assert false; return }
+    let .Some(mill) = echo.BlockState.parse("works:mill") else { assert false; return }
+    let absent = echo.Ref { id: "gone:very_long_missing_landmark_key", ..mill.subject().to_owned() }
+    let before = std.perf.heap_allocs()
+    for _ in 0..64 {
+        assert !reader.can_follow(press.subject()) && !reader.can_follow(absent)
+        assert reader.can_follow(mill.subject())
+    }
+    assert before == std.perf.heap_allocs() && !reader.can_back() && reader.query() == "island"
+    assert reader.follow(press.subject()) is .Ok(.NoMatch)
+    assert reader.follow(mill.subject()) is .Ok(.Choices)
+}
+
+test "card validation uses author field names rather than internal lesson vocabulary" {
+    let raw = """
+    {"block":"demo:beam","page":{"title":"Example","text":"   "}}
+    """
+    let problem = card_failure(raw)
+    assert problem.contains("grove:logs.json") && problem.contains("page.text")
+    assert !problem.contains("edition") && !problem.contains("summary")
+}
+
+test "a mod can name a card after its own block without competing for the registry name" {
+    let c = echo.Catalog.new()
+    let page = echo.Article { title: "The press", text: "Apply power." }
+    assert c.add_block_card("mill:press", echo.BlockCard { block: "mill:press", page: .Some(page) }).is_ok()
+    let .Some(press) = echo.BlockState.parse("mill:press") else { assert false; return }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [], "en_us") else { assert false; return }
+    assert reader.follow(press.subject()) is .Ok(.Opened)
+    assert reader.current() is .Some(article) && article.anchor.id == "mill:press#page"
+}
+
+test "one card feeds inspection, search and a resumable project without a separate subject or lesson" {
+    let catalog = echo.Catalog.new()
+    let card = echo.BlockCard {
+        block: "minecraft:oak_log",
+        page: .Some(echo.Article { title: "Lay a log sideways", text: "Place against a side.", keywords: ["beam"] }),
+        detail: .Some(echo.BlockDetail { label: "Grain", property: .Some("axis") })
+    }
+    assert catalog.add_block_card("grove:logs", card).is_ok()
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "es_es") else { assert false; return }
+    reader.search("beam")
+    assert reader.count() == 1 && reader.result(0) is .Some(hit) && hit.locale == "en_us"
+    let .Some(block) = echo.BlockState.parse("minecraft:oak_log[axis=y]") else { assert false; return }
+    assert reader.follow(block.subject()) is .Ok(.Opened)
+    assert reader.current() is .Some(page) && page.title == "Lay a log sideways" && page.anchor.id == "grove:logs#page"
+    let .Ok(details) = reader.snapshot().block_details() else { assert false; return }
+    let rows = 0u64
+    details.visit(block, { source, label, value =>
+        assert source.id == "grove:logs#detail" && label == "Grain" && value == "y"
+        rows += 1
+        .Continue
+    })
+    assert rows == 1
+    let .Ok(plans) = echo.Projects.open("maker", .None) else { assert false; return }
+    let .Some(plan) = reader.draft(plans) else { assert false; return }
+    assert reader.back() && reader.resume(plan)
+    assert reader.current() is .Some(again) && again.anchor == plan.anchor
+}

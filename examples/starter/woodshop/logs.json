@@ -1,0 +1,20 @@
+{
+  "block": "minecraft:oak_log",
+  "page": {
+    "title": "Lay a log sideways",
+    "text": "Place the log against the side of another block. The cut ends point along the direction you placed it.",
+    "keywords": [
+      "grain",
+      "beam"
+    ]
+  },
+  "detail": {
+    "label": "Grain",
+    "property": "axis",
+    "values": {
+      "x": "East / west",
+      "y": "Upright",
+      "z": "North / south"
+    }
+  }
+}

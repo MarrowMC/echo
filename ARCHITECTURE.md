@@ -50,6 +50,8 @@ Echo owns how players arrange, read and interact with information. Marrow owns g
 
 **Implemented:** [panels](docs/library.md#place-a-panel), [typed signals and HUD profiles](docs/library.md#share-a-live-value) are pure Blood. The inspector and field guide share placement rules. In the guide, the editor and overlay share one dashboard; the overlay never owns input. Only the world-save entry point reads the saved checklist. A widget resolves against its exact publisher contract, not its position in the editor.
 
+**Block inspection:** The [optional client adapter](examples/fieldguide/inspection.blood) reads Marrow’s crosshair and one loaded state. Echo turns the registry name into the same public subject used by the reader. [Inspection providers](packages/echo/src/inspection.blood) are additive: they reuse the validation behind a single typed binding, but deliver every compatible direct offer in ID order. The field guide owns the text and layout; it never treats what a client sees as proof for a quest. No second mod or input binding is required.
+
 **Planned:** schema-driven settings and replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
 ### Responsibilities inside one project
@@ -210,6 +212,8 @@ Proposed ownership of a milestone and the start of a claim. The interface can be
 ## Experiences built on the library
 
 **Implemented example:** [`echo.Reader`](packages/echo/src/reader.blood) owns one published snapshot, the selected translations, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a renderer. A different consumer can supply its own renderer or use text alone.
+
+A [block card](docs/library.md#block-cards) is an authoring shorthand, not a new reader or renderer. At build time Echo resolves explicit declarations before inferring any new block subjects. At runtime the approved index bounds that decision. One validated card supplies an ordinary article and/or an inspection contribution. The offline preview uses the same reader and inspection index as the field guide.
 
 The [importer](tools/echo_index) can produce a separate lesson index. Pages are anchored in the author’s namespace. Their declarations can target other publishers. The same reader validates the assembled pack offline and in the game. If a subject has several related pages and no direct match, the reader offers a choice rather than picking the first one loaded.
 

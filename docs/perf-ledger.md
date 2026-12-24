@@ -13,6 +13,12 @@ Blood 0.0.22, Linux ARM64, one performance core. Median of five run medians per 
 
 The [field guide](../examples/fieldguide/dashboard.blood) resolves preferences on load and successful Apply, not every draw. A [simulator test](../examples/fieldguide/dashboard_tests.blood) holds measurements steady for 128 sampling passes and checks for zero additional heap allocations or notebook reads. This is not a claim about drawing, changing text, or game FPS.
 
+## Block inspection
+
+On Blood 0.0.22 with the Marrow 0.3.6 simulator, [256 observations of the same aimed state](../examples/fieldguide/inspection_tests.blood) added no heap allocations after resolving the first card. The adapter still checks the current hit and reads one cell each pass. Missing, unloaded or changed states invalidate that reuse. A [separate consumer test](../examples/reader/inspection_tests.blood) visits two linked numeric providers and an unrelated contract 128 times without heap allocation.
+
+These checks exclude catalog preparation, new-state parsing, arbitrary provider code, live host transport, text measurement and drawing. They are not whole-frame timings.
+
 ## Guide loading and extension dispatch
 
 [Guide loading](../examples/fieldguide/book.blood) now reuses one local 64 KiB buffer for the entire open or language change. Every read still checks its own length and UTF-8 validity. The [regression](../examples/fieldguide/asset_tests.blood) alternates full, short, invalid, empty, missing and oversized assets. An earlier returned string must survive later reads.

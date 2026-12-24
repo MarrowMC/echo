@@ -101,11 +101,15 @@ priv fn hud_rows(editor: HudEditor, board: Dashboard, area: marrow.Rect) -> HudA
         let face = if selected { 0x284944FFu32 } else { 0x1D2B35FFu32 }
         fill(r.x, y, r.w, r.h, if hit.hovered { 0x3A555FFFu32 } else { face })
         if selected { fill(r.x, y, 2.0f32, r.h, MINT) }
-        let top = y + std.f32.floor((r.h - 20.0f32) / 2.0f32)
+        let show_value = r.h >= 22.0f32
+        let text_height = if show_value { 22.0f32 } else { 11.0f32 }
+        let top = y + std.f32.floor((r.h - text_height) / 2.0f32)
         clipped("${id}.label", board.meters[i].label, r.x + 7.0f32, top, r.w - 36.0f32, if selected { MINT } else { INK })
         let status = if visible { "On" } else { "Off" }
         label("${id}.state", status, r.x + r.w - width(status) - 6.0f32, top, if visible { GOLD } else { MUTED })
-        clipped("${id}.value", board.meters[i].text, r.x + 7.0f32, top + 11.0f32, r.w - 12.0f32, INK)
+        if show_value {
+            clipped("${id}.value", board.meters[i].text, r.x + 7.0f32, top + 11.0f32, r.w - 12.0f32, INK)
+        }
         if hit.clicked { action = .Select(i) }
     }
     action

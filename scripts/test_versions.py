@@ -46,29 +46,42 @@ class SourceChecks(unittest.TestCase):
         self.assertCountEqual(seen, [*POLICY["mods"], *POLICY["test_mods"]])
         self.assertTrue(POLICY["mods"].keys().isdisjoint(POLICY["test_mods"]))
 
-    def test_one_library_and_one_fieldguide_with_only_storage_binding_different(self):
-        packages = sorted(
-            p.parent.name for p in (ROOT / "packages").rglob("package.blood")
+    def test_one_guide_selects_only_the_requested_host_permissions(self):
+        self.assertEqual(
+            sorted(p.parent.name for p in (ROOT / "packages").rglob("package.blood")),
+            ["echo"],
         )
-        self.assertEqual(packages, ["echo"])
+        source = ROOT / "examples/fieldguide"
         with tempfile.TemporaryDirectory() as tmp:
-            source = ROOT / "examples/fieldguide"
-            for persistent in (False, True):
-                mods = Path(tmp) / str(persistent)
-                app = verify_guide.stage_guide(mods, persistent)
-                self.assertEqual(
-                    sorted(p.name for p in mods.iterdir()), ["echo", "fieldguide"]
-                )
-                manifest = (app / "marrow.blood").read_text()
-                self.assertIn('deps: ["echo"]', manifest)
-                self.assertEqual(".WorldWrite" in manifest, persistent)
-                disabled = "session_entry.blood" if persistent else "world_entry.blood"
-                self.assertIn(disabled, (app / "package.blood").read_text())
-                for path in source.glob("*.blood"):
-                    if path.name not in ("package.blood", "marrow.blood"):
+            for inspect in (False, True):
+                for save in (False, True):
+                    with self.subTest(inspect=inspect, save=save):
+                        root = Path(tmp) / f"{inspect}-{save}"
+                        mod = verify_guide.stage_guide(root, save, inspect=inspect)
                         self.assertEqual(
-                            (app / path.name).read_bytes(), path.read_bytes()
+                            sorted(p.name for p in root.iterdir()),
+                            ["echo", "fieldguide"],
                         )
+                        manifest = (mod / "marrow.blood").read_text()
+                        self.assertIn('deps: ["echo"]', manifest)
+                        self.assertNotIn(".WorldWrite", manifest)
+                        self.assertEqual(".WorldRead" in manifest, inspect)
+                        self.assertEqual(".Save" in manifest, save)
+                        package = (mod / "package.blood").read_text()
+                        active = [
+                            p
+                            for p in mod.glob("*_entry.blood")
+                            if f'/{p.name}"' not in package
+                        ]
+                        self.assertEqual(len(active), 1)
+                        hook = active[0].read_text()
+                        self.assertEqual("marrow.WorldRead" in hook, inspect)
+                        self.assertEqual("marrow.Save" in hook, save)
+                        for path in source.glob("*.blood"):
+                            if path.name not in ("package.blood", "marrow.blood"):
+                                self.assertEqual(
+                                    (mod / path.name).read_bytes(), path.read_bytes()
+                                )
 
     def test_staging_does_not_copy_inputs_into_themselves(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -187,7 +200,7 @@ class InstanceChecks(unittest.TestCase):
         for key, bad in (
             ("mc", "27.1"),
             ("marrow_version", "0.3.99"),
-            ("bmod_abi", 4),
+            ("bmod_abi", self.pin["bmod_abi"] + 1),
             ("sdk_schema_hash", None),
             ("digest_ok", False),
         ):
@@ -240,8 +253,8 @@ class InstanceChecks(unittest.TestCase):
                 "mc_code": self.pin["mc_code"],
                 "marrow_version": self.pin["marrow"],
                 "world_data_version": self.pin["world_data_version"],
-                "host_abi": 1,
-                "bmod_abi": 3,
+                "host_abi": self.pin["host_abi"],
+                "bmod_abi": self.pin["bmod_abi"],
                 "required_pack_hash": "0x1111111111111111",
             }
             pins = {**self.pin, "required_pack_hash": original["required_pack_hash"]}
@@ -253,6 +266,8 @@ class InstanceChecks(unittest.TestCase):
                 ("mc_code", 270100),
                 ("marrow_version", "0.4.0"),
                 ("world_data_version", 0),
+                ("host_abi", self.pin["host_abi"] + 1),
+                ("bmod_abi", self.pin["bmod_abi"] - 1),
                 ("required_pack_hash", "0x0"),
                 ("schema", 2),
             ):

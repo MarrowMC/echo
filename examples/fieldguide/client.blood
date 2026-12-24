@@ -1,19 +1,25 @@
 namespace fieldguide
 
-// Cache a failed read as well as a successful one. A broken world save must
-// neither cause I/O on every pass nor become an editable empty profile.
+// A client does not get Marrow's server-side WorldLoad hook. Retry unavailable
+// reads with backoff, but never poll an invalid document or replace it with defaults.
+@derive(Copy)
+priv enum HudRetry {
+    OnRequest
+    After { at_ms: u64, delay_ms: u64 }
+}
+
 priv struct HudBinding {
     scope: SaveScope
-    data: Result<Dashboard, str>
+    data: Result<Dashboard, HudRetry>
 }
 
 priv fn hud_key(scope: SaveScope) -> u64 {
     std.hash.xxh64("fieldguide:hud/${scope.profile}", 0)
 }
 
-priv fn load_dashboard(scope: SaveScope, persistent: bool, read: u64 -> Result<Option<str>, str>) -> Result<Dashboard, str> from { read } {
+priv fn load_dashboard(scope: SaveScope, persistent: bool, read: u64 -> Result<Option<str>, ReadFailure>) -> Result<Dashboard, ReadFailure> from { read } {
     let raw: Option<str> = if persistent { read(hud_key(scope))? } else { .None }
-    dashboard(scope.profile, persistent, raw)
+    dashboard(scope.profile, persistent, raw).map_err { move reason => ReadFailure.Invalid(move reason) }
 }
 
 priv fn save_layout(draft: echo.HudProfile, scope: SaveScope, write: (u64, str) -> bool) -> Result<(), str> from { write } needs { marrow.Core } {
@@ -29,7 +35,7 @@ priv fn save_layout(draft: echo.HudProfile, scope: SaveScope, write: (u64, str) 
 
 priv fn dashboard_pass(
     mut board: Dashboard, mut client: Client, scope: SaveScope,
-    read: u64 -> Result<Option<str>, str>, write: (u64, str) -> bool
+    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool
 ) from { read, write } needs { marrow.Core, marrow.Ui } {
     if client.screen is .Closed {
         if board.visible {
@@ -63,10 +69,42 @@ priv fn dashboard_pass(
     marrow.Ui.set_focus(0)
 }
 
+priv fn take_dashboard(
+    mut client: Client, scope: SaveScope, persistent: bool,
+    read: u64 -> Result<Option<str>, ReadFailure>
+) -> Option<Dashboard> from { read } needs { marrow.Core } {
+    let delay = 1u64
+    if client.hud is .Some(prior) && prior.data is .Err(retry) {
+        if !(client.screen is .OpenLayout(_)) {
+            let .After { at_ms, delay_ms } = retry else { return .None }
+            if marrow.Core.wall_time_ns() / 1000000u64 < at_ms { return .None }
+            delay = std.num.min(delay_ms * 2, 1000u64)
+        }
+        client.hud = .None
+    }
+    if std.mem.replace(mut client.hud, .None) is .Some(binding) {
+        return binding.data.ok()
+    }
+    match load_dashboard(scope, persistent, read) {
+        .Ok(board) => .Some(move board),
+        .Err(reason) => {
+            if persistent {
+                let retry: HudRetry = if reason is .Unavailable {
+                    .After { at_ms: marrow.Core.wall_time_ns() / 1000000u64 + delay, delay_ms: delay }
+                } else { .OnRequest }
+                client.hud = .Some(HudBinding { scope: scope.clone(), data: .Err(retry) })
+            }
+            if client.screen is .OpenLayout(_) { client.screen = .Invalid(read_message(move reason)) }
+            .None
+        },
+    }
+}
+
 priv fn draw_dashboard(
     mut client: Client, persistent: bool,
-    read: u64 -> Result<Option<str>, str>, write: (u64, str) -> bool
-) from { read, write } needs { marrow.Core, marrow.Ui } {
+    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
+    inspection: bool, inspect: (mut Dashboard, bool) -> ()
+) from { read, write, inspect } needs { marrow.Core, marrow.Ui } {
     let scope = current_scope()
     if client.screen is .OpenLayout(requested) && requested != scope {
         close_all(mut client)
@@ -81,29 +119,19 @@ priv fn draw_dashboard(
         if client.screen is .OpenLayout(_) { client.screen = .Invalid("Open a local world to edit the HUD.") }
         return
     }
-    if client.screen is .OpenLayout(_) && client.hud is .Some(prior) && prior.data.is_err() { client.hud = .None }
-    if client.hud.is_none() && !persistent && client.screen is .Closed { return }
-    let data = if std.mem.replace(mut client.hud, .None) is .Some(binding) {
-        move binding.data
-    } else {
-        load_dashboard(scope, persistent, read)
+    let keep = persistent || inspection
+    if client.hud.is_none() && !keep && client.screen is .Closed { return }
+    let .Some(board) = take_dashboard(mut client, scope, persistent, read) else { return }
+    if client.paused {
+        board.clock = FrameClock {}
+        board.lens.card = .None
+        board.refresh_plans = true
+        client.paused = false
     }
-    match move data {
-        .Ok(board) => {
-            if client.paused {
-                board.clock = FrameClock {}
-                board.refresh_plans = true
-                client.paused = false
-            }
-            dashboard_pass(mut board, mut client, scope, read, write)
-            if persistent || !board.profile.is_empty() || client.screen is .Layout(_) {
-                client.hud = .Some(HudBinding { scope: move scope, data: .Ok(move board) })
-            }
-        },
-        .Err(reason) => {
-            if client.screen is .OpenLayout(_) { client.screen = .Invalid(reason.clone()) }
-            if persistent { client.hud = .Some(HudBinding { scope: move scope, data: .Err(move reason) }) }
-        },
+    if inspection { inspect(mut board, client.screen is .Closed) }
+    dashboard_pass(mut board, mut client, scope, read, write)
+    if keep || !board.profile.is_empty() || client.screen is .Layout(_) {
+        client.hud = .Some(HudBinding { scope: move scope, data: .Ok(move board) })
     }
 }
 
@@ -127,6 +155,10 @@ priv fn guide_pass(mut client: Client, draw_app: (mut App) -> bool) from { draw_
     let screen = std.mem.replace(mut client.screen, Screen.Closed)
     match move screen {
         .Guide(app) => {
+            if app.desk.inspected.is_some() {
+                let active = client.hud is .Some(hud) && hud.scope == current_scope()
+                if !active { app.desk.inspected = .None }
+            }
             if !draw_app(mut app) { marrow.Ui.set_focus(0); return }
             if app.view is .Layout {
                 marrow.Ui.set_focus(0)
@@ -145,9 +177,17 @@ priv fn guide_pass(mut client: Client, draw_app: (mut App) -> bool) from { draw_
 
 priv fn draw(
     persistent: bool, draw_app: (mut App) -> bool,
-    read: u64 -> Result<Option<str>, str>, write: (u64, str) -> bool
+    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool
 ) from { draw_app, read, write } needs { marrow.Core, marrow.Ui } {
-    with_client(persistent, |mut client: Client| {
+    draw_client(persistent, draw_app, read, write, false, |mut _: Dashboard, _: bool| {})
+}
+
+priv fn draw_client(
+    persistent: bool, draw_app: (mut App) -> bool,
+    read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
+    inspection: bool, inspect: (mut Dashboard, bool) -> ()
+) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
+    with_client(persistent || inspection, |mut client: Client| {
         if hidden() { close_all(mut client); return }
         // Restore on the next draw so the same Escape cannot close both layers.
         if client.screen is .Closed && client.return_to.is_some() {
@@ -156,7 +196,7 @@ priv fn draw(
         if client.screen is .Guide(_) || client.screen is .Invalid(_) {
             guide_pass(mut client, draw_app)
         } else {
-            draw_dashboard(mut client, persistent, read, write)
+            draw_dashboard(mut client, persistent, read, write, inspection, inspect)
         }
     })
 }

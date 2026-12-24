@@ -21,7 +21,8 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
         choice = .Open(cursor)
     }
     let top = y + 49.0f32
-    let links = y + h - 65.0f32
+    let reserve = if desk.book.shortcuts.is_empty() { 6.0f32 } else { 17.0f32 + desk.book.shortcuts.len().to_f32() * 24.0f32 }
+    let links = y + h - reserve
     let visible = std.num.max(1u64, std.f32.floor((links - top) / 27.0f32).to_u64())
     let start = (cursor / visible) * visible
     let plural = if count == 1 { "result" } else { "results" }
@@ -57,28 +58,39 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
     if !desk.book.shortcuts.is_empty() { label("links", "Quick links", x + 9.0f32, links, GOLD) }
     for i in 0..desk.book.shortcuts.len() {
         if button("shortcut.$i", desk.book.shortcuts[i].label, x + 7.0f32, links + 13.0f32 + i.to_f32() * 24.0f32, nav - 14.0f32, false) {
-            choice = .Shortcut(i)
+            choice = .Follow(desk.book.shortcuts[i].target.clone())
         }
     }
     let px = x + nav + 12.0f32
     let pw = w - nav - 16.0f32
+    let inset = 0.0f32
+    if desk.inspected is .Some(link) && !desk.reader.can_back() {
+        let text = if width(link.label) <= pw - 10.0f32 { link.label.clone() } else { "About block" }
+        if button("inspect_page", text, px, y + 3.0f32, pw, false) { return .Follow(link.target.clone()) }
+        inset = 27.0f32
+    }
+    if preview(mut desk, cursor, px, y + inset, pw, h - inset) { return .Open(cursor) }
+    move choice
+}
+
+priv fn preview(mut desk: Desk, cursor: u64, px: f32, y: f32, pw: f32, h: f32) -> bool needs { marrow.Ui } {
     if !desk.message.is_empty() {
         lines(mut desk.paragraph, "message", desk.message, px, y + 18.0f32, pw, h - 26.0f32, GOLD)
     } else if desk.reader.result(cursor) is .Some(page) {
         clipped("preview", page.title, px, y + 8.0f32, pw, GOLD)
-        let show_picture = !page.frames.is_empty() && (h >= 192.0f32 || pw >= 204.0f32)
+        let show_picture = !page.frames.is_empty() && (h >= 192.0f32 || (pw >= 204.0f32 && h >= 154.0f32))
         if show_picture {
             picture(desk.art, page.frames[0].visual, px, y + 24.0f32, pw)
         }
         let py = if show_picture { y + 115.0f32 } else { y + 30.0f32 }
         lines(mut desk.paragraph, "summary", page.summary, px, py, pw, y + h - 28.0f32 - py, INK)
         let open = if page.frames.is_empty() { "Read article" } else { "Open lesson" }
-        if button("open", open, px, y + h - 23.0f32, pw, true) { choice = .Open(cursor) }
+        return button("open", open, px, y + h - 23.0f32, pw, true)
     } else {
         label("empty", "No lessons found", px, y + 18.0f32, GOLD)
         lines(mut desk.paragraph, "advice", "Try a different term or clear the search.", px, y + 38.0f32, pw, h - 66.0f32, MUTED)
     }
-    choice
+    false
 }
 
 priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
@@ -194,8 +206,10 @@ priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
             "Backspace: Back    Esc: Close"
         } else if desk.reader.can_back() {
             "Arrows: Select    Enter: Open    Backspace: Back    Esc: Close"
-        } else {
+        } else if can_switch_language(desk.book) {
             "Tab: Search    Arrows: Select    Enter: Open    F7: Language    Esc: Close"
+        } else {
+            "Tab: Search    Arrows: Select    Enter: Open    Esc: Close"
         }
         if width(hint) < sw - 10.0f32 { centered("keys", hint, x, y + h + 9.0f32, w, INK) }
     }
@@ -209,7 +223,7 @@ priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
         if button("topic_back", "< Back", x + w - 139.0f32, y + 7.0f32, 50.0f32, false) { return .Back }
     }
     let language = desk.book.locales[desk.language]
-    if button("language", language, x + w - 84.0f32, y + 7.0f32, 52.0f32, false) {
+    if can_switch_language(desk.book) && button("language", language, x + w - 84.0f32, y + 7.0f32, 52.0f32, false) {
         return .Language
     }
     library(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32)

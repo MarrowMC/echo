@@ -2,14 +2,14 @@
   "latest": {
     "mc": "26.4.1",
     "mc_code": 260401,
-    "marrow": "0.3.3",
+    "marrow": "0.3.6",
     "host": "26.4.1+1",
     "blood": "0.0.22",
     "host_abi": 1,
-    "bmod_abi": 3,
-    "sdk_schema_hash": "0x8609cd4896c848af",
+    "bmod_abi": 4,
+    "sdk_schema_hash": "0xa4a286f2ee2bee32",
     "world_data_version": 5141,
-    "revision": "cd43f16a0472d06d40f598b1420362775ab160c2"
+    "revision": "354b1bc4837372c769683f451bfa714133f5add8"
   },
   "lts": null,
   "nightly_blood": "0.0.22",
@@ -23,5 +23,5 @@
     "waypoint": "1.0.0",
     "wayfinder": "0.1.0"
   },
-  "sdk": "^0.3.2"
+  "sdk": "^0.3.6"
 }

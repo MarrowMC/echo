@@ -28,7 +28,7 @@ test "a server refresh delivers the sampled values to the diagnostic view but no
     {"dimension":0,"x":520,"y":80,"z":520}
     """
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.assets.insert(std.hash.xxh64("station:target.json", 0), std.bytes.of_str(target))
+        st.assets.insert(std.hash.xxh64("assets/station/target.json", 0), std.bytes.of_str(target))
     })
     marrow.sim_set_chunk_loaded(sim, 0, 32, 32, true)
     provide { marrow.SimHost(sim) } {

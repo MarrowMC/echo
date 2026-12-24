@@ -32,16 +32,21 @@ pub struct Binding<T, Input, Decision, View> {
 pub fn Snapshot.bind<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapshot, target: Ref, choice: Option<str> = .None) -> Result<Binding<T, I, D, V>, Issue> {
     let (kind, version) = Extension.contract<T>()
     let key = s.data.select_view(target, kind, version, choice)?
+    bind_definition<T, I, D, V>(s, target, key)
+}
+
+// Both exclusive and additive selections use the same decoder and diagnostics.
+priv fn bind_definition<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapshot, target: Ref, key: Ref) -> Result<Binding<T, I, D, V>, Issue> {
     let .Some(data) = s.data.payloads.get_view(key.id) else {
         return .Err(binding_error(s, key, "missing extension payload"))
     }
     let .Ok(definition) = try std.json.decode<T>(data) else {
-        return .Err(binding_error(s, key, "invalid payload for $kind@$version"))
+        return .Err(binding_error(s, key, "invalid payload for ${key.kind}@${key.version}"))
     }
     if definition.validate(target) is .Err(reason) {
         return .Err(binding_error(s, key, move reason))
     }
-    .Ok(Binding { key: key.to_owned(), target: target.clone(), definition: move definition })
+    .Ok(Binding { key: key.clone(), target: target.clone(), definition: move definition })
 }
 
 priv fn binding_error(s: Snapshot, key: Ref, move reason: str) -> Issue {

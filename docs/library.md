@@ -122,15 +122,41 @@ blood run echo_index.main -- examples/subjects.json examples/content catalog.jso
 
 Choose distinct output files outside the content directory. Neither output can replace the subjects file.
 
-The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. Each [source](../examples/content) is an array of typed declarations with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
+The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. A source is either a [single block card](#block-cards) or an [array of typed declarations](../examples/content) with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
 
 The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. The pack verifier preserves validated index bytes. Only deliberate test variants change the source list, and they must still fit the byte limit. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
+
+Keep logical IDs such as `harbor:guide/signal.json` in the index. For a Marrow asset read, [`echo.marrow_asset_hash(name)`](../packages/echo/src/pack.blood) returns the key for [the packed path](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/cli/cmd_fuse_inspect.blood#L64-L80) (`assets/harbor/guide/signal.json`) or `.None` for an invalid name. The verifier rejects symlinks in indexed source paths before copying the batch.
 
 A malformed or unreadable listed file prevents publication. A missing or incompatible relationship instead leaves unrelated content usable. The importer reports the publishing asset, zero-based entry, expected and observed contracts, and a possible repair. For example, requesting an unsupported cue version yields:
 
 ```text
 access:pulse.json[0] access:pulse: bells:ready expected sound:cue@2, found sound:cue@1; update the reference or install a compatible definition
 ```
+
+## Block cards
+
+For [data-only authoring](field-guide.md#make-a-block-card), use one JSON object per file. In Blood, the same [card](../packages/echo/src/cards.blood) can be published directly:
+
+```blood
+let catalog = echo.Catalog.new()
+let card = echo.BlockCard {
+    block: "minecraft:oak_log",
+    page: .Some(echo.Article { title: "Roof beams", text: "Place a log against a side." }),
+    detail: .Some(echo.BlockDetail { label: "Grain", property: .Some("axis") })
+}
+assert catalog.add_block_card("workshop:logs", card).is_ok()
+let .Ok(guide) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
+let .Some(log) = echo.BlockState.parse("minecraft:oak_log[axis=x]") else { assert false; return }
+assert guide.follow(log.subject()) is .Ok(.Opened)
+assert guide.current() is .Some(page) && page.title == "Roof beams"
+```
+
+- `page` requires `title` and `text`. `locale` defaults to `en_us`, `keywords` to an empty list. `detail` is an ordinary [inspection definition](#add-block-information). Supply at least one. Invalid data or a collision rejects the whole edit.
+- `workshop/logs.json` gives the page ID `workshop:logs#page` (`echo:article` v1) and the line ID `workshop:logs#detail` (`echo:block_detail` v1). The base name is free for the block itself. Adding the other part later does not rename either. Multiple authors on one subject remain separate choices.
+- Check `reader.can_follow(block.subject())` before offering a link. This does not change the search, history or selection. A line without a matching page does not imply a guide link.
+- The pack builder calls `echo.index_content(subjects, assets)` to produce the canonical index and validated catalog together. It records new external block names in the index, not in the author’s namespace. It refuses to repair an unrelated dangling reference implicitly; list that shared block explicitly in the subjects file. This describes a block, not evidence it is installed.
+- `Catalog.load` accepts only blocks already approved by the index or an exact declaration. A changed asset cannot invent a root at runtime. `Reader.new` and `Reader.from_pack` combine the inline pages with regular lessons. Existing declaration arrays and guide sidecars keep their original meaning.
 
 ## Define an extension
 
@@ -187,6 +213,47 @@ Instead of `add_payload`, a publisher can put the same contribution in `yard/gau
 - **Bind:** The linked type supplies its own kind and version. `.None` requires exactly one compatible direct offer. Use `.Some("yard:gauge")` to choose by ID. Multiple matches return `Ambiguous`. A missing, malformed or rejected payload returns `InvalidExtension` with the selected ID, reason and source location when loaded from a pack. Echo never tries a different provider after rejection.
 - **Run:** The binding owns its key, target and validated definition. Evaluation and presentation take no asset callbacks. The consumer supplies the sample, decides whether to use the result and renders the view. A decision is not proof of an authoritative event.
 - **Reload:** Build a replacement before dropping the working binding. An owned binding does not automatically follow a changed catalog. For asynchronous work, use `Catalog.prepare` and [session revisions](#replace-a-catalog-safely) as in the [kiln alarm tests](../examples/reader/extension_tests.blood). A stored binding alone does not protect a queued task from stale delivery.
+
+## Add block information
+
+[Block info](field-guide.md#block-inspection) displays a registry identity even without an article. Use a [card](#block-cards) for a standalone line. For a full declaration, register the subject in your catalog and add a contribution in your publisher’s folder. Here is the complete [meter example](../tests/addons/meter/lamps.json):
+
+```json
+[
+  {
+    "key": {"id":"meter:light", "kind":"echo:block_detail", "version":1},
+    "target": {"id":"minecraft:redstone_lamp", "kind":"minecraft:block", "version":1},
+    "payload": {"label":"Light", "property":"lit", "values":{"false":"Off", "true":"On"}}
+  }
+]
+```
+
+The label belongs to the author. Choose exactly one of `property` (an observed state property) and `text` (a static note, as in [Keeper](../tests/addons/keeper/notes.json)). An optional `values` map on a property translates exact values. Unknown properties and unmapped values contribute nothing; `false` and `0` are real observations. Labels, notes and translated values must be nonblank, single-line text of at most 128 UTF-8 bytes. The indexer rejects invalid matching declarations before writing either output, with the publisher and entry number.
+
+The same public operations work in a standalone Blood consumer:
+
+```blood
+let .Some(state) = echo.BlockState.parse("minecraft:redstone_lamp[lit=false]") else { assert false; return }
+let catalog = echo.Catalog.new()
+assert catalog.add(state.subject(), .None).is_ok()
+let key = echo.Ref { id: "port:light", kind: "echo:block_detail", version: 1 }
+let rule = echo.BlockDetail { label: "Lit", property: .Some("lit") }
+assert catalog.add_payload(key, state.subject(), rule).is_ok()
+let snapshot = echo.Catalog.publish(move catalog)
+let .Ok(details) = snapshot.block_details() else { assert false; return }
+let rows = 0u64
+details.visit(state, { source, label, value =>
+    assert source == key && label == "Lit" && value == "false"
+    rows += 1
+    .Continue
+})
+assert rows == 1
+```
+
+- **Load once:** [`Snapshot.block_details()`](../packages/echo/src/inspection.blood) validates compatible providers and returns an owned index. Build a replacement before discarding a working index. Only directly attached contributions to the exact connected `minecraft:block` version 1 subject apply. No loose name matching.
+- **For author tools:** `details.visit_rules({ target, source, rule => ... })` visits validated definitions in contribution ID order within each block. Return `.Stop` to end the scan. The [offline preview](../tools/echo_index/main.blood) can suggest sample inputs from these definitions without guessing world state.
+- **On target change:** resolve the complete registry name with Marrow and parse it with `BlockState.parse`. Use `subject()` for the guide and `property(name)` for raw readings. A numeric state ID is a local cache key, never a bookmark. The [client](../examples/fieldguide/inspection.blood) rechecks the aimed cell and drops the card on a miss or unknown state.
+- **Other kinds of information:** `snapshot.inspectors<T, I, D, V>()` uses the same [extension contract](#define-an-extension) as `bind`. Instead of choosing one winner, `visit(subject, current_input, emit)` evaluates all exact providers in public-ID order, stopping at `.Stop`. See the [two independent kiln providers](../examples/reader/inspection_tests.blood). A machine display should pass a fresh sample when its readings change, even if the block stays the same. The sample guide reads block states only. Data does not install code, grant permissions or expose another mod’s private state.
 
 ## Place a panel
 
@@ -282,11 +349,11 @@ An observation is **not** a credential. Only the host adapter decides whether it
 
 ## Instance pins
 
-[Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
+[Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
 
 - **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the library and client, independently from the save schema and content contract versions.
 - **Build once per directory.** Set `MARROW_SDK` to the intended clean Git source checkout. The scripts compile a temporary CLI and record the exact Git revision. The compiler emits `marrow.lock` with each mod’s source digest. Echo adds a create-only `marrow.lock.json` with those exact IDs, versions and digests, the verified pack digest, channel and runtime pins. Empty `layers` describe a local build, not a registry download. Keep both files next to the `.clot`. Live runs rebuild the CLI, native library and Java host together from a temporary copy of the same Git revision. Ignored output from earlier checkouts is not part of the build.
-- **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. We rechecked a 0.3.2 planner pack and its world lock using the original compiler and SDK after moving the build default to 0.3.3. Make a separate build if you intentionally change the target.
+- **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. After updating the build default to 0.3.6, we rechecked a 0.3.3 guide pack with its original SDK and lockfiles. Make a separate build if you intentionally change the target.
 - **World check.** `--world` reads an existing `.marrow/pack.lock.json` under the supplied world directory. It compares schema, Minecraft version and code, world data version, Marrow version, host and mod ABI, and required pack hash. Missing metadata or differences fail the check in either direction. The host’s required pack hash does not cover every client-only change. This is a local compatibility check, not authenticity verification, backup creation or a launcher-wide policy.
 
 ## Save local projects

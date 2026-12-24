@@ -1,6 +1,6 @@
 # Echo
 
-**Echo 0.3.0 preview** · Minecraft 26.4.1 · Marrow 0.3.3 · Blood 0.0.22 · JDK 25
+**Echo 0.3.0 preview** · Minecraft 26.4.1 · Marrow 0.3.6 · Blood 0.0.22 · JDK 25
 
 Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack author can link an article to a block, attach a hint to a named lesson step, or add a second explanation without changing the original mod.
 
@@ -8,7 +8,19 @@ Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack
 
 The [field guide](examples/fieldguide) is one example app built on that API. It supplies the game controls and storage, not a second set of planning rules. [Migrating a 0.2.x consumer](docs/library.md#upgrading-from-02x) requires a source change. This is a preview, not a stable SDK or a server-authoritative quest system.
 
-[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Define an extension](docs/library.md#define-an-extension) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Define an extension](docs/library.md#define-an-extension) · [Write a card](docs/field-guide.md#make-a-block-card) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+
+## Make your first card
+
+Edit [one JSON file](examples/starter/woodshop/logs.json). It teaches a player how to place a log and shows the grain direction when they aim at it. Keep just `page` or `detail` if you only need one.
+
+From this checkout with Blood 0.0.22, preview just that file. You don't need Minecraft or Marrow:
+
+```sh
+blood run echo_index.main -- --preview examples/starter/woodshop/logs.json
+```
+
+The preview lists the page, the grain labels and a sample to try. Append `'minecraft:oak_log[axis=x]'` to see `Grain: East / west`. [Make your own pack](docs/field-guide.md#make-a-block-card) without shipping the demo content, or use the same [Blood API](docs/library.md#block-cards) in a mod.
 
 ## Use the library
 
@@ -38,18 +50,21 @@ Use the [pinned SDK](#run-the-minecraft-proof) and a fresh output directory for 
 ```sh
 python3 scripts/verify_guide.py --pack-only --out dist/guide-test
 python3 scripts/verify_guide.py --extended --pack-only --out dist/guide-extended
+python3 scripts/verify_guide.py --inspect --extended --prepare --out dist/guide-inspection
 python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner
 ```
 
-**Host status:** the stable tag builds the packs, but its test driver rejects the current Minecraft version. [Live checks](docs/field-guide.md#what-the-tests-establish) used a separate development host with input and lifecycle fixes. With a compatible host, press **G** alone in a world. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
+With the [live prerequisites](docs/field-guide.md#live-prerequisites), press **G** alone in a world to open the example guide. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
 
 **Try the whole flow:** open **Quest hint**, advance a step, then press **F6** to pin it. Press **F7** for recipes, compare the ingredients and choose **Use recipe**. Add a note or personal materials, check rows, and press **F8** to save. **F9** returns to the exact step. The [Keeper add-on](tests/addons/keeper/notes.json) contributes another recipe without editing the original lesson.
 
 **Build a HUD:** press **H** in the world or choose **HUD** in the library. Show a widget, change its anchor and size, then **Apply**. The [layout editor](docs/field-guide.md#player-hud) and passive overlay share the same readings. With `--world-save`, enable **Materials** to see your saved checkmarks while building.
 
-The default notebook lasts until you close the guide. For [local world saves](docs/field-guide.md#local-projects), build with `--world-save`. The pinned SDK bundles that service with `WorldWrite`, so the default pack never requests it.
+**Look at a block:** add `--inspect` for [Block info](docs/field-guide.md#block-inspection). The guide shows a small card while you aim. Open the guide and select **About** to follow that block to its lessons. [Pack authors](docs/library.md#add-block-information) can supply extra lines without changing the block or writing a renderer.
 
-These are authored diagrams, not world reads. The [keyboard controls](docs/field-guide.md#controls) avoid a host issue where the camera follows pointer movement. Some accented glyphs display as question marks.
+The default notebook lasts until you close the guide. `--inspect` grants the example `WorldRead`; `--world-save` independently grants `Save` for [local persistence](docs/field-guide.md#local-projects). Neither grants `WorldWrite`. The Echo library requests no game permissions.
+
+The diagrams are authored illustrations; Block info reads the actual client target. The [controls](docs/field-guide.md#controls) belong to the example client, not the Echo library.
 
 ## Check scaling
 
@@ -57,9 +72,9 @@ Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_byte
 
 ## Versions and upgrades
 
-[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.2`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
+[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.6`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
 
-- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.3](https://github.com/MarrowMC/marrow/tree/cd43f16a0472d06d40f598b1420362775ab160c2). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
+- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.6](https://github.com/MarrowMC/marrow/tree/354b1bc4837372c769683f451bfa714133f5add8). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
 - **Nightly** requires `--channel nightly` or `MARROW_CHANNEL=nightly` and Blood 0.0.22. The flag overrides the environment. Use a clean development checkout, preferably separate from stable. The verifier pins its exact commit and generated SDK schema even if the SemVer matches stable. Changing channels does not change the Minecraft target. `--track lts` refuses until an LTS is designated.
 - **Keep an existing world pinned.** Retain the pack, both lockfiles and its original source revisions. Build updates separately. Compare a copy of the save before any manual migration. Never point a newer Minecraft at the only copy of a world.
 
@@ -81,7 +96,7 @@ python3 scripts/verify_pack.py --case reload --prepare --out dist/reload-test
 python3 scripts/verify_pack.py --prepare --out dist/harbor
 ```
 
-Omitting both flags requests live `mc-driver` verification. **The v0.3.3 driver rejects Minecraft 26.4.1.** For a [live run](docs/field-guide.md#live-prerequisites) use a compatible development checkout with `--channel nightly`. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
+Omitting both flags requests [live `mc-driver` verification](docs/field-guide.md#live-prerequisites) on the pinned release by default. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
 The pack verifier tests each selected consumer against an isolated SDK once per invocation. With no `--case`, it runs seven [inspector](examples/inspector/report_tests.blood) cases. The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
 
@@ -111,4 +126,4 @@ This builds the probe and checks its scenario, not the server. The earlier [serv
 
 With the same pinned SDK, run `python3 scripts/probe_exports.py`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On the tested revision, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
 
-This rules out relying on the manifest export alone. The [network service](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/sdk/services_v2.blood#L470-L482) addresses players and servers; it does not identify a native provider to a local consumer. Echo needs a supported way to bind a versioned offer to its owning mod, read a changing value and invalidate the binding on unload or revocation. [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until the separate-mod test succeeds.
+This rules out relying on the manifest export alone. The [network service](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/sdk/services_v2.blood#L570-L587) addresses players and servers; it does not identify a native provider to a local consumer. Echo needs a supported way to bind a versioned offer to its owning mod, read a changing value and invalidate the binding on unload or revocation. [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until the separate-mod test succeeds.

@@ -17,8 +17,13 @@ pub fn Signal.new<T>(key: Ref, label: str, unit: str) -> Option<Signal<T>> {
     .Some(Signal { key: key.clone(), label: label.clone(), unit: unit.clone(), frame: .None, value: .None })
 }
 
+/// Borrow the exact publisher ID, kind and version that identify this signal.
 pub fn Signal.key<T>(s: Signal<T>) -> view Ref { s.key }
+
+/// Borrow the display name without sampling the provider.
 pub fn Signal.label<T>(s: Signal<T>) -> view str { s.label }
+
+/// Borrow the unit label, or an empty string for a unitless value.
 pub fn Signal.unit<T>(s: Signal<T>) -> view str { s.unit }
 
 /// True means the frame was accepted, even when the provider returned None.

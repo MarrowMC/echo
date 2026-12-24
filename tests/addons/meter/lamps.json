@@ -1,0 +1,7 @@
+[
+  {
+    "key": {"id":"meter:light", "kind":"echo:block_detail", "version":1},
+    "target": {"id":"minecraft:redstone_lamp", "kind":"minecraft:block", "version":1},
+    "payload": {"label":"Light", "property":"lit", "values":{"false":"Off", "true":"On"}}
+  }
+]

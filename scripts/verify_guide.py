@@ -19,6 +19,9 @@ from verify_pack import (
 )
 
 
+EMPTY_PROJECTS = "Open a page and press F6 to pin it."
+
+
 class Run:
     """One Minecraft process. Every interaction observes a fresh semantic tree."""
 
@@ -26,18 +29,21 @@ class Run:
         self.steps = world_ready()
         self.steps.append({"type": "wait", "frames": 20})
 
-    def act(self, **body) -> None:
-        self.steps.extend(
-            [
-                {"type": "act", "body": body},
-                {"type": "wait", "frames": 5},
-                {"type": "tree"},
-            ]
-        )
+    def act(self, *, until: str | None = None, **body) -> None:
+        self.steps.append({"type": "act", "body": body})
+        if until:
+            self.steps.append({"type": "wait", "tree_has": "mod:fieldguide/" + until})
+        else:
+            # Rapid key taps can land on one client tick even with five draws in
+            # between. Pace them in the running world, then observe a fresh HUD.
+            if body["type"] == "key":
+                self.steps.append({"type": "wait", "ticks": 2, "timeout_ms": 5000})
+            self.steps.append({"type": "wait", "frames": 5})
+        self.steps.append({"type": "tree"})
 
-    def key(self, key: str | int) -> None:
+    def key(self, key: str | int, *, until: str | None = None) -> None:
         field = "key" if isinstance(key, str) else "code"
-        self.act(type="key", action="tap", **{field: key})
+        self.act(type="key", action="tap", until=until, **{field: key})
 
     def click(self, widget: str) -> None:
         self.act(type="click", id="mod:fieldguide/" + widget)
@@ -66,12 +72,14 @@ class Run:
 
 def choose_recipe(run: Run, extended: bool, *, keyboard: bool = False) -> str:
     if keyboard:
-        run.key(296)  # F7
+        run.key(296, until="recipe_name")  # F7
     else:
         run.click("recipes")
     run.expect("Direct power", "Source: harbor:direct", "1 x Redstone block")
     if keyboard:
-        run.key(262)  # Right
+        # A ClientTick can span several rendered frames. This button appears
+        # only after leaving the first recipe; the assertions still check its data.
+        run.key(262, until="prev_recipe")  # Right
     else:
         run.click("next_recipe")
     run.expect("Lever switch", "Source: harbor:lever", "1 x Lever")
@@ -80,7 +88,7 @@ def choose_recipe(run: Run, extended: bool, *, keyboard: bool = False) -> str:
         run.expect("Wire run", "Source: keeper:wired", "4 x Redstone dust")
     run.shot("recipes")
     if keyboard:
-        run.key("Enter")
+        run.key("Enter", until="active_recipe")
     else:
         run.click("use_recipe")
     name = "Wire run" if extended else "Lever switch"
@@ -101,19 +109,22 @@ def session_projects(run: Run, extended: bool) -> None:
     run.key(295)
     run.expect(f"Recipe: {name}", "Kept until guide closes")
     run.key("Escape")
-    run.key("G")
+    run.key("G", until="search")
     run.click("projects")
-    run.expect("Open a lesson and press F6 to pin it.")
+    run.expect(EMPTY_PROJECTS)
     run.click("return")
 
 
 def layout(run: Run, progress: str | None = None) -> None:
-    run.key("H")
+    run.key("H", until="hud_apply")
     run.expect("HUD layout", "Frame time", "Timer", "100%")
     run.expect("Local world" if progress else "Session only")
     run.key(32)  # Space shows the selected widget.
+    run.expect("Hide")
     run.key("Tab")
+    run.expect("Show")
     run.click("hud_toggle")
+    run.expect("Hide")
     run.click("anchor.2")
     run.click("hud_grow")
     run.expect("125%")
@@ -123,18 +134,19 @@ def layout(run: Run, progress: str | None = None) -> None:
         run.click("hud_toggle")
         run.click("anchor.0")  # Share the frame-time anchor without covering it.
     run.shot("layout")
-    run.key("Enter")
+    # The timer is available immediately. Frame time needs two consecutive
+    # samples after a pause, so wait for that reading before checking both.
+    run.key("Enter", until="hud.interval")
     run.expect("Frame time", "Timer")
     if progress:
         run.expect("Materials", progress)
     run.shot("hud")
 
 
-def projects(first: Run, again: Run, extended: bool) -> None:
-    empty = "Open a lesson and press F6 to pin it."
+def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -> None:
     note = "Keep the east pier lit"
     first.click("projects")
-    first.expect(empty)
+    first.expect(EMPTY_PROJECTS)
     first.click("return")
     first.click("shortcut.1")
     first.click("next")
@@ -161,11 +173,17 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     first.check_before_quit()
 
     # Check the passive layout before any shortcut has opened a screen.
+    again.steps.append({"type": "wait", "tree_has": "mod:fieldguide/hud.interval"})
     again.steps.append({"type": "tree"})
     again.expect("Frame time", "Timer", "Materials", progress)
     again.shot("hud-restored")
-    again.key("G")
-    again.key(295)  # F6
+    if inspect:
+        again.key("H", until="hud_apply")
+        again.click("widget.3")
+        again.expect("Block info", "125%", "Hide")
+        again.click("hud_cancel")
+    again.key("G", until="search")
+    again.key(295, until="note")  # F6
     again.expect(
         "Harbor signal  /  power",
         f"Recipe: {name}",
@@ -198,14 +216,14 @@ def projects(first: Run, again: Run, extended: bool) -> None:
     again.expect("Unpin again to delete this project.")
     again.click("unpin")
     again.click("projects")
-    again.expect(empty)
-    again.key("Escape")
+    again.expect(EMPTY_PROJECTS)
+    again.key("Escape", until="hud.materials")
     again.expect("0 / 0 ready")
     again.check_before_quit()
 
 
-def related(r: Run) -> None:
-    r.expect("4 results")
+def related(r: Run, total: int) -> None:
+    r.expect(f"{total} results")
     r.click("next_list")
     # At GUI scale 3 the second screen holds both rows 2 and 3.
     r.expect("Channel crossing")
@@ -240,7 +258,7 @@ def related(r: Run) -> None:
     r.expect("harbor:signal#test")
 
 
-def lessons(r: Run) -> None:
+def lessons(r: Run, total: int) -> None:
     r.expect("Field guide", "Harbor signal", "Channel crossing")
     r.shot("library")
     r.click("shortcut.0")
@@ -280,13 +298,13 @@ def lessons(r: Run) -> None:
     r.text("search", "unfindable")
     r.expect("No lessons found")
     r.click("clear")
-    r.expect("2 results")
+    r.expect(f"{total} results")
     r.click("result.1")
     r.expect("voyage:channel#jetty", "Showing en_us")
     r.shot("article")
     r.click("close")
-    r.key("G")
-    r.expect("2 results")
+    r.key("G", until="search")
+    r.expect(f"{total} results")
     # Navigate both shortcuts and a search result using only keys.
     r.key(266)
     r.expect("harbor:signal#test")
@@ -301,9 +319,103 @@ def lessons(r: Run) -> None:
     r.expect("voyage:channel#jetty")
 
 
-def scenario(extended: bool, persistent: bool, mc: str) -> dict:
+def inspection(run: Run, extended: bool, persistent: bool) -> None:
+    # Only the driver sets up the disposable world. The mod gets no commands,
+    # positions or expected state through its configuration.
+    def command(text: str, frames: int = 0) -> None:
+        run.steps.append({"type": "cmd", "text": "/" + text})
+        if frames:
+            run.steps.extend([{"type": "wait", "frames": frames}, {"type": "tree"}])
+
+    def absent(prefix: str) -> None:
+        run.steps.append(
+            {"type": "tree_absent", "id_prefix": "mod:fieldguide/" + prefix}
+        )
+
+    command("forceload add 8 8", 50)
+    command("fill 4 78 3 12 78 11 minecraft:stone")
+    command("setblock 8 80 8 minecraft:redstone_lamp")
+    command("tp @p 8.5 79 5.5 0 0", 140)
+    run.expect("Redstone Lamp", "minecraft:redstone_lamp", "Light: Off")
+    if extended:
+        run.expect("Tip: Try a lever")
+    else:
+        absent("detail.keeper:")
+    run.shot("inspection-off")
+    command("setblock 9 80 8 minecraft:redstone_block", 50)
+    run.expect("Redstone Lamp", "Light: On")
+    run.shot("inspection-on")
+    run.key("G", until="inspect_page")
+    absent("inspect.")
+    run.expect("About: Redstone Lamp")
+    run.shot("inspection-guide")
+    run.click("inspect_page")
+    if extended:
+        run.expect("Related pages", "2 results", "Lamp wiring", "Harbor signal")
+        run.shot("inspection-choices")
+        run.click("result.1")
+    run.expect("harbor:signal#test", "Step 1 / 3")
+    run.shot("inspection-lesson")
+    run.key("Escape", until="inspect.title")
+    slot = "widget.3" if persistent else "widget.2"
+    run.key("H", until="hud_apply")
+    absent("inspect.")
+    run.click(slot)
+    run.expect("Block info", "Hide")
+    run.click("hud_toggle")
+    run.click("hud_apply")
+    absent("inspect.")
+    absent("detail.")
+    run.key("H", until="hud_apply")
+    run.click(slot)
+    run.expect("Show")
+    run.click("hud_toggle")
+    run.click("anchor.0")
+    run.click("hud_grow")
+    run.expect("125%")
+    run.shot("inspection-layout")
+    run.key("Enter", until="inspect.title")
+    run.expect("Light: On")
+    run.shot("inspection-moved")
+    command("setblock 8 80 8 minecraft:stone", 40)
+    run.expect("Stone", "minecraft:stone")
+    absent("detail.")
+    run.shot("inspection-stone")
+
+    # This block has no predeclared subject, guide sidecar or separate tooltip file.
+    command("setblock 8 80 8 minecraft:oak_log[axis=y]", 40)
+    run.expect("Oak Log", "minecraft:oak_log", "Grain: Upright")
+    run.shot("card-upright")
+    command("setblock 8 80 8 minecraft:oak_log[axis=x]", 40)
+    run.expect("Oak Log", "Grain: East / west")
+    run.shot("card-sideways")
+    run.key("G", until="inspect_page")
+    run.expect("About: Oak Log")
+    run.click("inspect_page")
+    run.expect("woodshop:logs#page", "Lay a log sideways")
+    run.shot("card-article")
+    run.click("projects")
+    run.expect("Lay a log sideways", "0 / 0 ready", "Open page")
+    absent("recipes")
+    run.key(296)  # F7 has no action on a project without recipes.
+    absent("recipe_heading")
+    run.expect("Open page")
+    run.shot("card-plan")
+    run.key("Escape", until="inspect.title")
+    command("tp @p 8.5 79 5.5 0 -65", 35)
+    absent("inspect.")
+    absent("detail.")
+    run.shot("inspection-clear")
+    command("forceload remove 8 8")
+
+
+def scenario(
+    extended: bool, persistent: bool, mc: str, *, inspect: bool = False
+) -> dict:
     first = Run()
-    first.key("G")
+    if inspect:
+        inspection(first, extended, persistent)
+    first.key("G", until="search")
     game = {
         "version": 1,
         "id": "echo_projects" if persistent else "echo_fieldguide",
@@ -315,7 +427,7 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     }
     if persistent:
         again = Run()
-        projects(first, again, extended)
+        projects(first, again, extended, inspect=inspect)
         game["relaunch"] = {
             "reuse_game_dir": True,
             "expected_msav_files": ["saves/guide/data/marrow/fieldguide.msav"],
@@ -323,21 +435,22 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
         game["reload_steps"] = again.steps
     else:
         first.key("Tab")
+        total = 2 + (2 if extended else 0) + int(inspect)
         if extended:
-            related(first)
+            related(first, total)
         else:
-            lessons(first)
+            lessons(first, total)
         session_projects(first, extended)
         first.key("Escape")
         first.shot("closed")
         layout(first)
-        first.key("G")
+        first.key("G", until="search")
         first.click("hud_layout")
         first.expect("HUD layout")
         first.click("hud_reset")
         first.click("hud_cancel")
         first.expect("Field guide")
-        first.key("Escape")
+        first.key("Escape", until="hud.interval")
         first.expect("Frame time", "Timer")
         first.steps.append({"type": "state"})
         first.steps.append(
@@ -346,33 +459,84 @@ def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     return game
 
 
-def stage_guide(mods: Path, persistent: bool) -> Path:
-    """One source tree. Only the host hook signature and its capability grant differ."""
+def stage_guide(
+    mods: Path, persistent: bool, *, inspect: bool = False, samples: bool = True
+) -> Path:
+    """Select one Blood entry point. The default has no world or save access."""
     copy_sources(ROOT / "packages/echo", mods / "echo")
-    client = copy_sources(ROOT / "examples/fieldguide", mods / "fieldguide")
-    if persistent:
+    client = copy_sources(
+        ROOT / "examples/fieldguide", mods / "fieldguide", include_assets=samples
+    )
+    (client / "assets/fieldguide").mkdir(parents=True, exist_ok=True)
+    if persistent or inspect:
+        if inspect:
+            entry = "inspect_saved_entry" if persistent else "inspection_entry"
+        else:
+            entry = "world_entry"
+        grants = [".Hud", ".Input"]
+        if persistent:
+            grants.append(".Save")
+        if inspect:
+            grants.append(".WorldRead")
         for name, before, after in (
-            ("package.blood", "world_entry.blood", "session_entry.blood"),
-            ("marrow.blood", ".Hud, .Input]", ".Hud, .Input, .WorldWrite]"),
+            ("package.blood", f"/{entry}.blood", "/session_entry.blood"),
+            ("marrow.blood", ".Hud, .Input]", ", ".join(grants) + "]"),
         ):
             path = client / name
             text = path.read_text(encoding="utf-8")
             if text.count(before) != 1:
-                raise ValueError(f"Unexpected storage binding in {name}")
+                raise ValueError(f"Unexpected guide binding in {name}")
             path.write_text(text.replace(before, after), encoding="utf-8")
     return client
 
 
+def checked_content(source: Path, work: Path) -> Path:
+    """Keep pack output outside the source tree, including unfinished siblings."""
+    if source.is_symlink():
+        raise ValueError(f"Expected unlinked content: {source}")
+    if source.is_dir():
+        boundary = source
+    elif (
+        source.is_file() and source.suffix == ".json" and not source.parent.is_symlink()
+    ):
+        boundary = source.parent
+    else:
+        raise ValueError(f"Expected a content folder or publisher/card.json: {source}")
+    if work.resolve().is_relative_to(boundary.resolve()):
+        raise ValueError("Choose an output directory outside your content")
+    return source.resolve()
+
+
 def verify(
-    runtime: Runtime, work: Path, mode: str, extended: bool, persistent: bool
+    runtime: Runtime,
+    work: Path,
+    mode: str,
+    extended: bool,
+    persistent: bool,
+    *,
+    inspect: bool = False,
+    content: Path | None = None,
 ) -> None:
+    if content is not None:
+        if mode != "pack" or extended:
+            raise ValueError("Use --content with --pack-only and without --extended")
+        content = checked_content(content, work)
     work.mkdir(parents=True, exist_ok=False)
-    client = stage_guide(work / "mods", persistent)
-    check_consumer(runtime, client)
-    content = ROOT / "examples/content"
-    if extended:
-        content = copy_sources(content, work / "content")
-        copy_sources(ROOT / "tests/addons/keeper", content / "keeper")
+    samples = content is None
+    client = stage_guide(work / "mods", persistent, inspect=inspect, samples=samples)
+    if content is None:
+        subjects = ROOT / "examples/subjects.json"
+        content = ROOT / "examples/content"
+        if extended or inspect:
+            content = copy_sources(content, work / "content")
+        if inspect:
+            copy_sources(ROOT / "tests/addons/meter", content / "meter")
+            copy_sources(ROOT / "examples/starter/woodshop", content / "woodshop")
+        if extended:
+            copy_sources(ROOT / "tests/addons/keeper", content / "keeper")
+    else:
+        subjects = work / "subjects.json"
+        subjects.write_text("[]", encoding="utf-8")
     index = work / "index.json"
     lessons = work / "lessons.json"
     subprocess.run(
@@ -383,7 +547,7 @@ def verify(
             "run",
             "echo_index.main",
             "--",
-            ROOT / "examples/subjects.json",
+            subjects,
             content,
             index,
             "--guide",
@@ -392,8 +556,10 @@ def verify(
         cwd=ROOT,
         check=True,
     )
-    # Two indexes plus the book settings, diagram atlas and all their sources.
-    expected_assets = 4 + stage_indexes(
+    # Report invalid cards before installing and testing a consumer SDK.
+    check_consumer(runtime, client)
+    # Custom builds have no demo shortcuts or diagram atlas.
+    expected_assets = (4 if samples else 2) + stage_indexes(
         content,
         client / "assets",
         "fieldguide",
@@ -402,10 +568,14 @@ def verify(
     )
     caps = {"Input", "Hud", "Assets"}
     if persistent:
-        caps.add("WorldWrite")
+        caps.add("Save")
+    if inspect:
+        caps.add("WorldRead")
     pack = fuse(runtime, work, "guide", expected_assets, grants={"fieldguide": caps})
     if mode != "pack":
-        path = prepare(runtime, work, scenario(extended, persistent, runtime.mc))
+        path = prepare(
+            runtime, work, scenario(extended, persistent, runtime.mc, inspect=inspect)
+        )
         if mode == "live":
             drive(runtime, work, pack, path)
 
@@ -414,6 +584,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     run_modes(parser)
+    parser.add_argument(
+        "--content",
+        type=Path,
+        help="build one publisher/card.json or a folder of publishers, without samples (--pack-only)",
+    )
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="enable read-only crosshair details and exercise the block tooltip",
+    )
     parser.add_argument(
         "--extended",
         action="store_true",
@@ -433,4 +613,6 @@ if __name__ == "__main__":
             args.mode,
             args.extended,
             args.persistent,
+            inspect=args.inspect,
+            content=args.content,
         )

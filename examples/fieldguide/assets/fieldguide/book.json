@@ -3,6 +3,10 @@
     "en_us",
     "es_es"
   ],
+  "inspection": {
+    "widget": {"visible": true, "horizontal": "Center", "vertical": "Start", "scale": 100},
+    "max_details": 3
+  },
   "shortcuts": [
     {
       "label": "Redstone lamp",

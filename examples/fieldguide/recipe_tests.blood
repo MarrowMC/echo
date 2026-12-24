@@ -28,6 +28,47 @@ priv fn recipe_reader() -> echo.Reader fails { std.Malformed } {
     move reader
 }
 
+test "an article without recipes offers neither an empty button nor a keyboard trap" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(0)
+    let app = App { desk: move desk, view: .Opening }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app) && shown(sim, "note") && !shown(sim, "recipes")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F7)
+        handle_keys(mut app)
+        assert world_frame(mut app)
+        assert app.view is .Editing(editor) && editor.picker.is_none()
+        assert shown(sim, "note") && !shown(sim, "recipe_heading")
+    }
+}
+
+test "a saved recipe can still be removed after the supplier disappears" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let original = recipe_reader()?
+    let desk = reading_fixture()?
+    provide { marrow.SimHost(sim) } {
+        let .Ok(e) = open_editor(load_plans, original) else { assert false; return }
+        assert change(write_world, mut e, mut original, .Recipes) is .Stay
+        assert change(write_world, mut e, mut original, .UseRecipe) is .Stay
+        assert change(write_world, mut e, mut original, .Save) is .Stay
+        let .Ok(reloaded) = open_editor(load_plans, desk.reader) else { assert false; return }
+        let .Some(r) = bounds(427.0f32, 240.0f32) else { assert false; return }
+        assert project_form(mut reloaded, desk.reader, r, .Idle) is .Idle && shown(sim, "recipes")
+        assert change(write_world, mut reloaded, mut desk.reader, .Recipes) is .Stay
+        assert project_form(mut reloaded, desk.reader, r, .Idle) is .Idle && shown(sim, "remove_recipe")
+        assert change(write_world, mut reloaded, mut desk.reader, .ClearRecipe) is .Stay
+        marrow.sim_advance_frame(sim)
+        assert project_form(mut reloaded, desk.reader, r, .Idle) is .Idle && !shown(sim, "recipes")
+        assert reloaded.draft.recipe.is_none() && dirty(reloaded)
+    }
+}
+
 test "recipe navigation cannot save, resume or discard the manual form" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

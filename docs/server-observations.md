@@ -1,6 +1,6 @@
 # What a Marrow server hook can establish
 
-**Live credit stays disabled.** The [current target](../README.md#versions-and-upgrades) still exposes [an override byte](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/runtime/world.blood#L634-L641) and [a frame clock](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/runtime/loader.blood#L3366-L3369). The measurements below are from an earlier host. They do not establish current vanilla server behavior.
+**Live credit stays disabled.** The [current target](../README.md#versions-and-upgrades) can return [zero when the redstone mirror lacks a reading](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/runtime/world.blood#L1010-L1022) and [uses the frame clock for `Core.tick`](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/runtime/loader.blood#L3682-L3685). The measurements below are from an earlier host. They do not establish current vanilla server behavior.
 
 ## Reproduce
 

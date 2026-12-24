@@ -1,5 +1,23 @@
 namespace reader
 
+test "Marrow asset hashes use the packed path without changing source identities" {
+    let name = "port:guide/el muelle.json"
+    assert echo.marrow_asset_hash(name).is_none()
+    for invalid in ["book.json", "port:book#part", "port/abc:def", "port:../out", "port:/book", "port:dir//book", "port:dir/.", "port:a\\b"] {
+        assert echo.marrow_asset_hash(invalid).is_none()
+    }
+    let longest = "p:"
+    let path = "assets/p/"
+    for _ in 0..254 { longest.push("x"); path.push("x") }
+    let expected = std.hash.xxh64(path, 0)
+    let before = std.perf.heap_allocs()
+    assert echo.marrow_asset_hash(longest) == .Some(expected)
+    assert echo.marrow_asset_hash("port:guide/señal.json") == .Some(std.hash.xxh64("assets/port/guide/señal.json", 0))
+    assert std.perf.heap_allocs() == before
+    longest.push("x")
+    assert echo.marrow_asset_hash(longest).is_none()
+}
+
 test "an external reader can resolve a public step without the game" {
     let guide = echo.Ref { id: "harbor:signal", kind: "guide:lesson", version: 1 }
     let step = echo.Ref { id: "harbor:signal#test", kind: "guide:step", version: 1 }

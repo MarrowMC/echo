@@ -1,5 +1,10 @@
 [
   {
+    "key": {"id":"keeper:control", "kind":"echo:block_detail", "version":1},
+    "target": {"id":"minecraft:redstone_lamp", "kind":"minecraft:block", "version":1},
+    "payload": {"label":"Tip", "text":"Try a lever"}
+  },
+  {
     "key": {
       "id": "keeper:circuit",
       "kind": "keeper:note",

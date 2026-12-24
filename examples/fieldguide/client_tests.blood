@@ -70,6 +70,54 @@ test "cancel and scope changes cannot publish a draft into another profile" {
     }
 }
 
+test "a pre-load save result cannot create a blank HUD and the next ready read restores it" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        let .Ok(profile) = echo.HudProfile.open("local", .None) else { assert false; return }
+        let timer = echo.Ref { id: "fieldguide:timer", kind: "fieldguide:readout", version: 1 }
+        assert profile.set(timer, echo.Widget { visible: true }).is_ok()
+        let key = hud_key(current_scope())
+        assert profile.save({ bytes => write_world(key, bytes) }).is_ok()
+        assert decode_blob(-1, []) is .Ok(.None)
+        assert decode_blob(-2, []) is .Err(.Unavailable)
+        let reads = 0u64
+        for _ in 0..5 {
+            draw(true, world_frame, { id =>
+                assert id == key
+                reads += 1
+                decode_blob(-2, [])
+            }, { _, _ => assert false; false })
+            assert !captured(sim) && !shown(sim, "hud.timer")
+        }
+        assert reads == 1
+        marrow.sim_advance_frame(sim)
+        draw_world()
+        assert shown(sim, "hud.timer") && !captured(sim)
+        on_shutdown()
+    }
+}
+
+test "unavailable saves back off without delaying the next world" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "coast")
+    provide { marrow.SimHost(sim) } {
+        let reads = 0u64
+        for _ in 0..120 {
+            draw(true, world_frame, { _ => reads += 1; .Err(.Unavailable) }, { _, _ => assert false; false })
+            marrow.sim_advance_frame(sim)
+        }
+        assert reads > 1 && reads < 20
+        bind_world(sim, "pier")
+        let fresh = 0u64
+        draw(true, world_frame, { _ => fresh += 1; .Ok(.None) }, { _, _ => assert false; false })
+        assert fresh == 1 && !captured(sim)
+        on_shutdown()
+    }
+}
+
 test "opening retries a failed read but passive draws never overwrite or repeatedly load it" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

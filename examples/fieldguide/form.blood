@@ -128,7 +128,7 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
     }
     let x = r.x + 12.0f32
     let right = r.x + r.w - 12.0f32
-    let action = key
+    let action = if key is .Recipes { Edit.Idle } else { key }
     let total = e.journal.book.entries().len()
     let slot = e.journal.book.index(e.draft.anchor)
     if slot is .Some(i) {
@@ -142,8 +142,10 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
     } else { label("new_pin", "New pin", right - 76.0f32, r.y + 13.0f32, GOLD) }
     let title = if reader.page(e.draft.anchor) is .Some(page) { page.title.clone() } else { e.draft.anchor.id.clone() }
     let detail = if e.draft.step is .Some(step) { "$title  /  $step" } else { title }
-    clipped("project_title", detail, x, r.y + 41.0f32, r.w - 91.0f32, GOLD)
-    if button("recipes", "Recipes", right - 62.0f32, r.y + 35.0f32, 62.0f32, false) || key is .Recipes {
+    let offer = can_manage_recipes(e.draft, reader.snapshot())
+    let title_width = if offer { r.w - 91.0f32 } else { r.w - 24.0f32 }
+    clipped("project_title", detail, x, r.y + 41.0f32, title_width, GOLD)
+    if offer && (button("recipes", "Recipes", right - 62.0f32, r.y + 35.0f32, 62.0f32, false) || key is .Recipes) {
         marrow.Ui.set_focus(0)
         action = .Recipes
     }
@@ -173,7 +175,8 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
         let forget = if e.feedback is .ConfirmUnpin { "Confirm" } else { "Unpin" }
         if button("unpin", forget, x + w + 5.0f32, y, w, false) { return .Forget }
     }
-    if button("resume", "Open step", right - w * 2.0f32 - 5.0f32, y, w, false) { return .Resume }
+    let resume = if e.draft.step.is_some() { "Open step" } else { "Open page" }
+    if button("resume", resume, right - w * 2.0f32 - 5.0f32, y, w, false) { return .Resume }
     if button("save", "Save", right - w, y, w, true) { return .Save }
     action
 }

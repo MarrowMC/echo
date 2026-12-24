@@ -5,7 +5,7 @@ priv fn jetty() -> echo.Ref {
 }
 
 priv fn asset(path: str, mut buffer: Vec<u8>) -> Option<str> needs { marrow.Assets } {
-    let size = marrow.Assets.read_asset(std.hash.xxh64(path, 0), mut buffer.view_of_mut())
+    let size = marrow.Assets.read_asset(echo.marrow_asset_hash(path)?, mut buffer.view_of_mut())
     if size < 0 || size.to_u64() > buffer.len() { return .None }
     (try std.text.from_utf8_slice(buffer.view_of()[0..size.to_u64()])).ok()
 }

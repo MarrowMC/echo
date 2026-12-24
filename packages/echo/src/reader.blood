@@ -30,6 +30,7 @@ pub struct Reader {
 
 /// Validate anchors and every translation before exposing a page. Prefer the requested locale, then en_us, then the first edition.
 pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: str) -> Result<Reader, GuideError> {
+    for article in snapshot.data.articles { lessons.push(article.clone()) }
     lessons.sort_by { a, b => a.anchor.id.cmp(b.anchor.id) }
     let pages = Map.new<str, Page>()
     let hits = Vec.new<u64>()
@@ -156,31 +157,46 @@ pub fn Reader.resume(mut r: Reader, plan: Plan) -> bool {
     r.open_exact(plan.anchor, plan.step)
 }
 
-/// Follow a direct link or a contribution about a lesson, then look for
-/// lessons describing the target itself. A failed link never changes the view.
-pub fn Reader.follow(mut r: Reader, target: Ref) -> Result<Destination, Issue> {
-    // Direct page bindings already proved the full path at publication.
-    if r.open_exact(target) { return .Ok(.Opened) }
-    let first: Option<u64> = .None
+// The nearest page on the path wins. Only when there isn't one do we
+// offer descendants, in the snapshot's stable order.
+priv fn visit_matches(r: Reader, target: Ref, visit: u64 -> Visit) -> Result<(), Issue> from { visit } {
+    if exact_index(r, target) is .Some(i) {
+        let _ = visit(i)
+        return .Ok(())
+    }
+    let found = false
     r.snapshot.visit_path(target, { key =>
-        if (try r.pages.index_of_str(key.id)) is .Ok(index) {
-            first = .Some(index)
+        if (try r.pages.index_of_str(key.id)) is .Ok(i) {
+            found = true
+            let _ = visit(i)
             .Stop
         } else { .Continue }
     })?
-    if first is .Some(index) {
-        open_page(mut r, index)
-        return .Ok(.Opened)
-    }
-    // Keep a single match inline. Only a real chooser needs an owned list.
-    let hits = Vec.new<u64>()
+    if found { return .Ok(()) }
     r.snapshot.visit_descendants(target, { key, _, _ =>
-        if (try r.pages.index_of_str(key.id)) is .Ok(index) {
-            if first is .Some(previous) {
-                if hits.is_empty() { hits.push(previous) }
-                hits.push(index)
-            } else { first = .Some(index) }
-        }
+        if (try r.pages.index_of_str(key.id)) is .Ok(i) { visit(i) } else { .Continue }
+    })
+}
+
+/// Can this subject open a page or chooser? Do not change history or collect hits.
+pub fn Reader.can_follow(r: Reader, target: Ref) -> bool {
+    if !r.snapshot.has_path(target) { return false }
+    let found = false
+    let _ = visit_matches(r, target, { _ => found = true; .Stop })
+    found
+}
+
+/// Follow a direct link or a contribution about a lesson, then look for
+/// lessons describing the target itself. A failed link never changes the view.
+pub fn Reader.follow(mut r: Reader, target: Ref) -> Result<Destination, Issue> {
+    // Keep a single match inline. Only a real chooser needs an owned list.
+    let first: Option<u64> = .None
+    let hits = Vec.new<u64>()
+    visit_matches(r, target, { index =>
+        if first is .Some(previous) {
+            if hits.is_empty() { hits.push(previous) }
+            hits.push(index)
+        } else { first = .Some(index) }
         .Continue
     })?
     let .Some(index) = first else { return .Ok(.NoMatch) }

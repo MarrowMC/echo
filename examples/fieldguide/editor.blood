@@ -41,7 +41,7 @@ priv fn open_editor(load: () -> Result<Journal, str>, reader: echo.Reader) -> Re
     let draft = if reader.draft(journal.book) is .Some(plan) {
         move plan
     } else {
-        if pins.is_empty() { return .Err("Open a lesson and press F6 to pin it.") }
+        if pins.is_empty() { return .Err("Open a page and press F6 to pin it.") }
         pins[0].clone()
     }
     .Ok(Editor { journal: move journal, draft: move draft })
@@ -63,6 +63,13 @@ priv fn add_material(mut e: Editor) -> Result<(), str> {
     e.count = "1"
     e.first = e.draft.row_count() - 1
     .Ok(())
+}
+
+// Keep Remove available for a saved recipe even when its publisher is gone.
+priv fn can_manage_recipes(plan: echo.Plan, snapshot: echo.Snapshot) -> bool {
+    if plan.recipe.is_some() { return true }
+    if !snapshot.has_path(plan.anchor) { return false }
+    snapshot.recipes(plan.anchor) is .Ok(options) && !options.is_empty()
 }
 
 priv fn open_picker(plan: echo.Plan, snapshot: echo.Snapshot) -> Picker {

@@ -11,8 +11,9 @@ pub struct Widget {
 
 priv const EMPTY_LANE: [Bounds; 0] = []
 
-/// Inclusive percentage range for author defaults and player overrides.
+/// Lowest scale percentage accepted by a widget or saved override.
 pub const MIN_WIDGET_SCALE: u32 = 75
+/// Highest scale percentage accepted by a widget or saved override.
 pub const MAX_WIDGET_SCALE: u32 = 200
 
 priv fn valid_scale(scale: u32) -> bool { scale >= MIN_WIDGET_SCALE && scale <= MAX_WIDGET_SCALE }
@@ -80,6 +81,7 @@ pub struct HudProfile {
     priv widgets: Map<Ref, Widget>
 }
 
+/// Why a profile read, edit or save failed. A rejected edit leaves the profile intact.
 @derive(Copy, Eq)
 pub enum HudError {
     Malformed, Unsupported, WrongOwner, InvalidKey, InvalidScale, Duplicate, Full, TooLarge, Rejected
@@ -111,6 +113,7 @@ pub fn HudProfile.open(owner: str, saved: Option<str>) -> Result<HudProfile, Hud
     .Ok(HudProfile { owner: owner.clone(), widgets: Map.new<Ref, Widget>() })
 }
 
+/// True when there are no overrides, including those for absent publishers.
 pub fn HudProfile.is_empty(p: HudProfile) -> bool { p.widgets.is_empty() }
 
 /// Only an exact contract overrides the publisher's current default.
@@ -128,6 +131,7 @@ pub fn HudProfile.get(p: HudProfile, key: Ref, fallback: Widget) -> Widget {
     p.widgets.get(key) ?? fallback
 }
 
+/// Add or replace one exact contract. Replacing an entry needs no free slot.
 pub fn HudProfile.set(mut p: HudProfile, key: Ref, widget: Widget) -> Result<(), HudError> {
     validate_widget(key, widget)?
     if p.widgets.len() == HUD_LIMIT && !p.widgets.contains(key) { return .Err(.Full) }
@@ -142,6 +146,8 @@ pub fn HudProfile.reset(mut p: HudProfile, key: Ref) -> Result<(), HudError> {
     .Ok(())
 }
 
+/// Offer the complete bounded document to the host. False rejects the save;
+/// success means accepted by the host, not necessarily flushed to disk.
 pub fn HudProfile.save(p: HudProfile, store: str -> bool) -> Result<(), HudError> from { store } {
     let entries = Vec.new<HudEntry>()
     entries.reserve(p.widgets.len())
