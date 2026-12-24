@@ -35,10 +35,24 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
     compile_sources(subjects, root, include_guide)
 }
 
-priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool) -> Result<Build, str> needs { std.sys.Fs } {
-    let .Ok(publishers) = try std.sys.Fs.list(root) else { return .Err("cannot list $root") }
-    let assets = Map.new<str, str>()
-    let pages = Map.new<str, str>()
+// Selecting one card must not read any other work in progress. The parent
+// folder and filename supply the same identity as a scan of the entire pack.
+priv fn scan_file(mut assets: Map<str, str>, path: str) -> Result<(), str> needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    let hint = "Put the card in a publisher folder, e.g. author/page.json"
+    let .Some(parent) = std.path.parent_view_in(flavor, path) else { return .Err(hint) }
+    let .Some(author) = std.path.file_name_view_in(flavor, parent) else { return .Err(hint) }
+    let .Some(file) = std.path.file_name_view_in(flavor, path) else { return .Err(hint) }
+    if author.starts_with(".") || file.starts_with(".") { return .Err(hint) }
+    assets.insert("$author:$file", read_file(path)?)
+    .Ok(())
+}
+
+priv fn scan_content(root: str, include_guide: bool, mut assets: Map<str, str>, mut pages: Map<str, str>) -> Result<(), str> needs { std.sys.Fs } {
+    let .Ok(publishers) = try std.sys.Fs.list(root) else {
+        if root.ends_with(".json") { return scan_file(mut assets, root) }
+        return .Err("cannot list $root")
+    }
     for publisher in publishers {
         if publisher.kind != .Dir || publisher.name.starts_with(".") { continue }
         let folder = std.path.join(root, publisher.name)
@@ -53,8 +67,15 @@ priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool)
             }
         }
     }
+    .Ok(())
+}
+
+priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool) -> Result<Build, str> needs { std.sys.Fs } {
+    let assets = Map.new<str, str>()
+    let pages = Map.new<str, str>()
+    scan_content(root, include_guide, mut assets, mut pages)?
     if subjects.is_empty() && assets.is_empty() {
-        return .Err("No content in $root. Point at the folder containing publisher folders, e.g. content/author/page.json")
+        return .Err("No content in $root. Select a card like content/author/page.json or the folder above the publisher folders.")
     }
     let (index, catalog) = echo.index_content(subjects, assets).map_err { move issue => issue.describe() }?
     let problems = Vec.new<str>()
@@ -97,6 +118,45 @@ priv fn preview_page(page: echo.Page) -> str {
     "${page.title}  [${page.anchor.id}]\n${page.summary}\n"
 }
 
+// A rule is author data, not a reading. Offer a concrete sample only when
+// the author supplied values, and never manufacture a missing property.
+priv fn preview_rule(mut report: str, target: echo.Ref, source: echo.Ref, rule: echo.BlockDetail) {
+    report.push("Block info: ${target.id}  [${source.id}]\n")
+    if rule.text is .Some(text) {
+        report.push("  ${rule.label}: $text\n")
+        return
+    }
+    let .Some(name) = rule.property else { return }
+    report.push("  ${rule.label} reads $name\n")
+    let .Some(values) = rule.values else { return }
+    let keys = values.keys()
+    keys.sort()
+    for key in keys {
+        if values.get_view(key) is .Some(text) { report.push("    $key = $text\n") }
+    }
+    report.push("  Try: ${target.id}[$name=${keys[0]}]\n")
+}
+
+// Keep the diagnostic bookkeeping in the tool, not in the in-game HUD path.
+priv fn preview_sample(mut report: str, details: echo.BlockDetails, block: echo.BlockState) {
+    let shown = Set.new<str>()
+    details.visit(block, { source, label, value =>
+        let _ = shown.insert(source.id.clone())
+        report.push("$label: $value\n")
+        .Continue
+    })
+    details.visit_rules({ target, source, rule =>
+        if target == block.subject() && !shown.contains(source.id) && rule.property is .Some(name) {
+            if block.property(name) is .Some(value) {
+                report.push("Not shown: ${source.id} has no label for $name=$value in detail.values.\n")
+            } else {
+                report.push("Not shown: ${source.id} needs the $name property in the sample.\n")
+            }
+        }
+        .Continue
+    })
+}
+
 // Preview uses the very same published reader and inspection rules as the
 // client. A state supplied by the author is a sample, never a world reading.
 priv fn preview(root: str, sample: Option<str>) -> Result<str, str> needs { std.sys.Fs } {
@@ -104,14 +164,16 @@ priv fn preview(root: str, sample: Option<str>) -> Result<str, str> needs { std.
     let .Some(reader) = move build.reader else { return .Err("No guide loaded") }
     let report = ""
     for warning in build.problems { report.push("Warning: $warning\n") }
-    if sample is .Some(name) {
+    if sample.is_none() {
+        build.details.visit_rules({ target, source, rule =>
+            preview_rule(mut report, target, source, rule)
+            .Continue
+        })
+    } else if sample is .Some(name) {
         let .Some(block) = echo.BlockState.parse(name) else { return .Err("Expected a block ID or block state, not $name") }
         if !reader.snapshot().has_path(block.subject()) { return .Err("No subject for ${block.subject().id}") }
         report.push("Sample: $name\n")
-        build.details.visit(block, { _, label, value =>
-            report.push("$label: $value\n")
-            .Continue
-        })
+        preview_sample(mut report, build.details, block)
         match reader.follow(block.subject()) {
             .Err(issue) => return .Err(issue.describe()),
             .Ok(.Opened) => {
@@ -125,7 +187,7 @@ priv fn preview(root: str, sample: Option<str>) -> Result<str, str> needs { std.
     for i in 0..reader.count() {
         if reader.result(i) is .Some(page) { report.push(preview_page(page)) }
     }
-    if report.is_empty() { report = "No pages. Supply a block state to preview inspection lines.\n" }
+    if report.is_empty() { report = "No pages or block details in this selection.\n" }
     .Ok(move report)
 }
 
@@ -138,10 +200,15 @@ priv fn build_indexes(args: Vec<str>) -> Result<(), str> needs { std.sys.Stdio, 
     }
     let include_guide = args.len() == 5 && args[3] == "--guide"
     if args.len() != 3 && !include_guide {
-        return .Err("usage: echo-index SUBJECTS.json CONTENT_DIR OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT_DIR [BLOCK_STATE]")
+        return .Err("usage: echo-index SUBJECTS.json CONTENT OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT [BLOCK_STATE] (CONTENT is a folder or publisher/card.json)")
     }
     let subjects = canonical(args[0])?
-    let root = canonical(args[1])?
+    // A single-file build must protect neighboring drafts as well as the input.
+    let content = canonical(args[1])?
+    let root = if content.ends_with(".json") {
+        let .Ok(folder) = try std.path.parent(content) else { return .Err("Expected publisher/card.json") }
+        move folder
+    } else { move content }
     let catalog = check_output(args[2], subjects, root)?
     if include_guide {
         let guide = check_output(args[4], subjects, root)?

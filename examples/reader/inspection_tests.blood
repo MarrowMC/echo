@@ -68,6 +68,24 @@ test "block details are a shared data contract and unmapped properties never gue
     assert calls == 1
 }
 
+test "author tools can inspect validated block rules without a world or per-visit allocation" {
+    let catalog = echo.Catalog.new()
+    for id in ["hints:two", "hints:one"] {
+        let detail = echo.BlockDetail { label: "Pressure", property: .Some("load") }
+        assert catalog.add_block_card(id, echo.BlockCard { block: "works:mill", detail: .Some(detail) }).is_ok()
+    }
+    let .Ok(details) = echo.Catalog.publish(move catalog).block_details() else { assert false; return }
+    let calls = 0u64
+    let before = std.perf.heap_allocs()
+    details.visit_rules({ target, source, rule =>
+        assert target.id == "works:mill" && source.id == "hints:one#detail"
+        assert rule.property is .Some("load")
+        calls += 1
+        .Stop
+    })
+    assert calls == 1 && std.perf.heap_allocs() == before
+}
+
 test "a detail with an unreachable block ID, selector or translation key is rejected" {
     for i in 0..3 {
         let id = if i == 0 { "works:Wheel" } else { "works:wheel" }

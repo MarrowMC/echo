@@ -169,6 +169,16 @@ pub fn Snapshot.block_details(s: Snapshot) -> Result<BlockDetails, Issue> {
     .Ok(BlockDetails { index: move index })
 }
 
+/// Browse validated definitions without claiming an observed state. Each block's
+/// rules are in contribution ID order, and the visitor can stop at any rule.
+pub fn BlockDetails.visit_rules(details: BlockDetails, emit: (Ref, Ref, BlockDetail) -> Visit) from { emit } {
+    for group in details.index.groups.values_view() {
+        for binding in group.view_of() {
+            if emit(binding.target(), binding.key(), binding.definition) is .Stop { return }
+        }
+    }
+}
+
 /// Emit only known facts. The renderer controls formatting, layout and row count.
 pub fn BlockDetails.visit(details: BlockDetails, block: BlockState, emit: (Ref, str, str) -> Visit) from { emit } {
     details.index.visit(block.subject(), block, { source, row =>
