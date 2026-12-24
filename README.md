@@ -86,6 +86,8 @@ python3 scripts/verify_guide.py --channel nightly --pack-only --out dist/nightly
 
 For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
 
+**Faster local rechecks:** add `--incremental` to a pack recheck, `--pack-only` or `--prepare` command in a trusted checkout. Blood reuses compiler work for the Marrow CLI. It still builds a private executable, checks the SDK revision and inspects each pack. The first run fills `.blood/verification/`. A competing build uses a private database. After an interrupted run, remove that ignored directory only when no verification is running to reclaim disk space or clear a stale claim. Omit the flag for a fresh build. Live runs always require fresh builds.
+
 ## Run the Minecraft proof
 
 Use the [stable source checkout](#versions-and-upgrades) for pack verification. `--pack-only` builds, inspects and pins a pack. `--prepare` also writes scenarios and asks `marrow e2e --validate` to validate each launch independently. Neither mode claims a live pass. All commands require a fresh output location.

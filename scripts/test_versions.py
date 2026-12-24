@@ -480,6 +480,82 @@ class ToolchainChecks(unittest.TestCase):
             self.assertFalse((clean / "host/build").exists())
             self.assertEqual((sdk / "dist/libmarrow.so").read_bytes(), b"stale")
 
+    def test_incremental_rechecks_share_only_compiler_state(self):
+        release = POLICY["latest"]
+        compiler = {
+            "version": release["blood"],
+            "compiler": "first",
+            "store_vintage": "v1",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk = root / "sdk"
+
+            def query(*cmd, cwd):
+                if cmd[0] == "blood":
+                    return json.dumps(compiler)
+                return "marrow " + release["marrow"]
+
+            def compile_cli(checkout=sdk, incremental=True):
+                build.reset_mock()
+                with versions.load_runtime(
+                    checkout, "latest", "stable", incremental=incremental
+                ) as runtime:
+                    build.assert_called_once()
+                    command = build.call_args.args[0]
+                    self.assertEqual(command[-1], runtime.cli)
+                    self.assertEqual(command[3:6], ["build", "cli.main", "--opt=2"])
+                    return command[2], runtime.cli
+
+            with (
+                patch.object(versions, "ROOT", root),
+                patch.object(
+                    versions, "clean_revision", return_value=release["revision"]
+                ),
+                patch.object(versions, "output", query),
+                patch.object(versions.subprocess, "run") as build,
+            ):
+                first, cli = compile_cli()
+                repeat, new_cli = compile_cli()
+                self.assertEqual(first, repeat)
+                self.assertNotEqual(cli, new_cli)
+                self.assertNotEqual(first, compile_cli(root / "other")[0])
+                self.assertNotEqual(first, compile_cli(incremental=False)[0])
+                compiler["compiler"] = "second"
+                self.assertNotEqual(first, compile_cli()[0])
+                with self.assertRaisesRegex(ValueError, "live"):
+                    with versions.load_runtime(
+                        sdk, "latest", "stable", live=True, incremental=True
+                    ):
+                        self.fail("live run reused a local compiler database")
+
+    def test_competing_cli_build_uses_private_database_and_a_failure_releases_claim(
+        self,
+    ):
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(versions, "ROOT", Path(temp)),
+        ):
+            root = Path(temp)
+
+            def database(revision="a"):
+                return versions.cli_database(
+                    root / "private", root / "sdk", revision, {}, True
+                )
+
+            with self.assertRaisesRegex(RuntimeError, "compile failed"):
+                with (
+                    database() as first,
+                    database() as second,
+                    database("b") as changed,
+                ):
+                    self.assertNotEqual(first, root / "private")
+                    self.assertEqual(second, root / "private")
+                    self.assertNotIn(changed, (first, second))
+                    raise RuntimeError("compile failed")
+            with database() as retry:
+                self.assertEqual(retry, first)
+
     def test_stale_cli_in_sdk_directory_is_never_selected(self):
         # A previous nightly can report the same SemVer as the tagged checkout.
         with tempfile.TemporaryDirectory() as directory:
@@ -551,6 +627,12 @@ class DocumentationChecks(unittest.TestCase):
             runpy.run_path(str(script), run_name="__main__")
         self.assertEqual(stop.exception.code, 2)
         return stderr.getvalue()
+
+    def test_incremental_recheck_accepts_a_pack_without_a_live_host(self):
+        message = self.command_error(
+            "versions.py", ["demo/guide.clot", "--incremental"]
+        )
+        self.assertIn("set MARROW_SDK", message)
 
     def test_unknown_flag_fails_before_sdk_discovery_and_restores_environment(self):
         with patch.dict(os.environ, {"MARROW_SDK": "not-an-sdk"}):
