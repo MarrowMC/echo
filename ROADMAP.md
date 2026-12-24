@@ -1,10 +1,10 @@
 # Echo implementation roadmap
 
-**Status: embedded library and playable field guide preview available. Server-verified progress and independent native providers remain blocked.** [Reproduce the results](README.md)
+**Preview:** the Blood libraries, field guide and opt-in local projects work on the [tested game target](README.md#run-the-minecraft-proof). Server-verified progress and independent native providers remain open.
 
 [Architecture and agreed principles](ARCHITECTURE.md) · [What Marrow already exposes](ARCHITECTURE.md#marrow-evidence)
 
-**First deliverable:** an independently authored add-on can extend another add-on’s public contribution without anyone editing Echo or the target mod. Prove this in a small real pack before investing in the full guide, questbook or editor.
+**Design goal:** an independently authored add-on can extend another add-on’s public contribution without anyone editing Echo or the target mod. See [current results](#current-results-and-next-work).
 
 The order below follows technical dependencies, not calendar promises. A prototype can establish one capability without establishing all the others. In particular, loading authored data, linking a Blood library and communicating between independently loaded mods are three different results.
 
@@ -34,13 +34,7 @@ Use the [harbor signal example](ARCHITECTURE.md#one-example-from-end-to-end). Th
 
 **How to tell whether C really worked.** Use a value unavailable from ordinary block reads, such as a route’s next waypoint selected by the provider. Only the pack binding identifies the provider. Give the consumer no duplicate route data, package-specific import or privileged path. Change the selected waypoint without rebuilding the pack. A direct service call bypassing Echo’s catalog, a compiled constant or two libraries inside one executable cannot pass this trial.
 
-**Decision after the trials:**
-
-- If A fails, resolve external package distribution before adding features. A local import into an internal loader package is not a public SDK.
-- If B fails, isolate catalog generation, packaging, asset lookup and size limits. A successful offline read is useful but does not pass the pack test.
-- If C fails, continue data-only work that does not depend on it. A trusted linked adapter can demonstrate semantics, but mark the result *linked only*. Describe the smallest missing general facility to the Marrow maintainers. Do not promise native interoperability or mark that release gate complete.
-
-**First review:** A and B must both pass to establish public, data-driven extension. Report C separately as passed, blocked with a reproducer, or untested. A reproducible failure identifies the obstacle; it is not a passed integration. Do not compensate with hardcoded mod names, an alternate loader or a generic scripting engine.
+A and B establish public data composition, not a native interface. C is still open. Until it passes, restrict integrations to linked libraries, authored data and supported host calls.
 
 ## 1. Publish the smallest useful library
 
@@ -139,31 +133,9 @@ Start each track once its dependencies are ready. These are intended directions,
 
 ## Current results and next work
 
-- **A passed.** The [separate reader](examples/reader/tests.blood) resolved a named step from a relocated Blood package. It rejected an incompatible version. With the dependency removed, Blood named the missing package.
-- **B passed for static data.** Six clean Minecraft 26.1.2 launches covered normal and reversed ordering, removal and restoration, a newly supplied route cue, and a wrong version. All 92 scenario steps and assertions passed. The inspector and its two root queries were unchanged across all six packs. A separate reload scenario tests replacement within the same running client.
-- **C blocked.** [The native export probe](README.md#native-provider-limit) demonstrates that naming a function in the manifest did not expose it in the dispatch or runtime image on the tested SDK. A verified, revocable provider binding remains necessary. There has been no live provider-to-consumer test.
+- **Library and data composition (A and B):** the [external reader](examples/reader) exercises typed contracts, discovery, stable choices, catalog replacement and observation lifetimes. The [Minecraft inspector](scripts/verify_pack.py) covers order, absence, restoration, add-ons, mismatched versions and six in-place switches. The [research example](examples/research) uses the rules without a guide.
+- **Find and understand:** [translated search](docs/field-guide.md), a lamp shortcut and a hint open the same lesson. [Keeper](tests/addons/keeper) adds two articles with JSON. The preview uses diagrams, not crosshair inspection or an isolated 3D simulation.
+- **Plan and return:** [local projects](docs/field-guide.md#local-projects) restore a named frame, note, quantities and checkmarks across a real game restart. A missing target keeps its data. Location pins, recipe alternatives and team access are not implemented.
+- **Still open:** the [server probe](docs/server-observations.md) cannot distinguish powered, unpowered and unloaded positions on the tested loader. The [native provider experiment](README.md#native-provider-limit) does not establish C. Neither result supports quest credit.
 
-### Library preview
-
-- [Public discovery](packages/echo/src/discovery.blood) now supports direct and nested add-ons from a known target, stable ordering and explicit exclusive selection. The [external reader](examples/reader/discovery_tests.blood) checks that unrelated publishers can annotate the same point and that ambiguous choices do not silently resolve.
-- The [offline importer](tools/echo_index/main.blood) emits a canonical index. [Diagnostics](packages/echo/src/diagnostics.blood) identify broken edges by publisher, source and record, with expected and actual contracts for mismatches. The catalog contains declared identities and links, not native functions.
-- The [research CLI](examples/research/main.blood) uses the [shared rule evaluator](packages/echo/src/rules.blood) with its own definition of identity, without Minecraft. The release tests and the command-line sample also ran from a separately unpacked copy of the public library.
-
-### Foundation before the alpha
-
-- [Published snapshots](packages/echo/src/snapshot.blood) isolate readers from edits. Identities, contract matching and conflict diagnostics stay public; internal slots do not. [Budget tests](examples/reader/lookup_tests.blood) guard named selection against copying unrelated siblings. [Graph tests](packages/echo/src/publication_tests.blood) compare the index with a scan of the declarations.
-- [A configurable watch](packages/echo/src/watch.blood) ties a measurement predicate to its own progress. Changing its definition no longer requires consumers to reset a timer manually. The research example and a separate add-on use that public path.
-- [Local catalog replacement](README.md#replace-a-catalog-safely) now commits the snapshot and derived state together. The [session tests](examples/reader/session_tests.blood) exercise delayed results, failed imports, required and optional links, and restoration of identical data. The [model test](packages/echo/src/session_tests.blood) compares 128 operations per seed against an independent history. Run `blood test --release -k "updates agree" --seeds 512` to replay 65,536 transitions.
-- The [Minecraft reload scenario](scripts/verify_pack.py) exercises six switches between prepacked indexes in one world, including three rejected replacements. Its 110 steps and assertions cover the cached display, recovery and runtime health. Stale observations are verified by Blood tests, not by a networked game provider.
-
-### Server observation boundary
-
-- The [typed monitor](README.md#distinguish-an-observation-from-a-missing-value) passes controlled tests for the 100-tick rule, measured zero, unavailable evidence, changed subject, duplicate ticks and retired providers. These are library results, not a live quest unlock.
-- **The redstone condition is unsupported on the tested loader.** The [integrated-server probe](docs/server-observations.md) confirmed real chunk load and unload callbacks. The block and signal reads did not distinguish vanilla’s independently confirmed lamp states, and the SDK clock tracked frames. No guessed progress or client fallback.
-- Keep live, timed quest credit disabled until the server observation contract passes the positive controls. This is distinct from trial C: a world read is not a call between independent mods.
-
-### Field guide preview
-
-- **Find and understand:** the [field guide](docs/field-guide.md) opens a named lesson from translated search, a lamp shortcut or an independently authored hint. Play, pause, step, replay and Back work with read-only diagrams. The shortcut is not a crosshair lookup. No 3D simulation or live quest progression is claimed.
-- **Extend:** the [second publisher](tests/addons/keeper) contributes two articles using only JSON. With both authors present, the lamp opens a choice and the hint still resolves directly. The [Minecraft scenarios](scripts/verify_guide.py) passed 138 base and 76 extended checks on 26.1.2. The host still has [font and cursor limitations](docs/field-guide.md#what-the-tests-establish).
-- **Next independent work:** let a player pin a named step, add a note and keep a materials list with quests disabled. Preserve their choice when the catalog changes, including when a referenced definition is unavailable. Test save and restore independently of server credit.
+**Next:** validate the current Marrow host against the guide, world-save and observation checks before moving the game target. Then attach an optional world location and explicit recipe choice to a project. Keep saved intent independent of whether the current pack can resolve it.

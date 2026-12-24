@@ -10,6 +10,18 @@ Load one of the [test packs](../README.md#try-the-field-guide) in Minecraft 26.1
 - **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
 - **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. The reader remembers up to 32 transitions including the highlighted result and paused frame. A changed search starts a new history.
 
+## Local projects
+
+Build the [planner profile](../examples/planner) with `python3 scripts/verify_guide.py --planner --out dist/guide-planner`. This is a variant of the field guide, not a second mod to install beside it. The default guide remains read-only. The pinned Marrow SDK [bundles the Save service with WorldWrite](https://github.com/MarrowMC/marrow/blob/878543009f75bec9fffcde638245b9ca04215293/packages/core/manifest/caps.blood#L615-L620). Only opt into this build if you accept that grant. Echo uses it for project saves, not for changing blocks or inventory.
+
+1. Open a page or step, then press **F6**. Write a note. Enter a material and quantity, then choose **+ Add**. Mark rows as ready yourself. The numbers count checklist rows, not inventory items.
+2. Choose **Save** or press **F8**. This also adds a pending material. The host queues the edit for the next world save. Back, closing and Escape discard unsaved edits. A rejected save leaves the draft open and the last accepted version intact.
+3. From the result list, press **F6** for saved projects. Use the header arrows to switch pins. **F9** opens the saved page at the exact named frame, paused. If an author removes the step, the note and list remain editable. **Unpin** requires confirmation and deletes the project, including its note.
+
+Each exact page contract has one pin. Saving a different frame on that page updates its bookmark. Reordering frames does not change the bookmark. See [library limits and persistence](library.md#save-local-projects).
+
+**Scope:** integrated, local worlds only. Marrow stores the mod’s data in `data/marrow/fieldguide.msav` inside the world. The optional `fieldguide.profile` setting separates local notebooks (default `local`); it is **not** an authenticated player identity. Anyone with the save can read the notes. Do not put secrets in them. Loading malformed or unsupported data does not write a replacement. No cloud sync, multiplayer permissions, recipe solving or quest credit.
+
 ## Add a page
 
 The smallest independent add-on is a folder under [examples/content](../examples/content). Use a new publisher name. For example, the [keeper](../tests/addons/keeper) adds two articles to existing subjects without editing either original publisher or the guide.
@@ -70,9 +82,11 @@ Save public references, never result positions. Pages and captions are borrowed 
 
 ## What the tests establish
 
-[Marrow 8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293), unmodified Minecraft 26.1.2, Linux ARM64, JDK 25 and Blood 0.0.19 (834b4810). See [setup](../README.md#run-the-minecraft-proof). The pack contains two libraries without hooks or capabilities and one client requesting only Input, Hud and Assets. No world-write access.
+[Marrow 8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293), unmodified Minecraft 26.1.2, Linux ARM64, JDK 25 and Blood 0.0.19 (834b4810). See [setup](../README.md#run-the-minecraft-proof). The default pack has two libraries without hooks or capabilities and one client requesting only Input, Hud and Assets. The planner profile adds a third capability-free library and grants WorldWrite to the client. The build verifies the grants in the compiled pack.
 
 - The [base run](../scripts/verify_guide.py) checked 138 steps and assertions including language fallback, translated search, direct links, playback controls, closing and reopening. The extended run checked 76 including paging, two matching articles or lessons, Back and a direct hint. Both asserted zero traps and quarantines. These are separate launches, not live installation.
+- The [planner scenario](../scripts/verify_guide.py) started in a fresh world, saved a note and two materials with one checked, exited Minecraft and verified the world save file. A second game process recovered the exact note, both quantities, the ready count and the paused step. It also tested confirmed removal. This is a clean restart test, not a crash-durability guarantee.
+- To check a missing publisher, pin **Lamp wiring** with both `--extended` and `--planner`. Open the same local world with only `--planner`. The project keeps its note and material list but cannot open the missing page. Check off a row, save, then restore the extended pack. The page should reopen with the new checkmark. Always use a disposable world for this check.
 - The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, click suppression, held inputs and narrow text. A separate Xvfb window check used desktop keys and pointer input instead of agent widget IDs: hold W and tap G, release W, tap G, click Open lesson, press Right, then Backspace, Tab, type `tide`, Enter and Escape. The guide stayed closed during movement, the click advanced into the lesson without mining, and typing opened the route rather than chat.
 - **Host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.
 - The shortcut is not a crosshair inspection. The demonstration draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).

@@ -1,10 +1,10 @@
 # What a Marrow server hook can establish
 
-**Do not award the harbor milestone from the current vanilla redstone adapter.** The integrated server confirmed the lamp changed state. The public SDK returned the same data for a lit lamp, a dark lamp and an unloaded station. This is a limitation of the tested host path, not evidence that the rule failed.
+**Do not award the harbor milestone from the tested vanilla redstone adapter.** The integrated server confirmed the lamp changed state. The public SDK returned the same data for a lit lamp, a dark lamp and an unloaded station. This is a limitation of the tested host path, not evidence that the rule failed.
 
 ## Reproduce
 
-Use the [Minecraft proof environment](../README.md#run-the-minecraft-proof): Blood 0.0.19 (834b4810), [Marrow 63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68), JDK 25, Minecraft 26.1.2, Linux ARM64. The test uses a new integrated-server world and the default Echo test configuration with no Vessel patches. No Marrow source edits are required.
+Use the [Minecraft proof environment](../README.md#run-the-minecraft-proof): Blood 0.0.19 (834b4810), [Marrow 63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68), JDK 25, Minecraft 26.1.2, Linux ARM64. The test uses a new integrated-server world and the default Echo test configuration with no Vessel patches. No Marrow source edits are required. The probe also reproduced the mismatch on [Marrow 8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293).
 
 ```sh
 python3 scripts/verify_station.py --out dist/station-test
@@ -48,6 +48,6 @@ A general, read-only server query should return **one coherent result** for a wo
 - A temporary absence, such as an unloaded position, with the tick. Do not load the chunk to answer the query.
 - An unsupported or denied source, never represented by an ordinary value. A transport failure is not a sample.
 
-Bind the source to a server-owned activation. Replace the [session](../README.md#replace-a-catalog-safely) on world or clock change. Only then map known readings to `Measured`, temporary gaps to `Unavailable` and a lost capability to `Unsupported`. The library cannot authenticate a number supplied by another caller.
+Bind the source to a server-owned activation. Replace the [session](library.md#replace-a-catalog-safely) on world or clock change. Only then map known readings to `Measured`, temporary gaps to `Unavailable` and a lost capability to `Unsupported`. The library cannot authenticate a number supplied by another caller.
 
 Before enabling credit, repeat the vanilla controls with the new adapter and require positive, zero and unavailable results in their respective phases. Verify 99 qualifying ticks do not complete, tick 100 does, and an unload or activation change at tick 99 prevents completion on the next sample. The [library controls](../examples/reader/observation_tests.blood) demonstrate this policy with controlled data; real redstone-driven completion remains unverified.

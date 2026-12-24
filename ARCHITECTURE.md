@@ -1,10 +1,10 @@
 # Echo architecture
 
-**Design proposal · 23 December 2026 · [Implemented subset and build instructions](README.md)**
+**Architecture and design direction · [Implemented features and build instructions](README.md)**
 
 [Implementation roadmap](ROADMAP.md) · [First proof](ROADMAP.md#0-prove-the-integration-boundary) · [Marrow evidence](#marrow-evidence)
 
-Echo is a Blood library and companion mod for Marrow. A developer should be able to build a research system, an interactive manual or an entirely new experience without adopting Echo’s guidebook. The field guide already uses the library as a client. Quest, planning and authoring tools should use it the same way.
+Echo is a Blood library and companion mod for Marrow. A developer should be able to build a research system, an interactive manual or an entirely new experience without adopting Echo’s guidebook. The field guide and local project notebook use the public libraries as clients. Quest and authoring tools should use them the same way.
 
 **The architectural bet:** give people a way to publish something *about* another creation without having to edit it. Give that contribution its own identity so someone else can build on it in turn. Keep the description, the source of live facts and the way those facts are presented independent.
 
@@ -207,7 +207,9 @@ The [importer](tools/echo_index) can produce a separate lesson index. Pages are 
 
 **Scenes.** Represent a lesson as a bounded scene description and named steps. Start with schematic or authored states, local transforms and a seekable timeline. Replay from checkpoints; separate preview signals from authoritative events. A static capture does not simulate machine logic. Interactive simulation needs an explicit preview provider. Fall back to a labeled diagram and readable steps if isolated rendering is unavailable.
 
-**Plans.** Keep a player’s selection and assumptions, not just a generated answer. Record recipe identity, revision and chosen alternatives. Distinguish reusable tools from consumed inputs, totals from rates, inventory from reserved stock, and expected from guaranteed results. A changed recipe makes the affected estimate stale; offer a comparison before replacing a chosen route. A missing machine model yields a partial plan. Never claim an infeasible or cyclic chain is solved merely because traversal stopped.
+**Local projects (implemented).** [`echo_plan`](packages/plan) depends only on the core. It retains the full typed reference, an optional step name, note and manual checklist. It does not resolve content at load time. The UI [adapter](examples/planner/storage.blood) selects the world and local profile. An explicit edit stages a bounded replacement. Rejection preserves the previous notebook. Acceptance means queued by the host, not synced to disk. The reader opens the exact page and frame or leaves the view unchanged. See [controls and privacy](docs/field-guide.md#local-projects).
+
+**Recipe planning (proposed).** Keep a player’s selection and assumptions, not just a generated answer. Record recipe identity, revision and chosen alternatives. Distinguish reusable tools from consumed inputs, totals from rates, inventory from reserved stock, and expected from guaranteed results. A changed recipe makes the affected estimate stale; offer a comparison before replacing a chosen route. A missing machine model yields a partial plan. Never claim an infeasible or cyclic chain is solved merely because traversal stopped.
 
 **Studio.** Begin with editing a document and inspecting a typed contribution. Generate simple controls from field descriptions. Native extensions can add specialized controls, preview data, validation and accessible alternatives through the public path. Preserve unknown fields and kinds when saving unrelated edits. Use explicit versions for undo and concurrent edits; reject or reconcile a stale draft. Preview uses isolated data and a separate clock, with no live rewards. A player may share a private draft only through a permitted publishing action. External editors can share definitions; native-only components need a portable fallback or an honest unavailable state.
 
