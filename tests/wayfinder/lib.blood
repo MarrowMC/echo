@@ -29,7 +29,11 @@ priv fn prepare() -> Result<echo.Binding<Beacon, Position, Bearing, Badge>, str>
     }
 }
 
+@derive(Copy)
+priv enum Dock { Left, Right, AboveBar, Hidden }
+
 priv struct Compass {
+    dock: Dock = .Left
     marker: Option<echo.Binding<Beacon, Position, Bearing, Badge>> = .None
     last: Bearing = .Elsewhere
     badge: Option<Badge> = .None
@@ -37,6 +41,13 @@ priv struct Compass {
 }
 
 priv fn refresh(mut compass: Compass) needs { marrow.Core, marrow.Assets } {
+    compass.dock = match marrow.Core.cfg_get_str("wayfinder.placement", "left") {
+        "left" => .Left,
+        "right" => .Right,
+        "above_bar" => .AboveBar,
+        "hidden" => .Hidden,
+        _ => compass.dock,
+    }
     match prepare() {
         .Ok(marker) => {
             compass.marker = .Some(move marker)
@@ -75,25 +86,34 @@ priv fn draw(compass: Compass) needs { marrow.Ui } {
         height += if compass.badge.is_some() { 26.0f32 } else { 13.0f32 }
         accent = 0xFFBD79FFu32
     }
-    let (viewport, _) = marrow.Ui.viewport()
-    if viewport <= 16.0f32 { return }
-    if width > viewport - 16.0f32 { width = viewport - 16.0f32 }
-    let panel = marrow.rect(8.0f32, 8.0f32, width, height)
+    let (sw, sh) = marrow.Ui.viewport()
+    // This fixture reserves a test strip, not a measurement of the vanilla hotbar.
+    let (horizontal, vertical, bottom) = match compass.dock {
+        .Left => (echo.Align.Start, echo.Align.Start, 8.0f32),
+        .Right => (echo.Align.End, echo.Align.Start, 8.0f32),
+        .AboveBar => (echo.Align.Center, echo.Align.End, 48.0f32),
+        .Hidden => return,
+    }
+    let safe = echo.Insets { left: 8.0f32, top: 8.0f32, right: 8.0f32, bottom }
+    let badge = echo.Panel { width, height, min_width: 64.0f32, min_height: height, horizontal, vertical }
+    let .Some(r) = badge.place(sw, sh, safe) else { return }
+    let panel = marrow.rect(r.x, r.y, r.w, r.h)
     marrow.Ui.surface(panel, marrow.SurfaceStyle {
         mode: marrow.SURF_SOLID_RECT, rgba0: 0x0D1B29EEu32, rgba1: accent,
         radius_px: 0, border_half_px: 1, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: marrow.SURF_FLAG_BORDER
     })
     marrow.Ui.push_clip(panel)
-    let y = 15.0f32
+    let x = r.x + 9.0f32
+    let y = r.y + 7.0f32
     if compass.badge is .Some(badge) {
-        marrow.Ui.glyph_run("name", badge.name, 17.0f32, y, 0, 1.0f32, 0xF6F4EBFFu32, marrow.GLYPH_FLAG_SHADOW)
-        marrow.Ui.glyph_run("bearing", badge.text, 17.0f32, y + 13.0f32, 0, 1.0f32, badge.color, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run("name", badge.name, x, y, 0, 1.0f32, 0xF6F4EBFFu32, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run("bearing", badge.text, x, y + 13.0f32, 0, 1.0f32, badge.color, marrow.GLYPH_FLAG_SHADOW)
         y += 26.0f32
     }
     if compass.rejection is .Some(reason) {
-        marrow.Ui.glyph_run("warning", reason, 17.0f32, y, 0, 1.0f32, accent, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run("warning", reason, x, y, 0, 1.0f32, accent, marrow.GLYPH_FLAG_SHADOW)
         if compass.badge.is_some() {
-            marrow.Ui.glyph_run("kept", "Previous marker kept", 17.0f32, y + 13.0f32, 0, 1.0f32, 0xC7D2DFFFu32, marrow.GLYPH_FLAG_SHADOW)
+            marrow.Ui.glyph_run("kept", "Previous marker kept", x, y + 13.0f32, 0, 1.0f32, 0xC7D2DFFFu32, marrow.GLYPH_FLAG_SHADOW)
         }
     }
     marrow.Ui.pop_clip()
@@ -114,8 +134,10 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Assets, marrow.WorldRead, marrow.
     }
     match std.hot.try_box_claim<Compass>(handle) {
         .Claimed { value } => {
-            update(mut value)
-            draw(value)
+            if !(value.dock is .Hidden) {
+                update(mut value)
+                draw(value)
+            }
             let _ = std.hot.try_box_put<Compass>(handle, move value)
         },
         .Invalid => marrow.Core.state_handle_set(0),

@@ -38,11 +38,13 @@ class SourceChecks(unittest.TestCase):
                     )
                 )
                 name = json.loads(fields["id"])
-                self.assertEqual(json.loads(fields["version"]), POLICY["mods"][name])
+                group = "test_mods" if path.is_relative_to(ROOT / "tests") else "mods"
+                self.assertEqual(json.loads(fields["version"]), POLICY[group][name])
                 self.assertEqual(json.loads(fields["sdk"]), POLICY["sdk"])
                 self.assertEqual(json.loads(fields["mc"]), [POLICY["latest"]["mc"]])
                 seen.append(name)
-        self.assertCountEqual(seen, POLICY["mods"])
+        self.assertCountEqual(seen, [*POLICY["mods"], *POLICY["test_mods"]])
+        self.assertTrue(POLICY["mods"].keys().isdisjoint(POLICY["test_mods"]))
 
     def test_one_library_and_one_fieldguide_with_only_storage_binding_different(self):
         packages = sorted(
@@ -162,6 +164,20 @@ class InstanceChecks(unittest.TestCase):
             + "2" * 64
             + '"\n}'
         )
+
+    def test_fixture_versions_cannot_enter_normal_locks_but_old_locks_still_verify(
+        self,
+    ):
+        info = {**self.info, "mods": [{"id": "wayfinder", "version": "0.1.0"}]}
+        sources = self.sources.replace('"echo"', '"wayfinder"').replace(
+            POLICY["mods"]["echo"], "0.1.0"
+        )
+        with self.assertRaisesRegex(ValueError, "Unexpected mod pin"):
+            versions.instance_lock(self.pin, info, sources)
+        old = versions.instance_lock(
+            self.pin, info, sources, mod_versions={"wayfinder": "0.1.0"}
+        )
+        self.assertEqual(versions.locked_versions(old), {"wayfinder": "0.1.0"})
 
     def test_exact_metadata_is_required_even_if_the_digest_passes(self):
         current = versions.instance_lock(self.pin, self.info, self.sources)

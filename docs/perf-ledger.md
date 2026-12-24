@@ -11,7 +11,7 @@ Blood 0.0.22, Linux ARM64, Marrow SDK simulator at `7a1e8ba3`. Each measurement 
 | Base, 12 assets | 195 / 843,392 | 184 / 124,456 |
 | Keeper, 15 assets | 252 / 1,059,920 | 238 / 144,608 |
 
-These counters do not measure peak memory, elapsed time or FPS. The [standalone kiln alarm](../examples/reader/extension_tests.blood) binds once and performs 1,000 evaluation and presentation pairs with zero measured allocations. Other extensions control their own costs. Wayfinder only rebuilds its display model on a changed bearing or binding.
+These counters do not measure peak memory, elapsed time or FPS. The [standalone kiln alarm](../examples/reader/extension_tests.blood) binds once and performs 1,000 evaluation and presentation pairs with zero measured allocations. Other extensions control their own costs. The [panel placement test](../examples/reader/layout_tests.blood) also checks that repeated layout across all nine alignment pairs performs no heap allocations. This does not include text measurement or drawing.
 
 ## Guide navigation and borrowed walks
 

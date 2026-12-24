@@ -38,9 +38,7 @@ test "arrival includes the circular boundary only in the Overworld" {
     assert direction(mark, Position { x: 10.0, z: -10.0, dim: -1 }) is .Elsewhere
 }
 
-test "HUD tracks the local camera, keeps a rejected selection and recovers on reload" {
-    let sim = marrow.sim_new()
-    defer marrow.sim_close(move sim)
+priv fn install_markers(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
     let catalog = echo.index_json([jetty()], ["pilots:marks.json"])
     let marks = """
     [{"key":{"id":"pilots:east","kind":"navigation:beacon","version":1},
@@ -60,6 +58,63 @@ test "HUD tracks the local camera, keeps a rejected selection and recovers on re
         st.assets.insert(std.hash.xxh64("wayfinder:catalog.json", 0), std.bytes.of_str(catalog))
         st.assets.insert(std.hash.xxh64("pilots:marks.json", 0), std.bytes.of_str(marks))
     })
+}
+
+test "HUD placement changes on reload, hides below minimum and recovers on resize" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    install_markers(sim)
+    provide { marrow.SimHost(sim) } {
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].x == 17.0f32 && st.glyphs[0].y == 15.0f32
+            st.viewport_w = 427
+            st.viewport_h = 240
+            st.config.insert("wayfinder.placement", "right")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].x == 306.0f32 && st.glyphs[0].y == 15.0f32
+            st.config.insert("wayfinder.placement", "above_bar")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].x == 161.0f32 && st.glyphs[0].y == 163.0f32
+            st.viewport_h = 91
+        })
+        marrow.sim_advance_frame(sim)
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.surfaces.is_empty() && st.glyphs.is_empty()
+            st.viewport_h = 92
+        })
+        marrow.sim_advance_frame(sim)
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].y == 15.0f32 && st.glyphs[1].content == "Head east"
+            st.config.insert("wayfinder.placement", "hidden")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.surfaces.is_empty() && st.glyphs.is_empty()
+        })
+        // Hiding releases the pixels, not the bound marker or the state handle.
+        assert marrow.Core.state_handle_get() != 0
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
+    }
+}
+
+test "HUD tracks the local camera, keeps a rejected selection and recovers on reload" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    install_markers(sim)
     provide { marrow.SimHost(sim) } {
         on_hud_2d()
         assert marrow.Core.state_handle_get() != 0

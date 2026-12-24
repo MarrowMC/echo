@@ -42,7 +42,15 @@ Now remove the lamp from the design entirely. A sailing developer publishes a ro
 | Marrow | Loading, capabilities, game and platform access, pack assembly | Consume supported services. Send any missing general host capability upstream as a separate proposal. |
 | Vessel | Performance and rendering optimizations | No dependency for correctness. Echo still owns its own work and memory costs. |
 | EBI (Enough Bloody Items) | Item, recipe and usage discovery and recipe UI | Optional integration for deep links and recipe selection. Do not build a competing browser or require EBI to read a guide. |
-| Echo | Public composition rules, authoring and optional experiences | Keep all Echo-specific rules here. Never require another project to recognize a particular Echo feature. |
+| Echo | In-game information and interface composition, authoring and optional experiences | Keep game access in Marrow and expose reusable operations, not a closed collection of screens. |
+
+### Shared interface direction
+
+Echo owns how players arrange, read and interact with information. Marrow owns game state, input and rendering primitives, authorized actions, configuration storage and lifecycle signals. A mod can expose a value once; a HUD, a screen and a guide should use the same identity. Pack authors should supply defaults, and players should be able to change presentation without gaining permission to change gameplay.
+
+**Implemented:** [panel placement](docs/library.md#place-a-panel) is pure Blood, with no game dependencies. The field guide uses a centered panel with a compact fallback. The inspector uses a bounded overlay. Both use the public API.
+
+**Planned:** shared data bindings, layout preferences and a player HUD editor come before menu replacements. Screen customization must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
 ### Responsibilities inside one project
 
@@ -102,7 +110,7 @@ A **composition** can itself be published. A pack author combines a measurement,
 
 [Echo’s extension contract](packages/echo/src/extensions.blood) separates selection from execution. A publisher attaches a JSON payload to one normal typed edge. A consuming Blood type declares the kind and version it understands. Echo validates ownership at load, selects the exact direct offer at binding, and only then decodes and validates the chosen payload. Other types remain discoverable without needing their code. Neither a key nor JSON registers executable behavior.
 
-The binding owns its validated definition and identity. Repeated samples and presentations never look up assets. A caller can prepare a new binding before replacing the old one. Queued work should use [session revisions](docs/library.md#replace-a-catalog-safely); an owned binding is not itself a revocable capability. [Wayfinder](examples/wayfinder) and the [kiln consumer](examples/reader/extension_tests.blood) provide different validation, decision and presentation types without any domain branch in Echo. This proves linked composition only.
+The binding owns its validated definition and identity. Repeated samples and presentations never look up assets. A caller can prepare a new binding before replacing the old one. Queued work should use [session revisions](docs/library.md#replace-a-catalog-safely); an owned binding is not itself a revocable capability. The [kiln consumer](examples/reader/extension_tests.blood) defines its own validation, decision and presentation types without a domain branch in Echo. This proves linked composition only.
 
 ### Who can extend what
 

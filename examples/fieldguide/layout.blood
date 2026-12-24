@@ -123,17 +123,29 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
 }
 
 priv fn bounds(sw: f32, sh: f32) -> Option<marrow.Rect> {
-    if sw < 292.0f32 || sh < 228.0f32 { return .None }
-    let w = std.num.min(sw - 12.0f32, 396.0f32)
-    let h = std.num.min(sh - 10.0f32, 248.0f32)
-    let x = std.f32.floor((sw - w) / 2.0f32)
-    let y = std.f32.floor((sh - h) / 2.0f32)
-    .Some(marrow.rect(x, y, w, h))
+    let frame = echo.Panel {
+        width: 396.0f32, height: 248.0f32, min_width: 280.0f32, min_height: 218.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let margins = echo.Insets { left: 6.0f32, right: 6.0f32, top: 5.0f32, bottom: 5.0f32 }
+    let r = frame.place(sw, sh, margins)?
+    .Some(marrow.rect(r.x, r.y, r.w, r.h))
 }
 
 priv fn small_window() -> bool needs { marrow.Ui } {
-    label("small", "Reduce GUI scale to read Echo", 8.0f32, 45.0f32, GOLD)
-    button("close", "Close", 8.0f32, 61.0f32, 60.0f32, false)
+    let (sw, sh) = marrow.Ui.viewport()
+    let prompt = "Reduce GUI scale to read Echo"
+    let show_prompt = width(prompt) + 4.0f32 <= sw && sh >= 40.0f32
+    let compact = echo.Panel {
+        width: 60.0f32, height: 20.0f32, min_width: 20.0f32, min_height: 20.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let top = if show_prompt { 18.0f32 } else { 1.0f32 }
+    let safe = echo.Insets { left: 1.0f32, right: 1.0f32, top, bottom: 1.0f32 }
+    let .Some(r) = compact.place(sw, sh, safe) else { return false }
+    if show_prompt { centered("small", prompt, 0.0f32, r.y - 16.0f32, sw, GOLD) }
+    let text = if r.w < 44.0f32 { "X" } else { "Close" }
+    button("close", text, r.x, r.y, r.w, false)
 }
 
 priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {

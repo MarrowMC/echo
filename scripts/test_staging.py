@@ -127,6 +127,19 @@ class StagingTests(unittest.TestCase):
             self.stage(catalog([*SOURCES, "inspector:catalog.json"]))
         self.assertFalse((self.assets / "bells").exists())
 
+    def test_wayfinder_is_an_explicit_internal_case_only(self):
+        self.assertNotIn("wayfinder", verify_pack.CASES)
+        self.assertEqual(
+            verify_pack.consumer_source("wayfinder"),
+            verify_pack.ROOT / "tests/wayfinder",
+        )
+        self.assertFalse((verify_pack.ROOT / "examples/wayfinder").exists())
+        for case in verify_pack.CASES:
+            self.assertEqual(
+                verify_pack.consumer_source(case),
+                verify_pack.ROOT / "examples/inspector",
+            )
+
     def test_wayfinder_needs_only_echo_and_the_independent_client(self):
         self.work.mkdir()
 

@@ -17,7 +17,9 @@
     "echo": "0.3.0",
     "fieldguide": "0.3.0",
     "inspector": "0.2.0",
-    "station": "0.2.0",
+    "station": "0.2.0"
+  },
+  "test_mods": {
     "waypoint": "1.0.0",
     "wayfinder": "0.1.0"
   },

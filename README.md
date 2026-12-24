@@ -25,19 +25,11 @@ blood run research.main -- examples/research/voyage.json
 
 Start with the [standalone reader](examples/reader) or [catalog example](docs/library.md#use-the-library). The [research example](examples/research) evaluates a sailing rule without a book or renderer.
 
-## Try an independent mod
+## Build a mod interface
 
-[Wayfinder](examples/wayfinder) turns the [Voyage jetty](examples/content/voyage/channel.json) into a destination. [Pilots](tests/addons/pilots/marks.json) and [Ferries](tests/addons/ferries/marks.json) publish marker data. The mod supplies the [validator, navigation rule and HUD model](examples/wayfinder/beacon.blood). Echo supplies the typed link and selection. The field guide, inspector and quests are not dependencies.
+Use [`echo.Panel`](docs/library.md#place-a-panel) to fit a HUD or screen inside a logical viewport. Set a minimum readable size, choose the alignment on each axis and reserve the edges your host already uses. The [field guide](examples/fieldguide/layout.blood) and [inspector](examples/inspector/lib.blood) use the same operation. The host still draws the result and handles input.
 
-With the [pinned SDK](#versions-and-upgrades), build just Echo and Wayfinder:
-
-```sh
-python3 scripts/verify_pack.py --case wayfinder --prepare --out dist/navigation
-```
-
-The pack is `dist/navigation/wayfinder/wayfinder.clot`. For a [live run](docs/field-guide.md#live-prerequisites) use a fresh output directory, omit `--prepare` and add `--channel nightly`. The test driver moves the player; the mod only reads the local camera. It reports directions and arrival, rejects a zero-radius marker without losing the last valid destination, then switches publishers. This demonstrates linked Blood behavior, not calls between separately loaded native mods.
-
-For a smaller example without a game, the [kiln alarm](examples/reader/extension_tests.blood) uses the same public interface with a temperature sample, a different decision type and a lamp indicator.
+For an example without a game, the [kiln alarm](examples/reader/extension_tests.blood) supplies its own temperature rule and lamp indicator. The [layout tests](examples/reader/layout_tests.blood) show how to position a panel without depending on any game-specific types.
 
 ## Try the field guide
 
@@ -89,7 +81,7 @@ python3 scripts/verify_pack.py --prepare --out dist/harbor
 
 Omitting both flags requests live `mc-driver` verification. **The v0.3.3 driver rejects Minecraft 26.4.1.** For a [live run](docs/field-guide.md#live-prerequisites) use a compatible development checkout with `--channel nightly`. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
-The pack verifier tests each selected consumer against an isolated SDK once per invocation. With no `--case`, it runs seven [inspector](examples/inspector/report_tests.blood) cases and the independent Wayfinder case. The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
+The pack verifier tests each selected consumer against an isolated SDK once per invocation. With no `--case`, it runs seven [inspector](examples/inspector/report_tests.blood) cases. The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
 
 | Case | Expected observation |
 | --- | --- |
@@ -100,7 +92,6 @@ The pack verifier tests each selected consumer against an isolated SDK once per 
 | Extended | Add an independent cue to the same waypoint. Both cues are visible. |
 | Mismatch | Ask for sound:cue version 2 against version 1. The cue itself is still visible, but the dependent pulse is flagged. |
 | Reload | Keep the previous paths and show a reason after each rejected change. Recover in the same world. |
-| Wayfinder | Follow two publishers’ markers, reject an invalid switch and keep the previous destination. |
 
 The reload scenario uses Marrow’s `ConfigReload` hook. The test driver sets `inspector.catalog` to select named indexes already packaged as `inspector:<name>.json`. It starts at `catalog`, enables `tides`, rejects `broken` (malformed asset), `absent` (unreadable index) and `incomplete` (missing required route), then accepts `quiet` (optional cue absent) and restores `catalog`. The checks compare all expected HUD rows and the active or rejected status at each step. This is in-world replacement of **prepacked data**, not a filesystem watcher, a new binary load, or a call between independent native providers.
 

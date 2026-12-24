@@ -134,3 +134,30 @@ test "physical input is only consumed while the guide owns focus" {
         assert !marrow.sim_event_cancelled(sim)
     }
 }
+
+test "the guide centers on odd sizes and keeps a tiny close control reachable" {
+    let .Some(panel) = bounds(641.0f32, 361.0f32) else { assert false; return }
+    assert panel.x == 122.0f32 && panel.y == 56.0f32 && panel.w == 396.0f32 && panel.h == 248.0f32
+    assert bounds(292.0f32, 228.0f32) is .Some(r) && r.w == 280.0f32 && r.h == 218.0f32
+    assert bounds(291.0f32, 228.0f32).is_none() && bounds(292.0f32, 227.0f32).is_none()
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 50
+        st.viewport_h = 30
+    })
+    provide { marrow.SimHost(sim) } { assert !small_window() }
+    let fits = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+        for node in st.tree {
+            if node.id == "close" {
+                let b = node.bounds
+                return b.x >= 1.0f32 && b.y >= 1.0f32 && b.x + b.w <= 49.0f32 && b.y + b.h <= 29.0f32
+            }
+        }
+        false
+    })
+    assert fits
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, "close")
+    provide { marrow.SimHost(sim) } { assert small_window() }
+}

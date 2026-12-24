@@ -188,7 +188,24 @@ Instead of `add_payload`, a publisher can put the same contribution in `yard/gau
 - **Run:** The binding owns its key, target and validated definition. Evaluation and presentation take no asset callbacks. The consumer supplies the sample, decides whether to use the result and renders the view. A decision is not proof of an authoritative event.
 - **Reload:** Build a replacement before dropping the working binding. An owned binding does not automatically follow a changed catalog. For asynchronous work, use `Catalog.prepare` and [session revisions](#replace-a-catalog-safely) as in the [kiln alarm tests](../examples/reader/extension_tests.blood). A stored binding alone does not protect a queued task from stale delivery.
 
-[Wayfinder](../examples/wayfinder) uses the same contract for directions. It reads a waypoint from [Voyage](../examples/content/voyage/channel.json) and selects an offer by `wayfinder.marker`. The default `pilots:east` and alternative `ferries:west` use different publishers. [`ferries:closed`](../tests/addons/ferries/marks.json) deliberately has an invalid radius. The [game test](../scripts/verify_pack.py) checks the specific error, the retained destination and subsequent recovery. The marker tracks a client camera, not a server-verified player position.
+## Place a panel
+
+Use [`Panel.place`](../packages/echo/src/layout.blood) with a logical viewport, not framebuffer pixels. For example, center a status panel above a reserved 48-pixel strip. The caller supplies the reservation; Echo does not assume a particular hotbar or GUI scale.
+
+```blood
+let status = echo.Panel {
+    width: 122.0f32, height: 36.0f32, min_height: 36.0f32,
+    horizontal: .Center, vertical: .End
+}
+let safe = echo.Insets { left: 8.0f32, right: 8.0f32, bottom: 48.0f32 }
+let .Some(rect) = status.place(427.0f32, 240.0f32, safe) else { assert false; return }
+assert rect.x == 152.0f32 && rect.y == 156.0f32
+assert rect.y + rect.h == 192.0f32
+```
+
+Set `horizontal` and `vertical` independently to `.Start` (default), `.Center` or `.End`. Insets default to zero. Echo rounds the available space inward to whole pixels and fits the preferred dimensions, down to the minimums (one pixel by default). It returns `.None` for invalid dimensions, negative insets, non-finite values or too little space. The caller chooses whether to switch to a compact design or omit the panel.
+
+Use the returned `x`, `y`, `w` and `h` for both clipping and interaction. Recompute on resize. This function has no renderer, persistent state or heap allocation. It does not detect other overlays or replace vanilla screens.
 
 ## Use rules without Minecraft
 

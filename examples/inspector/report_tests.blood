@@ -41,3 +41,30 @@ test "count intermediate links but render only leaves in breadth-first order" {
     assert rows[1].label == "pier:stop / pier:start"
     assert rows[2].label == "pier:arrival / pier:leg / pier:start"
 }
+
+test "an unusable viewport emits no invalid or invisible inspector controls" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let report = Report { name: "port", title: "One", rows: [], status: "Ready" }
+    provide { marrow.SimHost(sim) } {
+        for height in [12i32, 240i32] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.viewport_w = if height == 12 { 320 } else { 16 }
+                st.viewport_h = height
+            })
+            draw(report, report.status, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                assert st.surfaces.is_empty() && st.glyphs.is_empty()
+            })
+        }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.viewport_w = 320
+            st.viewport_h = 240
+        })
+        draw(report, report.status, false)
+        let visible = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+            st.surfaces.len() == 1 && st.glyphs.len() == 2 && st.glyphs[0].x == 16.0f32 && st.glyphs[0].y == 37.0f32
+        })
+        assert visible
+    }
+}

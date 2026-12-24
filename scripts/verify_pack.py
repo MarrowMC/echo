@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from versions import ROOT, Runtime, arguments, write_lock
+from versions import POLICY, ROOT, Runtime, arguments, write_lock
 
 CASES = (
     "baseline",
@@ -20,8 +20,9 @@ CASES = (
     "extended",
     "mismatch",
     "reload",
-    "wayfinder",
 )
+# Stress fixtures run only by explicit request. Never add them to the default matrix.
+INTERNAL_CASES = ("wayfinder",)
 
 
 def replace_label(scenario: dict, prefix: str, expected: str) -> None:
@@ -60,7 +61,8 @@ def check_consumer(runtime: Runtime, source: Path) -> None:
             [runtime.cli, "sdk", "install", "--from", runtime.sdk, "--dest", root],
             check=True,
         )
-        client = Path("examples") / source.name
+        folder = "tests" if source.is_relative_to(ROOT / "tests") else "examples"
+        client = Path(folder) / source.name
         copy_sources(source, root / client)
         copy_sources(ROOT / "packages/echo", root / "packages/echo")
         members = sorted(
@@ -184,15 +186,18 @@ def reload_steps(scenario: dict) -> None:
     # The scenario's original assertions run after the final restoration.
 
 
-def consumer(case: str) -> str:
-    return "wayfinder" if case == "wayfinder" else "inspector"
+def consumer_source(case: str) -> Path:
+    if case in INTERNAL_CASES:
+        return ROOT / "tests" / case
+    return ROOT / "examples/inspector"
 
 
 def stage(work: Path, case: str, indexer: Path) -> None:
     mods = work / "mods"
     copy_sources(ROOT / "packages/echo", mods / "echo")
-    owner = consumer(case)
-    client = copy_sources(ROOT / "examples" / owner, mods / owner)
+    source = consumer_source(case)
+    owner = source.name
+    client = copy_sources(source, mods / owner)
     assets = client / "assets"
     content = work / "content"
     if case == "wayfinder":
@@ -249,6 +254,13 @@ def wayfinder_scenario(mc: str) -> dict:
             }
         )
 
+    def dock(value: str, *labels: str) -> None:
+        observe(
+            {"type": "config", "key": "wayfinder.placement", "value": value},
+            value,
+            *labels,
+        )
+
     # Only the driver can move the player. Exercise both horizontal axes.
     observe(
         {"type": "cmd", "text": "/tp @p 0.5 80 0.5"},
@@ -256,6 +268,7 @@ def wayfinder_scenario(mc: str) -> dict:
         "East Pier",
         "Head east",
     )
+    dock("right", "East Pier", "Head east")
     observe(
         {"type": "cmd", "text": "/tp @p 24.5 80 12.5"},
         "north",
@@ -265,6 +278,7 @@ def wayfinder_scenario(mc: str) -> dict:
     observe(
         {"type": "cmd", "text": "/tp @p 24.5 80 0.5"}, "arrival", "East Pier", "Arrived"
     )
+    dock("above_bar", "East Pier", "Arrived")
     for marker, shot, labels in [
         (
             "ferries:closed",
@@ -284,6 +298,8 @@ def wayfinder_scenario(mc: str) -> dict:
         "West Landing",
         "Arrived",
     )
+    dock("hidden")
+    dock("left", "West Landing", "Arrived")
     return {
         "version": 1,
         "id": "echo_wayfinder",
@@ -438,7 +454,7 @@ def verify(runtime: Runtime, work: Path, case: str, mode: str, indexer: Path) ->
         work,
         "wayfinder" if case == "wayfinder" else "harbor",
         expected_assets,
-        grants={consumer(case): caps},
+        grants={consumer_source(case).name: caps},
     )
     if mode != "pack":
         path = prepare(runtime, work, scenario_for(case, runtime.mc))
@@ -476,7 +492,9 @@ def fuse(
         check=True,
     )
     metadata = runtime.inspect(pack)
-    pins = runtime.lock(pack, metadata)
+    # Only an explicitly tested consumer can bring its fixture pin into a new pack.
+    fixtures = {k: v for k, v in POLICY["test_mods"].items() if k in grants}
+    pins = runtime.lock(pack, metadata, mod_versions=POLICY["mods"] | fixtures)
     check_contents(pack, metadata, expected_assets, grants)
     write_lock(lock, pins)
     return pack
@@ -566,7 +584,7 @@ def fresh_output(path: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=CASES)
+    parser.add_argument("--case", choices=CASES + INTERNAL_CASES)
     run_modes(parser)
     parser.add_argument(
         "--out", type=Path, help="keep packs and results under a fresh directory"
@@ -577,8 +595,8 @@ def main() -> None:
     ):
         out = fresh_output(args.out) if args.out else Path(tmp)
         cases = [args.case] if args.case else CASES
-        for name in sorted({consumer(case) for case in cases}):
-            check_consumer(runtime, ROOT / "examples" / name)
+        for source in sorted({consumer_source(case) for case in cases}):
+            check_consumer(runtime, source)
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
             [
