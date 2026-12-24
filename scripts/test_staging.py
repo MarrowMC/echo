@@ -127,6 +127,21 @@ class StagingTests(unittest.TestCase):
             self.stage(catalog([*SOURCES, "inspector:catalog.json"]))
         self.assertFalse((self.assets / "bells").exists())
 
+    def test_sdk_package_paths_follow_the_mod_not_the_output_directory(self):
+        runtime = verify_pack.Runtime(self.work, {}, self.work / "marrow")
+        verify_pack.copy_sources(
+            verify_pack.ROOT / "packages/echo", self.work / "packages/echo"
+        )
+        for mod in ("fieldguide", "station", "inspector", "wayfinder"):
+            with self.subTest(mod=mod), patch("verify_pack.subprocess.run") as run:
+                internal = mod == "wayfinder"
+                expected = Path("tests" if internal else "examples") / mod
+                staged = self.work / ("examples" if internal else "tests") / mod
+                verify_pack.copy_sources(verify_pack.ROOT / expected, staged)
+                with patch("verify_pack.ROOT", self.work):
+                    verify_pack.check_consumer(runtime, staged)
+                self.assertEqual(run.call_args.args[0][-1], expected)
+
     def test_wayfinder_is_an_explicit_internal_case_only(self):
         self.assertNotIn("wayfinder", verify_pack.CASES)
         self.assertEqual(

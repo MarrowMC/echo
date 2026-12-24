@@ -61,7 +61,8 @@ def check_consumer(runtime: Runtime, source: Path) -> None:
             [runtime.cli, "sdk", "install", "--from", runtime.sdk, "--dest", root],
             check=True,
         )
-        folder = "tests" if source.is_relative_to(ROOT / "tests") else "examples"
+        # Manifest exclusions use workspace-relative paths, even for staged sources.
+        folder = "tests" if source.name in INTERNAL_CASES else "examples"
         client = Path(folder) / source.name
         copy_sources(source, root / client)
         copy_sources(ROOT / "packages/echo", root / "packages/echo")
