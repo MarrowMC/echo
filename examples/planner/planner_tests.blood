@@ -11,7 +11,7 @@ priv fn bind_world(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, world:
 test "world plans require a bound world and reject unreadable data without clearing the save" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert load_plans() is .Err("Open a local world to use projects")
         bind_world(sim, "coast")
         let .Ok(journal) = load_plans() else { assert false; return }
@@ -32,7 +32,7 @@ test "switching world or profile cannot write an old editor into a new notebook"
         anchor: echo.Ref { id: "boat:stop", kind: "boat:trip", version: 1 },
         note: "North landing", materials: [echo_plan.Material { name: "Planks", quantity: 8 }]
     }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let .Ok(journal) = load_plans() else { assert false; return }
         bind_world(sim, "other")
         assert save_plan(mut journal, pin) is .Err("World or profile changed")
@@ -60,7 +60,7 @@ test "a saved draft reopens in a new editor; cancelling leaves the previous note
     bind_world(sim, "coast")
     let desk = reading_fixture()?
     assert desk.reader.enter(1)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let .Ok(editor) = open_editor(desk.reader) else { assert false; return }
         assert editor.draft.anchor.id == "demo:signal"
         editor.draft.note = "Beside the pier"
@@ -91,7 +91,7 @@ test "switching to projects suspends key handling and saves the last frame of in
     assert desk.reader.enter(0)
     let app = App { desk: move desk }
     marrow.sim_tap_key(sim, marrow.KEY_F6)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         handle_keys(mut app)
         assert planner_frame(mut app)
         assert app.view is .Editing(_)
@@ -103,7 +103,7 @@ test "switching to projects suspends key handling and saves the last frame of in
         st.input_values.insert("quantity", "8")
     })
     marrow.sim_tap_key(sim, marrow.KEY_F8)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         handle_keys(mut app)
         assert planner_frame(mut app)
         let .Ok(saved) = load_plans() else { assert false; return }
@@ -124,7 +124,7 @@ test "a profile switch between input and rendering retires the old editor before
     let desk = reading_fixture()?
     assert desk.reader.enter(0)
     let app = App { desk: move desk, view: .Opening }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert planner_frame(mut app) && app.view is .Editing(_)
         handle_keys(mut app)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -141,7 +141,7 @@ test "a command from a hidden editor cannot fire on a later frame after resize" 
     let desk = reading_fixture()?
     assert desk.reader.enter(0)
     let app = App { desk: move desk, view: .Opening }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert planner_frame(mut app)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 210 })
         marrow.sim_tap_key(sim, marrow.KEY_F6)
@@ -162,7 +162,7 @@ test "an unavailable pin stays editable without redirecting or consuming its his
         anchor: echo.Ref { id: "demo:map", kind: "demo:text", version: 2 },
         note: "Keep until the add-on returns"
     }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let .Ok(journal) = load_plans() else { assert false; return }
         assert save_plan(mut journal, old).is_ok()
         let .Ok(editor) = open_editor(desk.reader) else { assert false; return }
@@ -187,7 +187,7 @@ test "a narrow notebook can page through materials without covering row labels o
     let desk = reading_fixture()?
     assert desk.reader.enter(0)
     let r = marrow.rect(6.0f32, 5.0f32, 280.0f32, 218.0f32)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let .Ok(e) = open_editor(desk.reader) else { assert false; return }
         for i in 0..5 {
             e.item = "Oak planks"
@@ -216,7 +216,7 @@ test "switching pins protects drafts and cancels any unpin confirmation" {
     defer marrow.sim_close(move sim)
     bind_world(sim, "coast")
     let desk = reading_fixture()?
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let .Ok(journal) = load_plans() else { assert false; return }
         for id in ["demo:map", "demo:signal"] {
             let pin = echo_plan.Plan { anchor: echo.Ref { id: id.clone(), kind: "demo:text", version: 1 } }
@@ -244,7 +244,7 @@ test "save stays with the visible editor across multiple ticks before one draw" 
     let desk = reading_fixture()?
     assert desk.reader.enter(0)
     let app = App { desk: move desk, view: .Opening }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert planner_frame(mut app)
         marrow.sim_advance_frame(sim)
         marrow.sim_tap_key(sim, marrow.KEY_F8)
@@ -269,7 +269,7 @@ test "a tap before the first editor frame cannot save into a new profile" {
     assert desk.reader.enter(1)
     let app = App { desk: move desk, view: .Opening }
     marrow.sim_tap_key(sim, marrow.KEY_F8)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         handle_keys(mut app)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
             st.config.insert("fieldguide.profile", "guest")
@@ -277,5 +277,24 @@ test "a tap before the first editor frame cannot save into a new profile" {
         assert planner_frame(mut app)
         let .Ok(guest) = load_plans() else { assert false; return }
         assert guest.book.entries().is_empty()
+    }
+}
+
+test "an editor that has never fit on screen cannot accept save" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(1)
+    let app = App { desk: move desk, view: .Opening }
+    provide { marrow.SimHost(sim) } {
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 210 })
+        assert planner_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F8)
+        handle_keys(mut app)
+        bind_world(sim, "pier")
+        assert planner_frame(mut app) && app.view is .Editing(_)
+        assert load_plans() is .Ok(book) && book.book.entries().is_empty()
     }
 }

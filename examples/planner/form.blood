@@ -1,13 +1,13 @@
 namespace fieldguide
 
-priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.UiV2 } {
+priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.Ui } {
     let x = r.x + 12.0f32
     let w = r.w - 24.0f32
-    let note = marrow.UiV2.text_edit("note", e.draft.note, "Add a note...", echo_plan.NOTE_LIMIT.to_u32(),
+    let note = marrow.Ui.text_edit("note", e.draft.note, "Add a note...", echo_plan.NOTE_LIMIT.to_u32(),
         marrow.rect(x, r.y + 57.0f32, w, 19.0f32), 0)
-    let item = marrow.UiV2.text_edit("material", e.item, "Material...", echo_plan.NAME_LIMIT.to_u32(),
+    let item = marrow.Ui.text_edit("material", e.item, "Material...", echo_plan.NAME_LIMIT.to_u32(),
         marrow.rect(x, r.y + 100.0f32, w - 108.0f32, 19.0f32), 0)
-    let qty = marrow.UiV2.text_edit("quantity", e.count, "Qty", 10,
+    let qty = marrow.Ui.text_edit("quantity", e.count, "Qty", 10,
         marrow.rect(x + w - 103.0f32, r.y + 100.0f32, 52.0f32, 19.0f32), marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
     if note.changed || item.changed || qty.changed {
         e.feedback = .None
@@ -18,7 +18,7 @@ priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.UiV2 } {
     button("add", "+ Add", x + w - 46.0f32, r.y + 99.0f32, 46.0f32, false) || item.submitted || qty.submitted
 }
 
-priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.UiV2 } {
+priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
     let x = r.x + 12.0f32
     let right = r.x + r.w - 12.0f32
     let rows = e.draft.materials.view_of()
@@ -54,7 +54,7 @@ priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.UiV2 } {
     action
 }
 
-priv fn project_form(mut e: Editor, reader: echo_guide.Reader, r: marrow.Rect, key: Edit) -> Edit needs { marrow.UiV2 } {
+priv fn project_form(mut e: Editor, reader: echo_guide.Reader, r: marrow.Rect, key: Edit) -> Edit needs { marrow.Ui } {
     let x = r.x + 12.0f32
     let right = r.x + r.w - 12.0f32
     let action = key

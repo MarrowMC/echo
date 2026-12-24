@@ -30,22 +30,22 @@ priv fn describe(probe: Probe, request: u64, mirror: Mirror) -> Report {
     }
 }
 
-priv fn line(id: str, text: str, y: f32, color: u32) needs { marrow.UiV2 } {
-    marrow.UiV2.glyph_run(id, text, 16.0f32, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+priv fn line(id: str, text: str, y: f32, color: u32) needs { marrow.Ui } {
+    marrow.Ui.glyph_run(id, text, 16.0f32, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
 }
 
-priv fn draw(report: Report) needs { marrow.UiV2 } {
+priv fn draw(report: Report) needs { marrow.Ui } {
     let bounds = marrow.rect(8.0f32, 30.0f32, 310.0f32, 94.0f32)
-    marrow.UiV2.surface(bounds, marrow.SurfaceStyle {
+    marrow.Ui.surface(bounds, marrow.SurfaceStyle {
         mode: marrow.SURF_SOLID_RECT, rgba0: 0x111922EEu32, rgba1: 0x49626CFFu32,
         radius_px: 0, border_half_px: 2, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: marrow.SURF_FLAG_BORDER
     })
-    marrow.UiV2.push_clip(bounds)
+    marrow.Ui.push_clip(bounds)
     line("title", "Echo  /  Server observation probe", 37.0f32, 0x89EBCAFFu32)
     line("station", report.position, 52.0f32, 0xB3CFFFFFu32)
     line("event", report.event, 65.0f32, 0xF0F4F6FFu32)
     line("raw", report.raw, 78.0f32, 0xF0F4F6FFu32)
     line("clock", report.clock, 91.0f32, 0xF0F4F6FFu32)
     line("outcome", report.outcome, 108.0f32, 0xFFBE75FFu32)
-    marrow.UiV2.pop_clip()
+    marrow.Ui.pop_clip()
 }

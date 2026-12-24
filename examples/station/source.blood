@@ -59,9 +59,8 @@ priv fn open_probe() -> Option<Probe> needs { marrow.Assets } {
     let site = read_position()?
     let rule = echo.Threshold { comparison: .Above, value: 0u8 }
     let meter = echo.Monitor.new<Position, echo.Threshold<u8>, u8, Limitation>(rule, 100)?
-    // Marrow 63d0096 has an override lookup, not presence-tagged vanilla
-    // power. Reject this binding at activation. Never promote a diagnostic
-    // byte (even a nonzero override) or a client frame to evidence.
+    // The pinned adapter exposes an override byte, not a presence-tagged
+    // vanilla measurement. Never treat a diagnostic byte as live evidence.
     let _ = meter.record(site, .Unsupported(.OverrideOnly))
     .Some(Probe { site, meter: move meter })
 }
