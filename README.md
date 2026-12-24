@@ -1,5 +1,7 @@
 # Echo
 
+**Echo 0.2.0 preview** · Minecraft 26.4.1 · Marrow 0.3.3 · Blood 0.0.22 · JDK 25
+
 Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack author can link an article to a block, attach a hint to a named lesson step, or add a second explanation without changing the original mod.
 
 | Package | What it provides | Depends on |
@@ -10,17 +12,18 @@ Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack
 
 All three libraries run without Minecraft. The [field guide](examples/fieldguide) and its [optional planner](examples/planner) use the same APIs available to other mods. This is a preview, not a stable SDK or a server-authoritative quest system.
 
-[Library reference](docs/library.md) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
 ## Use the library
 
-With Blood 0.0.19, run from the repository root:
+Run from the repository root with the compiler above. Python 3.10+ runs the same [release and documentation checks](.github/workflows/verify.yml) as CI:
 
 ```sh
 blood check
 blood test
 blood test --release
 blood lint
+python3 -B -m unittest discover -s scripts
 blood run research.main -- examples/research/voyage.json
 ```
 
@@ -28,15 +31,15 @@ Start with the [standalone reader](examples/reader) or [catalog example](docs/li
 
 ## Try the field guide
 
-Use the [pinned Marrow environment](#run-the-minecraft-proof) and a fresh output directory for each run. Add `--pack-only` to build and inspect `guide.clot` without launching Minecraft.
+Use the [pinned SDK](#run-the-minecraft-proof) and a fresh output directory for each pack. These commands do not launch the game or touch a world.
 
 ```sh
-python3 scripts/verify_guide.py --out dist/guide-test
-python3 scripts/verify_guide.py --extended --out dist/guide-extended
-python3 scripts/verify_guide.py --planner --out dist/guide-planner
+python3 scripts/verify_guide.py --pack-only --out dist/guide-test
+python3 scripts/verify_guide.py --extended --pack-only --out dist/guide-extended
+python3 scripts/verify_guide.py --planner --prepare --out dist/guide-planner
 ```
 
-Press **G** alone in a world. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
+**Host status:** the stable tag builds the packs, but its test driver rejects the current Minecraft version. [Live checks](docs/field-guide.md#what-the-tests-establish) used a separate development host with input and lifecycle fixes. With a compatible host, press **G** alone in a world. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
 
 **Local projects are opt-in.** In the planner build, press **F6** on a page, enter a note or materials and press **F8**. From the library, **F6** opens the first pin. Use the header arrows to select a project, then **F9** to resume its exact step. The pinned SDK bundles saves with `WorldWrite`. The default pack never requests it. See [storage and controls](docs/field-guide.md#local-projects) before enabling it.
 
@@ -46,22 +49,33 @@ These are authored diagrams, not world reads. The [keyboard controls](docs/field
 
 Run `blood --json bench benchmarks` for [the public workloads](benchmarks/catalog.blood). Compare `allocs_per_iter` and `heap_bytes_per_iter` for 1, 64 and 1,000 siblings. The named lookup returns a single owned reference. The borrowed variants use a prebuilt snapshot; the publication case includes construction and sorting. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
 
-## Run the Minecraft proof
+## Versions and upgrades
 
-The tested game target is **Minecraft 26.1.2** with [Marrow 8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293), Blood 0.0.19 (834b4810), JDK 25 and a provisioned Prism installation on Linux ARM64. Use that revision, not Marrow’s newer 26.4.1 branch. Python 3.10+ stages and verifies fixtures; the libraries and UI are Blood.
+[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.2`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
 
-Set `MARROW_SDK` to an absolute path to a built Marrow checkout containing `dist/marrow`, the runtime shared library and host JARs. Set `MARROW_PRISM_DIR` to the Prism data root and `MARROW_JDK25_HOME` to the JDK. A headless run uses `xvfb-run`. The tested ARM installation used the compatible system OpenAL override via `-Dorg.lwjgl.openal.libname`; this is a local JVM setting, not an Echo dependency.
+- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.3](https://github.com/MarrowMC/marrow/tree/cd43f16a0472d06d40f598b1420362775ab160c2). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
+- **Nightly** requires `--channel nightly` or `MARROW_CHANNEL=nightly` and Blood 0.0.22. The flag overrides the environment. Use a clean development checkout, preferably separate from stable. The verifier pins its exact commit and generated SDK schema even if the SemVer matches stable. Changing channels does not change the Minecraft target. `--track lts` refuses until an LTS is designated.
+- **Keep an existing world pinned.** Retain the pack, both lockfiles and its original source revisions. Build updates separately. Compare a copy of the save before any manual migration. Never point a newer Minecraft at the only copy of a world.
 
 ```sh
-# Compile and inspect only; does not boot the game.
-python3 scripts/verify_pack.py --case baseline --pack-only
-
-# Exercise six catalog switches in one client, including rejected updates.
-python3 scripts/verify_pack.py --case reload --out dist/reload-test
-
-# Run all seven scenarios. Use a new output path for each run.
-python3 scripts/verify_pack.py --out dist/harbor
+python3 scripts/versions.py dist/guide-planner/guide.clot
+python3 scripts/versions.py dist/guide-planner/guide.clot --world /path/to/copied-world
+python3 scripts/verify_guide.py --channel nightly --pack-only --out dist/nightly
 ```
+
+For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
+
+## Run the Minecraft proof
+
+Use the [stable source checkout](#versions-and-upgrades) for pack verification. `--pack-only` builds, inspects and pins a pack. `--prepare` also writes scenarios and asks `marrow e2e --validate` to validate each launch independently. Neither mode claims a live pass. All commands require a fresh output location.
+
+```sh
+python3 scripts/verify_pack.py --case baseline --pack-only
+python3 scripts/verify_pack.py --case reload --prepare --out dist/reload-test
+python3 scripts/verify_pack.py --prepare --out dist/harbor
+```
+
+Omitting both flags requests live `mc-driver` verification. **The v0.3.3 driver rejects Minecraft 26.4.1.** For a [live run](docs/field-guide.md#live-prerequisites) use a compatible development checkout with `--channel nightly`. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
 The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
 
@@ -82,13 +96,13 @@ The example demonstrates relationships only. It does not play sounds, award ques
 ## Check vanilla server observations
 
 ```sh
-python3 scripts/verify_station.py --out dist/station-test
+python3 scripts/verify_station.py --prepare --out dist/station-test
 ```
 
-This separate probe uses the same environment as the Minecraft proof. It runs SDK controls, then manipulates a lamp **only in a disposable world**. It verifies both vanilla server conditions and what a Blood mod actually sees. On the pinned host, server chunk events worked, but the raw SDK fields did not distinguish a powered lamp from an unpowered lamp or an unloaded chunk. A passing run reproduces that limitation; it does not grant gameplay progress. [Evidence, scope and the required host contract](docs/server-observations.md).
+This builds the probe and checks its scenario, not the server. The earlier [server experiment](docs/server-observations.md) did not establish reliable redstone readings. That condition remains disabled; it cannot grant progress.
 
 ## Native provider limit
 
-With the same built SDK, run `python3 scripts/probe_exports.py`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On the tested revision, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
+With the same pinned SDK, run `python3 scripts/probe_exports.py`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On the tested revision, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
 
-This rules out relying on the manifest export alone. The [network service](https://github.com/MarrowMC/marrow/blob/63d009622fa0832c53bb634bf18d8c620ac2dc68/packages/sdk/services_v2.blood#L473-L485) addresses players and servers; it does not identify a native provider to a local consumer. Echo needs a supported way to bind a versioned offer to its owning mod, read a changing value and invalidate the binding on unload or revocation. [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until the separate-mod test succeeds.
+This rules out relying on the manifest export alone. The [network service](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/sdk/services_v2.blood#L470-L482) addresses players and servers; it does not identify a native provider to a local consumer. Echo needs a supported way to bind a versioned offer to its owning mod, read a changing value and invalidate the binding on unload or revocation. [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until the separate-mod test succeeds.

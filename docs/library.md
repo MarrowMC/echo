@@ -4,7 +4,7 @@ Run the examples from the repository root. [Game setup](../README.md#run-the-min
 
 ## Use the library
 
-With Blood 0.0.19, run from the repository root:
+With the [pinned toolchain](../README.md#versions-and-upgrades), run from the repository root:
 
 ```sh
 blood check
@@ -141,6 +141,15 @@ assert read is .Some(.Evaluated(p)) && p.met()
 - `Unsupported` retires the **whole source activation**. No tick is required because the clock itself may be unavailable. A fresh monitor is required for recovery. `record` returns `.None` when a report is ignored; `latest` borrows the last accepted result.
 
 An observation is **not** a credential. Only the host adapter decides whether it has a real measurement and a trustworthy tick. Guard queued observations, including terminal faults, with the issuing [session revision](#replace-a-catalog-safely). The [external consumer](../examples/reader/observation_tests.blood) shows how to restart a provider without inheriting its previous 99 ticks.
+
+## Instance pins
+
+[Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
+
+- **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the libraries and client, independently from the save schema and content contract versions.
+- **Build once per directory.** Set `MARROW_SDK` to the intended clean Git source checkout. The scripts compile a temporary CLI and record the exact Git revision. The compiler emits `marrow.lock` with each mod’s source digest. Echo adds a create-only `marrow.lock.json` with those exact IDs, versions and digests, the verified pack digest, channel and runtime pins. Empty `layers` describe a local build, not a registry download. Keep both files next to the `.clot`. Live runs rebuild the CLI, native library and Java host together from a temporary copy of the same Git revision. Ignored output from earlier checkouts is not part of the build.
+- **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. We rechecked a 0.3.2 planner pack and its world lock using the original compiler and SDK after moving the build default to 0.3.3. Make a separate build if you intentionally change the target.
+- **World check.** `--world` reads an existing `.marrow/pack.lock.json` under the supplied world directory. It compares schema, Minecraft version and code, world data version, Marrow version, host and mod ABI, and required pack hash. Missing metadata or differences fail the check in either direction. The host’s required pack hash does not cover every client-only change. This is a local compatibility check, not authenticity verification, backup creation or a launcher-wide policy.
 
 ## Save local projects
 

@@ -1,6 +1,6 @@
 # Echo implementation roadmap
 
-**Preview:** the Blood libraries, field guide and opt-in local projects work on the [tested game target](README.md#run-the-minecraft-proof). Server-verified progress and independent native providers remain open.
+**Preview:** the libraries, guide and projects build for the [pinned Minecraft target](README.md#versions-and-upgrades). [Live controls](docs/field-guide.md#what-the-tests-establish) still require host fixes. Server-verified progress and independent native providers remain open.
 
 [Architecture and agreed principles](ARCHITECTURE.md) · [What Marrow already exposes](ARCHITECTURE.md#marrow-evidence)
 
@@ -22,7 +22,7 @@ The order below follows technical dependencies, not calendar promises. A prototy
 
 ## 0. Prove the integration boundary
 
-**First run.** Blood 0.0.19 (834b4810), Marrow [63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68), Minecraft 26.1.2 and JDK 25 on Linux ARM64. This was the locally provisioned Minecraft target. The SDK, loader and Java host were built from a clean, isolated copy. Echo requires no source change to any other suite project.
+**Target policy:** [versions.json](versions.json) defines the active release. Use stable by default, nightly by explicit opt-in. New features land on the latest Minecraft track. One designated LTS may receive fixes. Do not infer LTS status from older test results.
 
 Use the [harbor signal example](ARCHITECTURE.md#one-example-from-end-to-end). The minimum output is a query result in a small independent consumer. Do not start by building a book screen.
 
@@ -133,9 +133,9 @@ Start each track once its dependencies are ready. These are intended directions,
 
 ## Current results and next work
 
-- **Library and data composition (A and B):** the [external reader](examples/reader) exercises typed contracts, discovery, stable choices, catalog replacement and observation lifetimes. The [Minecraft inspector](scripts/verify_pack.py) covers order, absence, restoration, add-ons, mismatched versions and six in-place switches. The [research example](examples/research) uses the rules without a guide.
+- **Library and data composition (A and B):** the [external reader](examples/reader) exercises typed contracts, discovery, stable choices, catalog replacement and observation lifetimes. The [Minecraft inspector](scripts/verify_pack.py) covers order, absence, restoration, add-ons, mismatched versions and six in-place reload attempts (three accepted and three rejected). The [research example](examples/research) uses the rules without a guide.
 - **Find and understand:** [translated search](docs/field-guide.md), a lamp shortcut and a hint open the same lesson. [Keeper](tests/addons/keeper) adds two articles with JSON. The preview uses diagrams, not crosshair inspection or an isolated 3D simulation.
 - **Plan and return:** [local projects](docs/field-guide.md#local-projects) restore a named frame, note, quantities and checkmarks across a real game restart. A missing target keeps its data. Location pins, recipe alternatives and team access are not implemented.
 - **Still open:** the [server probe](docs/server-observations.md) cannot distinguish powered, unpowered and unloaded positions on the tested loader. The [native provider experiment](README.md#native-provider-limit) does not establish C. Neither result supports quest credit.
 
-**Next:** validate the current Marrow host against the guide, world-save and observation checks before moving the game target. Then attach an optional world location and explicit recipe choice to a project. Keep saved intent independent of whether the current pack can resolve it.
+**Next:** repeat the live suite on an unmodified stable host with the input and lifecycle fixes. Revalidate server observations separately before enabling quest credit. Future location pins and recipe choices must remain usable when a referenced mod is absent.
