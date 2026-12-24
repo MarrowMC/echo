@@ -1,0 +1,140 @@
+namespace wayfinder
+
+priv fn jetty() -> echo.Ref {
+    echo.Ref { id: "voyage:channel#jetty", kind: "voyage:waypoint", version: 1 }
+}
+
+priv fn asset(path: str, mut buffer: Vec<u8>) -> Option<str> needs { marrow.Assets } {
+    let size = marrow.Assets.read_asset(std.hash.xxh64(path, 0), mut buffer.view_of_mut())
+    if size < 0 || size.to_u64() > buffer.len() { return .None }
+    (try std.text.from_utf8_slice(buffer.view_of()[0..size.to_u64()])).ok()
+}
+
+priv fn prepare() -> Result<echo.Binding<Beacon, Position, Bearing, Badge>, str> needs { marrow.Core, marrow.Assets } {
+    let buffer = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+    let .Some(index) = asset("wayfinder:catalog.json", mut buffer) else { return .Err("Missing catalog") }
+    let draft = match echo.Catalog.load(index, { path => asset(path, mut buffer) }) {
+        .Err(issue) => return .Err(issue.describe()),
+        .Ok(catalog) => move catalog,
+    }
+    let snapshot = echo.Catalog.publish(move draft)
+    let target = jetty()
+    let id = marrow.Core.cfg_get_str("wayfinder.marker", "pilots:east")
+    let choice: Option<str> = if id.is_empty() { .None } else { .Some(move id) }
+    match snapshot.bind<Beacon, Position, Bearing, Badge>(target, choice) {
+        .Ok(marker) => .Ok(move marker),
+        .Err(.InvalidExtension { reason, .. }) => .Err(move reason),
+        .Err(.Ambiguous { .. }) => .Err("Choose a marker"),
+        .Err(_) => .Err("Marker unavailable"),
+    }
+}
+
+priv struct Compass {
+    marker: Option<echo.Binding<Beacon, Position, Bearing, Badge>> = .None
+    last: Bearing = .Elsewhere
+    badge: Option<Badge> = .None
+    rejection: Option<str> = .None
+}
+
+priv fn refresh(mut compass: Compass) needs { marrow.Core, marrow.Assets } {
+    match prepare() {
+        .Ok(marker) => {
+            compass.marker = .Some(move marker)
+            compass.badge = .None
+            compass.rejection = .None
+        },
+        .Err(reason) => { compass.rejection = .Some(move reason) },
+    }
+}
+
+// The SDK reports the local client camera, not an authoritative server pose.
+priv fn update(mut compass: Compass) needs { marrow.WorldRead } {
+    let .Some(marker) = compass.marker else { return }
+    let pos = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
+    let dim = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let decision = marker.evaluate(Position { x: pos.x, z: pos.z, dim: dim })
+    // Keep the owned name and status until either the binding or bearing changes.
+    if compass.badge.is_none() || compass.last != decision {
+        compass.badge = .Some(marker.present(decision))
+        compass.last = decision
+    }
+}
+
+priv fn draw(compass: Compass) needs { marrow.Ui } {
+    let width = 122.0f32
+    let height = 10.0f32
+    let accent = 0xFFBD79FFu32
+    if compass.badge is .Some(badge) {
+        let measured = marrow.Ui.measure_text(badge.name, 0, 1.0f32, 0) + 20.0f32
+        if measured > width { width = measured }
+        height += 26.0f32
+        accent = badge.color
+    }
+    if compass.rejection is .Some(reason) {
+        width = std.num.max(width, marrow.Ui.measure_text(reason, 0, 1.0f32, 0) + 20.0f32)
+        height += if compass.badge.is_some() { 26.0f32 } else { 13.0f32 }
+        accent = 0xFFBD79FFu32
+    }
+    let (viewport, _) = marrow.Ui.viewport()
+    if viewport <= 16.0f32 { return }
+    if width > viewport - 16.0f32 { width = viewport - 16.0f32 }
+    let panel = marrow.rect(8.0f32, 8.0f32, width, height)
+    marrow.Ui.surface(panel, marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: 0x0D1B29EEu32, rgba1: accent,
+        radius_px: 0, border_half_px: 1, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: marrow.SURF_FLAG_BORDER
+    })
+    marrow.Ui.push_clip(panel)
+    let y = 15.0f32
+    if compass.badge is .Some(badge) {
+        marrow.Ui.glyph_run("name", badge.name, 17.0f32, y, 0, 1.0f32, 0xF6F4EBFFu32, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run("bearing", badge.text, 17.0f32, y + 13.0f32, 0, 1.0f32, badge.color, marrow.GLYPH_FLAG_SHADOW)
+        y += 26.0f32
+    }
+    if compass.rejection is .Some(reason) {
+        marrow.Ui.glyph_run("warning", reason, 17.0f32, y, 0, 1.0f32, accent, marrow.GLYPH_FLAG_SHADOW)
+        if compass.badge.is_some() {
+            marrow.Ui.glyph_run("kept", "Previous marker kept", 17.0f32, y + 13.0f32, 0, 1.0f32, 0xC7D2DFFFu32, marrow.GLYPH_FLAG_SHADOW)
+        }
+    }
+    marrow.Ui.pop_clip()
+}
+
+pub fn on_hud_2d() needs { marrow.Core, marrow.Assets, marrow.WorldRead, marrow.Ui } {
+    let handle = marrow.Core.state_handle_get()
+    if handle == 0 {
+        let compass = Compass {}
+        refresh(mut compass)
+        let .Ok(h) = std.hot.try_box_new_shared<Compass>(move compass) else { return }
+        marrow.Core.state_handle_set(h)
+        if marrow.Core.state_handle_get() != h {
+            let _ = std.hot.try_box_drop<Compass>(h)
+            return
+        }
+        handle = h
+    }
+    match std.hot.try_box_claim<Compass>(handle) {
+        .Claimed { value } => {
+            update(mut value)
+            draw(value)
+            let _ = std.hot.try_box_put<Compass>(handle, move value)
+        },
+        .Invalid => marrow.Core.state_handle_set(0),
+        .Busy => (),
+    }
+}
+
+pub fn on_config_reload() needs { marrow.Core, marrow.Assets } {
+    let handle = marrow.Core.state_handle_get()
+    if handle == 0 { return }
+    if std.hot.try_box_claim<Compass>(handle) is .Claimed { value } {
+        refresh(mut value)
+        let _ = std.hot.try_box_put<Compass>(handle, move value)
+    }
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    let handle = marrow.Core.state_handle_get()
+    if handle == 0 { return }
+    marrow.Core.state_handle_set(0)
+    let _ = std.hot.try_box_drop<Compass>(handle)
+}

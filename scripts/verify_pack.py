@@ -20,6 +20,7 @@ CASES = (
     "extended",
     "mismatch",
     "reload",
+    "wayfinder",
 )
 
 
@@ -71,6 +72,32 @@ def check_consumer(runtime: Runtime, source: Path) -> None:
         )
         subprocess.run(["blood", "test", "--release", client], cwd=root, check=True)
         subprocess.run(["blood", "lint", client], cwd=root, check=True)
+
+
+def world_ready() -> list[dict]:
+    return [
+        {
+            "method": "POST",
+            "path": "/wait",
+            "body": {"splash_done": True, "timeout_ms": 90000},
+        },
+        {
+            "method": "POST",
+            "path": "/wait",
+            "body": {
+                "state_eq": {"field": "in_world", "value": True},
+                "timeout_ms": 90000,
+            },
+        },
+    ]
+
+
+def health() -> list[dict]:
+    return [
+        {"type": "state_eq", "field": "in_world", "value": True},
+        {"type": "state_eq", "field": "trap_count", "value": 0},
+        {"type": "state_eq", "field": "quarantined_count", "value": 0},
+    ]
 
 
 def text_node(label: str) -> dict:
@@ -157,14 +184,30 @@ def reload_steps(scenario: dict) -> None:
     # The scenario's original assertions run after the final restoration.
 
 
+def consumer(case: str) -> str:
+    return "wayfinder" if case == "wayfinder" else "inspector"
+
+
 def stage(work: Path, case: str, indexer: Path) -> None:
     mods = work / "mods"
     copy_sources(ROOT / "packages/echo", mods / "echo")
-    copy_sources(ROOT / "examples/inspector", mods / "inspector")
-    assets = mods / "inspector/assets"
-    content = copy_sources(ROOT / "examples/content", work / "content")
+    owner = consumer(case)
+    client = copy_sources(ROOT / "examples" / owner, mods / owner)
+    assets = client / "assets"
+    content = work / "content"
+    if case == "wayfinder":
+        # Only the external waypoint and its two publishers. No guide or inspector.
+        copy_sources(ROOT / "examples/content/voyage", content / "voyage")
+        for publisher in ("pilots", "ferries"):
+            copy_sources(ROOT / "tests/addons" / publisher, content / publisher)
+        subjects = work / "subjects.json"
+        subjects.write_bytes(b"[]")
+        (assets / owner).mkdir(parents=True)
+    else:
+        copy_sources(ROOT / "examples/content", content)
+        subjects = ROOT / "examples/subjects.json"
     index_file = work / "index.json"
-    command = [indexer, ROOT / "examples/subjects.json", content, index_file]
+    command = [indexer, subjects, content, index_file]
     if case in ("reordered", "missing", "restored"):
         guide = content / "harbor/lesson.json"
         entries = json.loads(guide.read_text())
@@ -188,10 +231,73 @@ def stage(work: Path, case: str, indexer: Path) -> None:
         pulse.write_text(json.dumps(data))
 
     subprocess.run(command, check=True)
-    stage_indexes(content, assets, "inspector", index_file.read_bytes(), case=case)
+    stage_indexes(content, assets, owner, index_file.read_bytes(), case=case)
+
+
+def wayfinder_scenario(mc: str) -> dict:
+    steps = world_ready()
+
+    def observe(action: dict, shot: str, *labels: str) -> None:
+        steps.extend([action, {"type": "wait", "frames": 45}, {"type": "tree"}])
+        steps.extend(text_node(label) for label in labels)
+        steps.append(
+            {
+                "type": "screenshot",
+                "stage": "final",
+                "save": f"{shot}.png",
+                "non_blank": True,
+            }
+        )
+
+    # Only the driver can move the player. Exercise both horizontal axes.
+    observe(
+        {"type": "cmd", "text": "/tp @p 0.5 80 0.5"},
+        "approach",
+        "East Pier",
+        "Head east",
+    )
+    observe(
+        {"type": "cmd", "text": "/tp @p 24.5 80 12.5"},
+        "north",
+        "East Pier",
+        "Head north",
+    )
+    observe(
+        {"type": "cmd", "text": "/tp @p 24.5 80 0.5"}, "arrival", "East Pier", "Arrived"
+    )
+    for marker, shot, labels in [
+        (
+            "ferries:closed",
+            "rejected",
+            ["East Pier", "Arrived", "Radius must be 1-128", "Previous marker kept"],
+        ),
+        ("ferries:west", "alternate", ["West Landing", "Head west"]),
+    ]:
+        observe(
+            {"type": "config", "key": "wayfinder.marker", "value": marker},
+            shot,
+            *labels,
+        )
+    observe(
+        {"type": "cmd", "text": "/tp @p -23.5 80 0.5"},
+        "landed",
+        "West Landing",
+        "Arrived",
+    )
+    return {
+        "version": 1,
+        "id": "echo_wayfinder",
+        "mc_versions": [mc],
+        "timeout_ms": 90000,
+        "world": {"name": "wayfinder", "preset": "superflat"},
+        "steps": steps,
+        "assertions": health(),
+    }
 
 
 def scenario_for(case: str, mc: str) -> dict:
+    if case == "wayfinder":
+        return wayfinder_scenario(mc)
     scenario = json.loads((ROOT / "tests/harbor.json").read_text())
     scenario["mc_versions"] = [mc]
     if case == "missing":
@@ -321,13 +427,18 @@ def verify(runtime: Runtime, work: Path, case: str, mode: str, indexer: Path) ->
     print(f"{case}: {work}", flush=True)
     work.mkdir(parents=True, exist_ok=False)
     stage(work, case, indexer)
-    expected_assets = {"missing": 7, "extended": 9, "reload": 14}.get(case, 8)
+    expected_assets = {"missing": 7, "extended": 9, "reload": 14, "wayfinder": 4}.get(
+        case, 8
+    )
+    caps = {"Hud", "Assets"}
+    if case == "wayfinder":
+        caps.add("WorldRead")
     pack = fuse(
         runtime,
         work,
-        "harbor",
+        "wayfinder" if case == "wayfinder" else "harbor",
         expected_assets,
-        grants={"inspector": {"Hud", "Assets"}},
+        grants={consumer(case): caps},
     )
     if mode != "pack":
         path = prepare(runtime, work, scenario_for(case, runtime.mc))
@@ -465,12 +576,24 @@ def main() -> None:
         tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
     ):
         out = fresh_output(args.out) if args.out else Path(tmp)
-        check_consumer(runtime, ROOT / "examples/inspector")
+        cases = [args.case] if args.case else CASES
+        for name in sorted({consumer(case) for case in cases}):
+            check_consumer(runtime, ROOT / "examples" / name)
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
-            ["blood", "build", "echo_index.main", "-o", indexer], cwd=ROOT, check=True
+            [
+                "blood",
+                "--db",
+                Path(tmp) / "db",
+                "build",
+                "echo_index.main",
+                "-o",
+                indexer,
+            ],
+            cwd=ROOT,
+            check=True,
         )
-        for case in [args.case] if args.case else CASES:
+        for case in cases:
             verify(runtime, out / case, case, args.mode, indexer)
         if not args.case:
             expected = (out / "baseline/index.json").read_bytes()

@@ -18,7 +18,8 @@
     "fieldguide": "0.3.0",
     "inspector": "0.2.0",
     "station": "0.2.0",
-    "waypoint": "1.0.0"
+    "waypoint": "1.0.0",
+    "wayfinder": "0.1.0"
   },
   "sdk": "^0.3.2"
 }

@@ -1,0 +1,12 @@
+[
+  {
+    "key": {"id":"ferries:west","kind":"navigation:beacon","version":1},
+    "target": {"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
+    "payload": {"name":"West Landing","x":-24,"z":0,"radius":4}
+  },
+  {
+    "key": {"id":"ferries:closed","kind":"navigation:beacon","version":1},
+    "target": {"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
+    "payload": {"name":"Closed Pier","x":0,"z":0,"radius":0}
+  }
+]

@@ -10,41 +10,21 @@ from verify_pack import (
     copy_sources,
     drive,
     fuse,
+    health,
     prepare,
     run_modes,
     stage_indexes,
     text_node,
+    world_ready,
 )
-
-
-def health() -> list[dict]:
-    return [
-        {"type": "state_eq", "field": "in_world", "value": True},
-        {"type": "state_eq", "field": "trap_count", "value": 0},
-        {"type": "state_eq", "field": "quarantined_count", "value": 0},
-    ]
 
 
 class Run:
     """One Minecraft process. Every interaction observes a fresh semantic tree."""
 
     def __init__(self):
-        self.steps = [
-            {
-                "method": "POST",
-                "path": "/wait",
-                "body": {"splash_done": True, "timeout_ms": 90000},
-            },
-            {
-                "method": "POST",
-                "path": "/wait",
-                "body": {
-                    "state_eq": {"field": "in_world", "value": True},
-                    "timeout_ms": 90000,
-                },
-            },
-            {"type": "wait", "frames": 20},
-        ]
+        self.steps = world_ready()
+        self.steps.append({"type": "wait", "frames": 20})
         self.key("G")
 
     def act(self, **body) -> None:

@@ -126,3 +126,34 @@ class StagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.stage(catalog([*SOURCES, "inspector:catalog.json"]))
         self.assertFalse((self.assets / "bells").exists())
+
+    def test_wayfinder_needs_only_echo_and_the_independent_client(self):
+        self.work.mkdir()
+
+        def publish(command, **kwargs):
+            content = command[-2]
+            sources = sorted(
+                f"{p.parent.name}:{p.name}" for p in content.glob("*/*.json")
+            )
+            self.assertEqual(
+                sources,
+                ["ferries:marks.json", "pilots:marks.json", "voyage:channel.json"],
+            )
+            command[-1].write_bytes(catalog(sources))
+
+        with patch("verify_pack.subprocess.run", side_effect=publish):
+            verify_pack.stage(self.work, "wayfinder", Path("echo-index"))
+        self.assertEqual(
+            sorted(p.name for p in (self.work / "mods").iterdir()),
+            ["echo", "wayfinder"],
+        )
+        assets = self.work / "mods/wayfinder/assets"
+        self.assertEqual(
+            (assets / "wayfinder/catalog.json").read_bytes(),
+            (self.work / "index.json").read_bytes(),
+        )
+        self.assertEqual(
+            (assets / "voyage/channel.json").read_bytes(),
+            (verify_pack.ROOT / "examples/content/voyage/channel.json").read_bytes(),
+        )
+        self.assertEqual(len(list(assets.rglob("*.json"))), 4)

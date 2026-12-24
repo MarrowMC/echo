@@ -12,9 +12,11 @@ from verify_pack import (
     copy_sources,
     drive,
     fuse,
+    health,
     prepare,
     run_modes,
     text_node,
+    world_ready,
 )
 
 
@@ -33,26 +35,8 @@ def scenario(target: dict, mc: str) -> tuple[dict, list[str]]:
         "world": {"name": "echo_station", "preset": "superflat"},
         "mc_versions": [mc],
         "timeout_ms": 90000,
-        "steps": [
-            {
-                "method": "POST",
-                "path": "/wait",
-                "body": {"splash_done": True, "timeout_ms": 90000},
-            },
-            {
-                "method": "POST",
-                "path": "/wait",
-                "body": {
-                    "state_eq": {"field": "in_world", "value": True},
-                    "timeout_ms": 90000,
-                },
-            },
-        ],
-        "assertions": [
-            {"type": "state_eq", "field": "in_world", "value": True},
-            {"type": "state_eq", "field": "trap_count", "value": 0},
-            {"type": "state_eq", "field": "quarantined_count", "value": 0},
-        ],
+        "steps": world_ready(),
+        "assertions": health(),
     }
     steps = result["steps"]
     markers = []

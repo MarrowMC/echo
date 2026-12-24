@@ -1,0 +1,121 @@
+namespace wayfinder
+
+test "beacons require a single-line name, world coordinates and a v1 waypoint" {
+    let point = jetty()
+    let mark = Beacon { name: "Pilot light", x: -30000000, z: 30000000, radius: 128 }
+    assert check_beacon(mark, point).is_ok()
+    mark.x = -30000001
+    assert check_beacon(mark, point).is_err()
+    mark.x = 0
+    mark.z = 30000001
+    assert check_beacon(mark, point).is_err()
+    mark.z = 0
+    mark.radius = 0
+    assert check_beacon(mark, point).is_err()
+    mark.radius = 129
+    assert check_beacon(mark, point).is_err()
+    mark.radius = 1
+    for name in ["   ", "Pilot\nlight", "123456789012345678901234567890123"] {
+        mark.name = name.clone()
+        assert check_beacon(mark, point).is_err()
+    }
+    mark.name = "Pier"
+    assert check_beacon(mark, point).is_ok()
+    point.version = 2
+    assert check_beacon(mark, point).is_err()
+    point.version = 1
+    point.kind = "voyage:route"
+    assert check_beacon(mark, point).is_err()
+}
+
+test "arrival includes the circular boundary only in the Overworld" {
+    let mark = Beacon { name: "Quay", x: 10, z: -10, radius: 5 }
+    assert direction(mark, Position { x: 7.0, z: -14.0, dim: 0 }) is .Arrived
+    assert direction(mark, Position { x: 7.0, z: -14.01, dim: 0 }) is .South
+    assert direction(mark, Position { x: 10.0, z: -4.0, dim: 0 }) is .North
+    assert direction(mark, Position { x: 4.0, z: -7.0, dim: 0 }) is .East
+    assert direction(mark, Position { x: 16.0, z: -8.0, dim: 0 }) is .West
+    assert direction(mark, Position { x: 10.0, z: -10.0, dim: -1 }) is .Elsewhere
+}
+
+test "HUD tracks the local camera, keeps a rejected selection and recovers on reload" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let catalog = echo.index_json([jetty()], ["pilots:marks.json"])
+    let marks = """
+    [{"key":{"id":"pilots:east","kind":"navigation:beacon","version":1},
+      "target":{"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
+      "payload":{"name":"Outer light","x":20,"z":0,"radius":2}},
+     {"key":{"id":"pilots:west","kind":"navigation:beacon","version":1},
+      "target":{"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
+      "payload":{"name":"Inner light","x":-20,"z":0,"radius":2}},
+     {"key":{"id":"pilots:same","kind":"navigation:beacon","version":1},
+      "target":{"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
+      "payload":{"name":"New light","x":-21,"z":0,"radius":4}},
+     {"key":{"id":"pilots:invalid","kind":"navigation:beacon","version":1},
+      "target":{"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
+      "payload":{"name":"Bad","x":5,"z":0,"radius":0}}]
+    """
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("wayfinder:catalog.json", 0), std.bytes.of_str(catalog))
+        st.assets.insert(std.hash.xxh64("pilots:marks.json", 0), std.bytes.of_str(marks))
+    })
+    provide { marrow.SimHost(sim) } {
+        on_hud_2d()
+        assert marrow.Core.state_handle_get() != 0
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs.len() == 2
+            assert st.glyphs[0].content == "Outer light" && st.glyphs[1].content == "Head east"
+            st.pos.x = 18.25f64
+            st.pos.y = 200.0f64
+            st.pos.z = 12.0f64
+        })
+        marrow.sim_advance_frame(sim)
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[1].content == "Head north"
+            st.pos.z = 0.0f64
+            st.config.insert("wayfinder.marker", "pilots:missing")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs.len() == 4 && st.glyphs[2].content == "Marker unavailable"
+            assert st.glyphs[3].content == "Previous marker kept"
+            assert st.glyphs[0].content == "Outer light" && st.glyphs[1].content == "Arrived"
+            st.dim = -1
+            st.config.insert("wayfinder.marker", "pilots:west")
+        })
+        marrow.sim_advance_frame(sim)
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].content == "Outer light" && st.glyphs[1].content == "Target in Overworld"
+            st.dim = 0
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs.len() == 2
+            assert st.glyphs[0].content == "Inner light" && st.glyphs[1].content == "Head west"
+            st.config.insert("wayfinder.marker", "pilots:same")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].content == "New light" && st.glyphs[1].content == "Head west"
+            st.config.insert("wayfinder.marker", "pilots:invalid")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].content == "New light" && st.glyphs[1].content == "Head west"
+            assert st.glyphs[2].content == "Radius must be 1-128"
+        })
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
+    }
+}
