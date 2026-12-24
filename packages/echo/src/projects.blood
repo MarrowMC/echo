@@ -50,14 +50,6 @@ pub enum ProjectError {
     InvalidMaterial, InvalidRecipe, Unavailable, Full, TooLarge, Rejected
 }
 
-priv fn text_ok(s: str, limit: u64) -> bool {
-    if s.len() > limit { return false }
-    for c in s.chars() {
-        if c < 32 || c == 127 { return false }
-    }
-    true
-}
-
 priv fn valid_material(row: Material) -> bool {
     if row.item is .Some(item) && !item.valid() { return false }
     row.quantity > 0 && text_ok(row.name, NAME_LIMIT) && !row.name.trim().is_empty()
@@ -66,7 +58,7 @@ priv fn valid_material(row: Material) -> bool {
 priv fn validate(plan: Plan) -> Result<(), ProjectError> {
     if !plan.anchor.valid() { return .Err(.InvalidTarget) }
     if plan.step is .Some(id) {
-        if !text_ok(id, 256) || id.trim().is_empty() { return .Err(.InvalidTarget) }
+        if !valid_step_id(id) { return .Err(.InvalidTarget) }
     }
     if !text_ok(plan.note, NOTE_LIMIT) { return .Err(.InvalidNote) }
     if plan.materials.len() > MATERIAL_LIMIT { return .Err(.Full) }

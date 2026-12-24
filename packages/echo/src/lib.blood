@@ -14,6 +14,22 @@ pub struct Contribution {
     pub target: Option<Ref>
 }
 
+/// Maximum UTF-8 bytes in a lesson frame or saved project step ID.
+pub const STEP_ID_LIMIT: u64 = 256
+
+priv fn text_ok(s: str, limit: u64) -> bool {
+    if s.len() > limit { return false }
+    for c in s.chars() {
+        if c < 32 || c == 127 { return false }
+    }
+    true
+}
+
+// A reader must never offer a bookmark that the notebook cannot save.
+priv fn valid_step_id(id: str) -> bool {
+    text_ok(id, STEP_ID_LIMIT) && !id.trim().is_empty()
+}
+
 /// Names are publisher:path with an optional stable #part, never list positions.
 priv fn qualified(name: str, allow_part: bool) -> bool {
     if name.is_empty() || name.len() > 256 { return false }

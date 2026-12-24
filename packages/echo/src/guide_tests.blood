@@ -98,6 +98,33 @@ test "pause, skip, replay and timing use the same captioned timeline" {
     assert reader.back() && !reader.back() && reader.frame().is_none()
 }
 
+priv fn named_frame(id: str) -> Lesson {
+    let lines = Map.new<str, str>()
+    lines.insert(id.clone(), "Open the gate")
+    Lesson { anchor: step(), frames: [Frame { id: id.clone(), visual: "port:gate", duration_ms: 200 }], editions: [
+        Edition { locale: "en_us", title: "Gate", summary: "At the pier", keywords: [], captions: move lines },
+    ] }
+}
+
+test "a published frame ID can also be saved and resumed without truncation" {
+    let limit = ""
+    for _ in 0..128 { limit.push("é") }
+    let .Ok(reader) = Reader.new(catalog(), [named_frame(limit)], "en_us") else { assert false; return }
+    assert reader.enter(0)
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let .Some(plan) = reader.draft(book) else { assert false; return }
+    let saved = ""
+    assert book.put(plan, { data => saved = data.clone(); true }).is_ok()
+    let .Ok(reopened) = Projects.open("owner", .Some(saved)) else { assert false; return }
+    assert reader.back() && reader.resume(reopened.entries()[0])
+    assert reader.frame() is .Some(frame) && frame.id == limit
+    for bad in ["${limit}x", "a\nb", "a\tb", "a\x7fb", "   "] {
+        assert Reader.new(catalog(), [named_frame(bad)], "en_us") is .Err(.Invalid { .. })
+        plan.step = .Some(bad.clone())
+        assert book.put(plan, { _ => assert false; false }) is .Err(.InvalidTarget)
+    }
+}
+
 test "reject detached pages, repeated identities and impossible frames before publication" {
     assert Reader.new(catalog(), [lesson(), lesson()], "en_us") is .Err(.Duplicate(_))
     let wrong = lesson()

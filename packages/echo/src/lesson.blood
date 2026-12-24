@@ -61,9 +61,10 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
     if lesson.editions.is_empty() { return .Err(invalid(lesson, "no translation")) }
     let frames = Set.new<str>()
     for frame in lesson.frames {
-        if frame.id.trim().is_empty() || !frames.insert(frame.id.clone()) {
-            return .Err(invalid(lesson, "missing or duplicate frame ID"))
+        if !valid_step_id(frame.id) {
+            return .Err(invalid(lesson, "frame IDs must be nonblank, single-line and at most $STEP_ID_LIMIT UTF-8 bytes"))
         }
+        if !frames.insert(frame.id.clone()) { return .Err(invalid(lesson, "duplicate frame ID")) }
         if frame.duration_ms == 0 || frame.visual.trim().is_empty() {
             return .Err(invalid(lesson, "each frame needs a visual and a positive duration"))
         }
