@@ -27,10 +27,16 @@ class Run:
         self.steps.append({"type": "wait", "frames": 20})
 
     def act(self, *, until: str | None = None, **body) -> None:
-        wait = {"tree_has": "mod:fieldguide/" + until} if until else {"frames": 5}
-        self.steps.extend(
-            [{"type": "act", "body": body}, {"type": "wait", **wait}, {"type": "tree"}]
-        )
+        self.steps.append({"type": "act", "body": body})
+        if until:
+            self.steps.append({"type": "wait", "tree_has": "mod:fieldguide/" + until})
+        else:
+            # Rapid key taps can land on one client tick even with five draws in
+            # between. Pace them in the running world, then observe a fresh HUD.
+            if body["type"] == "key":
+                self.steps.append({"type": "wait", "ticks": 2, "timeout_ms": 5000})
+            self.steps.append({"type": "wait", "frames": 5})
+        self.steps.append({"type": "tree"})
 
     def key(self, key: str | int, *, until: str | None = None) -> None:
         field = "key" if isinstance(key, str) else "code"
@@ -111,8 +117,11 @@ def layout(run: Run, progress: str | None = None) -> None:
     run.expect("HUD layout", "Frame time", "Timer", "100%")
     run.expect("Local world" if progress else "Session only")
     run.key(32)  # Space shows the selected widget.
+    run.expect("Hide")
     run.key("Tab")
+    run.expect("Show")
     run.click("hud_toggle")
+    run.expect("Hide")
     run.click("anchor.2")
     run.click("hud_grow")
     run.expect("125%")
