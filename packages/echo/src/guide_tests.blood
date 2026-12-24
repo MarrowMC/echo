@@ -1,21 +1,21 @@
-namespace echo_guide
+namespace echo
 
-priv fn key(id: str, kind: str) -> echo.Ref {
-    echo.Ref { id: id.clone(), kind: kind.clone(), version: 1 }
+priv fn key(id: str, kind: str) -> Ref {
+    Ref { id: id.clone(), kind: kind.clone(), version: 1 }
 }
 
-priv fn lamp() -> echo.Ref { key("minecraft:redstone_lamp", "minecraft:block") }
-priv fn step() -> echo.Ref { key("port:signal#test", "book:step") }
-priv fn hint() -> echo.Ref { key("quests:first", "quests:hint") }
-priv fn route() -> echo.Ref { key("sail:path", "sail:route") }
+priv fn lamp() -> Ref { key("minecraft:redstone_lamp", "minecraft:block") }
+priv fn step() -> Ref { key("port:signal#test", "book:step") }
+priv fn hint() -> Ref { key("quests:first", "quests:hint") }
+priv fn route() -> Ref { key("sail:path", "sail:route") }
 
-priv fn catalog() -> echo.Snapshot {
-    let c = echo.Catalog.new()
+priv fn catalog() -> Snapshot {
+    let c = Catalog.new()
     assert c.add(hint(), .Some(step())).is_ok()
     assert c.add(route(), .None).is_ok()
     assert c.add(step(), .Some(lamp())).is_ok()
     assert c.add(lamp(), .None).is_ok()
-    echo.Catalog.publish(move c)
+    Catalog.publish(move c)
 }
 
 priv fn captions(dark: str, lit: str) -> Map<str, str> {
@@ -127,7 +127,7 @@ test "links and back preserve a paused lesson, search and stable selection" {
 }
 
 test "several independent guides on a block produce choices in stable order" {
-    let c = echo.Catalog.new()
+    let c = Catalog.new()
     assert c.add(lamp(), .None).is_ok()
     assert c.add(step(), .Some(lamp())).is_ok()
     let extra = key("atlas:signal", "atlas:article")
@@ -135,7 +135,7 @@ test "several independent guides on a block produce choices in stable order" {
     assert c.add(route(), .None).is_ok()
     let other = article()
     other.anchor = extra.clone()
-    let .Ok(reader) = Reader.new(echo.Catalog.publish(move c), [lesson(), move other, article()], "en_us") else { assert false; return }
+    let .Ok(reader) = Reader.new(Catalog.publish(move c), [lesson(), move other, article()], "en_us") else { assert false; return }
     assert !reader.can_back() && reader.highlight(2)
     assert reader.follow(lamp()) is .Ok(.Choices)
     assert reader.can_back() && reader.selected() == 0
@@ -193,8 +193,8 @@ priv fn read_page(name: str) -> Option<str> {
 
 test "independent publishers load the same guide in any source order" {
     let sources: Vec<str> = ["sail:guide/path.json", "port:guide/lamp.json"]
-    let index = index_json(sources)
-    assert index == index_json(["port:guide/lamp.json", "sail:guide/path.json"])
+    let index = lesson_index_json(sources)
+    assert index == lesson_index_json(["port:guide/lamp.json", "sail:guide/path.json"])
     assert sources[0] == "sail:guide/path.json"
     let .Ok(reader) = Reader.load(catalog(), index, read_page, "es_es") else { assert false; return }
     assert reader.count() == 2 && reader.follow(hint()) is .Ok(.Opened)
@@ -204,27 +204,27 @@ test "independent publishers load the same guide in any source order" {
 }
 
 test "a lesson asset cannot claim another publisher's anchor or replace it" {
-    let index = index_json(["sail:guide/path.json"])
+    let index = lesson_index_json(["sail:guide/path.json"])
     assert Reader.load(catalog(), index, { _ => .Some(std.json.encode(lesson())) }, "en_us") is .Err(.Reference(.WrongPublisher { .. }))
-    let duplicate = index_json(["port:guide/lamp.json", "port:guide/lamp.json"])
+    let duplicate = lesson_index_json(["port:guide/lamp.json", "port:guide/lamp.json"])
     assert Reader.load(catalog(), duplicate, read_page, "en_us") is .Err(.Duplicate("port:guide/lamp.json"))
-    let repeated = index_json(["port:guide/lamp.json", "port:guide/b.json"])
+    let repeated = lesson_index_json(["port:guide/lamp.json", "port:guide/b.json"])
     assert Reader.load(catalog(), repeated, { _ => .Some(std.json.encode(lesson())) }, "en_us") is .Err(.Duplicate("port:signal#test"))
 }
 
 test "a guide validates asset names before reading and rejects missing or malformed documents" {
     for name in ["../port:guide/a.json", "port:guide/../a.json", "port:.json", "port:guide/.x.json", "port:guide/a.json#step", "port:guide/a:b.json"] {
-        assert Reader.load(catalog(), index_json([name.clone()]), read_page, "en_us") is .Err(.Invalid { .. })
+        assert Reader.load(catalog(), lesson_index_json([name.clone()]), read_page, "en_us") is .Err(.Invalid { .. })
     }
-    let index = index_json(["port:guide/x.json"])
+    let index = lesson_index_json(["port:guide/x.json"])
     assert Reader.load(catalog(), index, read_page, "en_us") is .Err(.Reference(.Unreadable("port:guide/x.json")))
     assert Reader.load(catalog(), index, { _ => .Some("?") }, "en_us") is .Err(.Reference(.Malformed("port:guide/x.json")))
     assert Reader.load(catalog(), "{}", read_page, "en_us").is_err()
     assert Reader.load(catalog(), "{\"format\":2,\"sources\":[]}", read_page, "en_us").is_err()
-    let many = Vec.filled<str>(echo.SOURCE_LIMIT + 1, "port:guide/x.json")
-    assert Reader.load(catalog(), index_json(many), read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
+    let many = Vec.filled<str>(SOURCE_LIMIT + 1, "port:guide/x.json")
+    assert Reader.load(catalog(), lesson_index_json(many), read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
     let huge = ""
-    for _ in 0..echo.ASSET_LIMIT + 1 { huge.push(" ") }
+    for _ in 0..ASSET_LIMIT + 1 { huge.push(" ") }
     assert Reader.load(catalog(), huge, read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
     assert Reader.load(catalog(), index, { _ => .Some(huge.clone()) }, "en_us") is .Err(.Reference(.TooLarge("port:guide/x.json")))
 }
@@ -246,9 +246,9 @@ test "a bookmark resumes the named frame after a reorder and restores the prior 
 test "a missing bookmarked page or frame never falls back to a relative" {
     let .Ok(reader) = Reader.new(catalog(), [lesson()], "en_us") else { assert false; return }
     assert reader.enter(0) && reader.next() && reader.play()
-    assert reader.page(hint()).is_none() && reader.page(echo.Ref { version: 2, ..step() }).is_none()
+    assert reader.page(hint()).is_none() && reader.page(Ref { version: 2, ..step() }).is_none()
     assert !reader.open_exact(hint()) && !reader.open_exact(lamp())
-    assert !reader.open_exact(echo.Ref { version: 2, ..step() })
+    assert !reader.open_exact(Ref { version: 2, ..step() })
     assert !reader.open_exact(key("port:signal#test", "other:step"))
     assert !reader.open_exact(step(), .Some("gone"))
     assert reader.caption() == "Observe the glow" && reader.playing()
@@ -256,7 +256,7 @@ test "a missing bookmarked page or frame never falls back to a relative" {
 }
 
 priv fn binding_cost(depth: u64) -> (u64, u64) {
-    let draft = echo.Catalog.new()
+    let draft = Catalog.new()
     let parent = lamp()
     assert draft.add(parent, .None).is_ok()
     for i in 0..depth {
@@ -265,7 +265,7 @@ priv fn binding_cost(depth: u64) -> (u64, u64) {
         parent = move child
     }
     assert draft.add(step(), .Some(parent)).is_ok()
-    let snapshot = echo.Catalog.publish(move draft)
+    let snapshot = Catalog.publish(move draft)
     let pages: Vec<Lesson> = [lesson()]
     let before = std.perf.heap_allocs()
     let result = Reader.new(move snapshot, move pages, "en_us")
@@ -287,9 +287,9 @@ test "binding a page does not allocate the full ancestry of a published contribu
 }
 
 test "binding still reports the first disconnected parent instead of accepting a present anchor" {
-    let c = echo.Catalog.new()
+    let c = Catalog.new()
     assert c.add(step(), .Some(lamp())).is_ok()
-    let result = Reader.new(echo.Catalog.publish(move c), [lesson()], "en_us")
+    let result = Reader.new(Catalog.publish(move c), [lesson()], "en_us")
     assert result is .Err(.Reference(.Missing("minecraft:redstone_lamp")))
 }
 
@@ -301,13 +301,13 @@ test "an indirect hint chooses its nearest page and an unrelated miss preserves 
     assert reader.current() is .Some(page) && page.anchor == step()
     assert reader.next() && reader.play()
     assert reader.follow(route()) is .Ok(.NoMatch)
-    assert reader.follow(echo.Ref { version: 2, ..hint() }) is .Err(.Incompatible { .. })
+    assert reader.follow(Ref { version: 2, ..hint() }) is .Err(.Incompatible { .. })
     assert reader.playing() && reader.caption() == "Observe the glow"
     assert reader.back() && !reader.can_back()
 }
 
 test "indirect links open and return without copying unrelated contributions" {
-    let draft = echo.Catalog.new()
+    let draft = Catalog.new()
     let root = lamp()
     let page = step()
     let shortcut = hint()
@@ -321,7 +321,7 @@ test "indirect links open and return without copying unrelated contributions" {
     }
     assert draft.add(page, .Some(parent)).is_ok()
     assert draft.add(shortcut, .Some(page.clone())).is_ok()
-    let .Ok(reader) = Reader.new(echo.Catalog.publish(move draft), [lesson()], "en_us") else { assert false; return }
+    let .Ok(reader) = Reader.new(Catalog.publish(move draft), [lesson()], "en_us") else { assert false; return }
     reader.search("signal")
     // The first navigation may grow history. Later visits must reuse it.
     assert reader.follow(page) is .Ok(.Opened) && reader.back()

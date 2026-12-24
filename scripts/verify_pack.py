@@ -30,7 +30,7 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
     node["label"] = expected
 
 
-def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
+def copy_sources(source: Path, target: Path) -> Path:
     """Stage only authored Blood and JSON, never local caches, links or saves."""
 
     if target.resolve().is_relative_to(source.resolve()):
@@ -48,10 +48,10 @@ def copy_sources(source: Path, target: Path, *, overlay: bool = False) -> Path:
             )
         }
 
-    return shutil.copytree(source, target, ignore=skip, dirs_exist_ok=overlay)
+    return shutil.copytree(source, target, ignore=skip)
 
 
-def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
+def check_consumer(runtime: Runtime, source: Path) -> None:
     """Build and test an out-of-tree consumer against the distributed SDK."""
     with tempfile.TemporaryDirectory(prefix="echo-sdk-") as directory:
         root = Path(directory) / "sdk"
@@ -61,9 +61,7 @@ def check_consumer(runtime: Runtime, source: Path, *libraries: str) -> None:
         )
         client = Path("examples") / source.name
         copy_sources(source, root / client)
-        for library in libraries:
-            package = Path("packages") / library
-            copy_sources(ROOT / package, root / package)
+        copy_sources(ROOT / "packages/echo", root / "packages/echo")
         members = sorted(
             file.parent.relative_to(root).as_posix()
             for file in root.rglob("package.blood")
@@ -82,7 +80,7 @@ def text_node(label: str) -> dict:
 def with_tides(scenario: dict) -> None:
     replace_label(scenario, "voyage:", "voyage:channel  /  3 contributions")
     replace_label(
-        scenario, "Echo  /", "Echo  /  Extension explorer    5 paths    0 issues"
+        scenario, "Echo  /", "Echo  /  Extension explorer    7 paths    0 issues"
     )
     scenario["assertions"].append(
         text_node("tides:call / voyage:channel#jetty / voyage:channel")
@@ -91,9 +89,9 @@ def with_tides(scenario: dict) -> None:
 
 def without_bell(scenario: dict) -> None:
     replace_label(scenario, "access:pulse /", "access:pulse / missing bells:ready")
-    replace_label(scenario, "minecraft:", "minecraft:redstone_lamp  /  4 contributions")
+    replace_label(scenario, "minecraft:", "minecraft:redstone_lamp  /  6 contributions")
     replace_label(
-        scenario, "Echo  /", "Echo  /  Extension explorer    3 paths    1 issue"
+        scenario, "Echo  /", "Echo  /  Extension explorer    5 paths    1 issue"
     )
 
 
@@ -200,7 +198,7 @@ def scenario_for(case: str, mc: str) -> dict:
         reload_steps(scenario)
     elif case == "mismatch":
         replace_label(
-            scenario, "minecraft:", "minecraft:redstone_lamp  /  5 contributions"
+            scenario, "minecraft:", "minecraft:redstone_lamp  /  7 contributions"
         )
         replace_label(
             scenario, "access:pulse /", "access:pulse / incompatible bells:ready"
@@ -211,7 +209,7 @@ def scenario_for(case: str, mc: str) -> dict:
             )
         )
         replace_label(
-            scenario, "Echo  /", "Echo  /  Extension explorer    4 paths    1 issue"
+            scenario, "Echo  /", "Echo  /  Extension explorer    6 paths    1 issue"
         )
 
     return scenario
@@ -419,7 +417,7 @@ def main() -> None:
         tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
     ):
         out = fresh_output(args.out) if args.out else Path(tmp)
-        check_consumer(runtime, ROOT / "examples/inspector", "echo")
+        check_consumer(runtime, ROOT / "examples/inspector")
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
             ["blood", "build", "echo_index.main", "-o", indexer], cwd=ROOT, check=True

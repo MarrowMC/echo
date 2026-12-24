@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import verify_guide
 import verify_pack
 import versions
 
@@ -20,7 +21,7 @@ POLICY = json.loads((ROOT / "versions.json").read_text())
 
 
 class SourceChecks(unittest.TestCase):
-    def test_manifests_match_pins_including_both_fieldguide_builds(self):
+    def test_every_manifest_has_one_version_pin(self):
         seen = []
         manifests = [
             p
@@ -41,7 +42,31 @@ class SourceChecks(unittest.TestCase):
                 self.assertEqual(json.loads(fields["sdk"]), POLICY["sdk"])
                 self.assertEqual(json.loads(fields["mc"]), [POLICY["latest"]["mc"]])
                 seen.append(name)
-        self.assertCountEqual(seen, [*POLICY["mods"], "fieldguide"])
+        self.assertCountEqual(seen, POLICY["mods"])
+
+    def test_one_library_and_one_fieldguide_with_only_storage_binding_different(self):
+        packages = sorted(
+            p.parent.name for p in (ROOT / "packages").rglob("package.blood")
+        )
+        self.assertEqual(packages, ["echo"])
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ROOT / "examples/fieldguide"
+            for persistent in (False, True):
+                mods = Path(tmp) / str(persistent)
+                app = verify_guide.stage_guide(mods, persistent)
+                self.assertEqual(
+                    sorted(p.name for p in mods.iterdir()), ["echo", "fieldguide"]
+                )
+                manifest = (app / "marrow.blood").read_text()
+                self.assertIn('deps: ["echo"]', manifest)
+                self.assertEqual(".WorldWrite" in manifest, persistent)
+                disabled = "session_entry.blood" if persistent else "world_entry.blood"
+                self.assertIn(disabled, (app / "package.blood").read_text())
+                for path in source.glob("*.blood"):
+                    if path.name not in ("package.blood", "marrow.blood"):
+                        self.assertEqual(
+                            (app / path.name).read_bytes(), path.read_bytes()
+                        )
 
     def test_staging_does_not_copy_inputs_into_themselves(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -152,7 +177,7 @@ class InstanceChecks(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 versions.instance_lock(self.pin, {**self.info, key: bad}, self.sources)
-        for wrong in ("0.1.0", "0.3.0", "latest"):
+        for wrong in ("0.1.0", "0.2.0", "latest"):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "echo"):
                 versions.instance_lock(
                     self.pin,
@@ -237,6 +262,41 @@ class InstanceChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Invalid mod pin"):
                         runtime.verify(folder / "guide.clot")
 
+    def test_retired_libraries_still_verify_only_as_an_existing_snapshot(self):
+        old = {
+            name: "0.2.0" for name in ("echo", "echo_guide", "echo_plan", "fieldguide")
+        }
+        info = {
+            **self.info,
+            "mods": [{"id": k, "version": v} for k, v in old.items()],
+            "mod_count": len(old),
+        }
+        sources = "\n".join(
+            self.sources.replace('"echo"', json.dumps(name)).replace(
+                POLICY["mods"]["echo"], version
+            )
+            for name, version in old.items()
+        )
+        lock = versions.instance_lock(self.pin, info, sources, mod_versions=old)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            pack = folder / "guide.clot"
+            path = folder / "marrow.lock.json"
+            versions.write_lock(path, lock)
+            (folder / "marrow.lock").write_text(sources)
+            before = path.read_bytes()
+            runtime = versions.Runtime(folder, self.pin, folder / "marrow")
+            with (
+                patch.object(
+                    versions, "clean_revision", return_value=self.pin["revision"]
+                ),
+                patch.object(versions.Runtime, "inspect", return_value=info),
+            ):
+                runtime.verify(pack)
+                with self.assertRaisesRegex(ValueError, "mod pin"):
+                    runtime.lock(pack, info)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_recheck_keeps_the_original_snapshot_after_new_release_defaults(self):
         lock = versions.instance_lock(self.pin, self.info, self.sources)
         with tempfile.TemporaryDirectory() as directory:
@@ -252,7 +312,7 @@ class InstanceChecks(unittest.TestCase):
                     versions, "clean_revision", return_value=self.pin["revision"]
                 ),
                 patch.object(versions.Runtime, "inspect", return_value=self.info),
-                patch.dict(versions.POLICY["mods"], echo="0.3.0"),
+                patch.dict(versions.POLICY["mods"], echo="0.4.0"),
             ):
                 runtime.verify(pack)
                 # Existing pins do not authorize building a new stale version.

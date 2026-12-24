@@ -1,4 +1,4 @@
-namespace echo_plan
+namespace echo
 
 /// Maximum encoded size of one owner's document, in bytes.
 pub const SAVE_LIMIT: u64 = 65536
@@ -11,21 +11,24 @@ pub const NOTE_LIMIT: u64 = 192
 /// Maximum material name length in UTF-8 bytes.
 pub const NAME_LIMIT: u64 = 48
 
-/// A manual checklist entry. Ready is a player's mark, not an inventory claim.
+/// An ingredient or a manual row. Ready is a player's mark, not an inventory claim.
+/// Authored ingredients require an exact item reference, independent of display text.
 @derive(std.Json, Eq)
 pub struct Material {
     pub name: str
     pub quantity: u32
     pub ready: bool = false
+    pub item: Option<Ref> = .None
 }
 
 /// An editable draft. A step is a stable name within the target, not a row number.
 @derive(std.Json, Eq)
 pub struct Plan {
-    pub anchor: echo.Ref
+    pub anchor: Ref
     pub step: Option<str> = .None
     pub note: str = ""
     pub materials: Vec<Material> = []
+    pub recipe: Option<Recipe> = .None
 }
 
 @derive(std.Json)
@@ -42,9 +45,9 @@ pub struct Projects {
 
 /// A rejected read or edit never replaces the previous document.
 @derive(Copy, Eq)
-pub enum Problem {
+pub enum ProjectError {
     Malformed, Unsupported, WrongOwner, Duplicate, InvalidTarget, InvalidNote,
-    InvalidMaterial, Full, TooLarge, Rejected
+    InvalidMaterial, InvalidRecipe, Unavailable, Full, TooLarge, Rejected
 }
 
 priv fn text_ok(s: str, limit: u64) -> bool {
@@ -55,7 +58,12 @@ priv fn text_ok(s: str, limit: u64) -> bool {
     true
 }
 
-priv fn validate(plan: Plan) -> Result<(), Problem> {
+priv fn valid_material(row: Material) -> bool {
+    if row.item is .Some(item) && !item.valid() { return false }
+    row.quantity > 0 && text_ok(row.name, NAME_LIMIT) && !row.name.trim().is_empty()
+}
+
+priv fn validate(plan: Plan) -> Result<(), ProjectError> {
     if !plan.anchor.valid() { return .Err(.InvalidTarget) }
     if plan.step is .Some(id) {
         if !text_ok(id, 256) || id.trim().is_empty() { return .Err(.InvalidTarget) }
@@ -63,24 +71,32 @@ priv fn validate(plan: Plan) -> Result<(), Problem> {
     if !text_ok(plan.note, NOTE_LIMIT) { return .Err(.InvalidNote) }
     if plan.materials.len() > MATERIAL_LIMIT { return .Err(.Full) }
     for row in plan.materials {
-        if row.quantity == 0 || !text_ok(row.name, NAME_LIMIT) || row.name.trim().is_empty() {
-            return .Err(.InvalidMaterial)
-        }
+        if !valid_material(row) { return .Err(.InvalidMaterial) }
+    }
+    if plan.recipe is .Some(recipe) && !valid_recipe(recipe, true) {
+        return .Err(.InvalidRecipe)
     }
     .Ok(())
 }
 
+priv fn needs_item_identity(plan: Plan) -> bool {
+    if plan.recipe.is_some() { return true }
+    for row in plan.materials { if row.item.is_some() { return true } }
+    false
+}
+
 /// Use None only for a confirmed missing save. Loading never writes.
-pub fn Projects.open(owner: str, saved: Option<str>) -> Result<Projects, Problem> {
+pub fn Projects.open(owner: str, saved: Option<str>) -> Result<Projects, ProjectError> {
     if !text_ok(owner, 128) || owner.trim().is_empty() { return .Err(.WrongOwner) }
     if saved is .Some(raw) {
         if raw.len() > SAVE_LIMIT { return .Err(.TooLarge) }
         let .Ok(data) = try std.json.decode<Document>(raw) else { return .Err(.Malformed) }
-        if data.format != 1 { return .Err(.Unsupported) }
+        if data.format != 1 && data.format != 2 { return .Err(.Unsupported) }
         if data.owner != owner { return .Err(.WrongOwner) }
         if data.entries.len() > PIN_LIMIT { return .Err(.Full) }
-        let seen = Set.new<echo.Ref>()
+        let seen = Set.new<Ref>()
         for entry in data.entries {
+            if data.format == 1 && needs_item_identity(entry) { return .Err(.Unsupported) }
             validate(entry)?
             if !seen.insert(entry.anchor.clone()) { return .Err(.Duplicate) }
         }
@@ -93,7 +109,7 @@ pub fn Projects.open(owner: str, saved: Option<str>) -> Result<Projects, Problem
 pub fn Projects.entries(p: Projects) -> [Plan] { p.data.entries.view_of() }
 
 /// Find by exact contract. A new version is never an implicit migration.
-pub fn Projects.index(p: Projects, anchor: echo.Ref) -> Option<u64> {
+pub fn Projects.index(p: Projects, anchor: Ref) -> Option<u64> {
     for i in 0..p.data.entries.len() {
         if p.data.entries[i].anchor == anchor { return .Some(i) }
     }
@@ -102,7 +118,7 @@ pub fn Projects.index(p: Projects, anchor: echo.Ref) -> Option<u64> {
 
 // Only explicit edits serialize. Stage a bounded copy so a failed write never
 // changes any borrowed state or drops an older version of a project.
-priv fn publish(mut p: Projects, move next: Document, store: str -> bool) -> Result<(), Problem> from { store } {
+priv fn publish(mut p: Projects, move next: Document, store: str -> bool) -> Result<(), ProjectError> from { store } {
     let encoded = std.json.encode(next)
     if encoded.len() > SAVE_LIMIT { return .Err(.TooLarge) }
     if !store(encoded) { return .Err(.Rejected) }
@@ -111,19 +127,22 @@ priv fn publish(mut p: Projects, move next: Document, store: str -> bool) -> Res
 }
 
 /// Save a complete draft. Identical retries do not serialize or call the host.
-pub fn Projects.put(mut p: Projects, plan: Plan, store: str -> bool) -> Result<(), Problem> from { store } {
+pub fn Projects.put(mut p: Projects, plan: Plan, store: str -> bool) -> Result<(), ProjectError> from { store } {
     let slot = p.index(plan.anchor)
     if slot is .Some(i) {
         if p.data.entries[i] == plan { return .Ok(()) }
     } else if p.data.entries.len() == PIN_LIMIT { return .Err(.Full) }
     validate(plan)?
     let next = p.data.clone()
+    // Old clients ignore unknown JSON fields. They must reject the document
+    // instead of saving over a choice they cannot see. Never downgrade it.
+    if needs_item_identity(plan) { next.format = 2 }
     if slot is .Some(i) { next.entries[i] = plan.clone() } else { next.entries.push(plan.clone()) }
     publish(mut p, move next, store)
 }
 
 /// Forget only this contract. An already absent pin needs no write.
-pub fn Projects.remove(mut p: Projects, anchor: echo.Ref, store: str -> bool) -> Result<(), Problem> from { store } {
+pub fn Projects.remove(mut p: Projects, anchor: Ref, store: str -> bool) -> Result<(), ProjectError> from { store } {
     let .Some(i) = p.index(anchor) else { return .Ok(()) }
     let next = p.data.clone()
     let .Ok(_) = try next.entries.remove(i) else { return .Err(.Malformed) }

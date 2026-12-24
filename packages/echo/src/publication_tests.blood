@@ -27,6 +27,7 @@ test "published edges agree with a scan of mixed author declarations" (seed: u64
     let published = Catalog.publish(move draft)
     for subject in edges {
         let actual = published.discover_view(subject.key)
+        assert published.has_path(subject.key) == actual.is_ok()
         if published.read().trace(subject.key) is .Err(error) {
             let .Err(got) = actual else { assert false; return }
             assert got.describe() == error.describe()

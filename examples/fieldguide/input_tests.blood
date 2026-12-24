@@ -6,14 +6,14 @@ priv fn reading_fixture() -> Desk fails { std.Malformed } {
     let draft = echo.Catalog.new()
     assert draft.add(reference, .None).is_ok()
     assert draft.add(other, .None).is_ok()
-    let chapters = Vec.new<echo_guide.Lesson>()
+    let chapters = Vec.new<echo.Lesson>()
     for key in [reference.clone(), other.clone()] {
-        let edition = echo_guide.Edition {
+        let edition = echo.Edition {
             locale: "en_us", title: key.id.clone(), summary: "An article", keywords: [], captions: Map.new<str, str>()
         }
-        chapters.push(echo_guide.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
+        chapters.push(echo.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
     }
-    let .Ok(reader) = echo_guide.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
         fail std.Malformed { at: 0 }
     }
     let art = Art { tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>() }

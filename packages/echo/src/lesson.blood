@@ -1,4 +1,4 @@
-namespace echo_guide
+namespace echo
 
 /// One timed step. The renderer, not the library, interprets the visual key.
 @derive(std.Json)
@@ -21,14 +21,14 @@ pub struct Edition {
 /// An authored lesson can attach to any public contribution, not just items.
 @derive(std.Json)
 pub struct Lesson {
-    pub anchor: echo.Ref
+    pub anchor: Ref
     pub editions: Vec<Edition>
     pub frames: Vec<Frame>
 }
 
 /// An immutable page in the selected locale, with its search text prepared once.
 pub struct Page {
-    pub anchor: echo.Ref
+    pub anchor: Ref
     pub locale: str
     pub title: str
     pub summary: str
@@ -39,7 +39,7 @@ pub struct Page {
 
 /// A loading failure. No partially bound reader escapes a failed build.
 pub enum GuideError {
-    Reference { issue: echo.Issue }
+    Reference { issue: Issue }
     Duplicate { id: str }
     Invalid { id: str, reason: str }
 }

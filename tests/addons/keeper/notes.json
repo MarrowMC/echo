@@ -22,5 +22,17 @@
       "kind": "voyage:waypoint",
       "version": 1
     }
+  },
+  {
+    "key": {"id":"keeper:wired","kind":"build:recipe","version":1},
+    "target": {"id":"harbor:signal#test","kind":"guide:step","version":1},
+    "recipe": {
+      "name": "Wire run",
+      "materials": [
+        {"item":{"id":"minecraft:redstone_lamp","kind":"minecraft:item","version":1},"name":"Redstone lamp","quantity":1},
+        {"item":{"id":"minecraft:redstone","kind":"minecraft:item","version":1},"name":"Redstone dust","quantity":4},
+        {"item":{"id":"minecraft:lever","kind":"minecraft:item","version":1},"name":"Lever","quantity":1}
+      ]
+    }
   }
 ]

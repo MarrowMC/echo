@@ -1,10 +1,9 @@
 Package {
     name: "fieldguide"
     caps: []
-    unloaded: ["examples/fieldguide/marrow.blood"]
+    unloaded: ["examples/fieldguide/marrow.blood", "examples/fieldguide/world_entry.blood"]
     deps: [
         Dep { name: "echo", caps: [] },
-        Dep { name: "echo_guide", caps: [] },
         Dep { name: "marrow", caps: [] }
     ]
 }

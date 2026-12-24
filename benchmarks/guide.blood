@@ -1,6 +1,6 @@
 namespace benchmarks
 
-priv fn round_trip(mut reader: echo_guide.Reader, target: echo.Ref, expected: echo.Ref) -> u64 {
+priv fn round_trip(mut reader: echo.Reader, target: echo.Ref, expected: echo.Ref) -> u64 {
     assert reader.follow(target) is .Ok(.Opened)
     let .Some(page) = reader.current() else { assert false; return 0 }
     assert page.anchor == expected
@@ -10,10 +10,10 @@ priv fn round_trip(mut reader: echo_guide.Reader, target: echo.Ref, expected: ec
 }
 
 priv fn follow(mut b: std.perf.Bencher, move c: echo.Catalog, target: echo.Ref, anchor: echo.Ref) -> u64 {
-    let article = echo_guide.Lesson { anchor: anchor.clone(), frames: [], editions: [
-        echo_guide.Edition { locale: "en_us", title: "Sailing", summary: "Find the entrance", keywords: [], captions: Map.new<str, str>() },
+    let article = echo.Lesson { anchor: anchor.clone(), frames: [], editions: [
+        echo.Edition { locale: "en_us", title: "Sailing", summary: "Find the entrance", keywords: [], captions: Map.new<str, str>() },
     ] }
-    let .Ok(reader) = echo_guide.Reader.new(echo.Catalog.publish(move c), [move article], "en_us") else { assert false; return 0 }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [move article], "en_us") else { assert false; return 0 }
     round_trip(mut reader, target, anchor) // Grow history before timing.
     let count: u64 = 0
     while b.step() { count += round_trip(mut reader, target, anchor) }

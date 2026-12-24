@@ -1,6 +1,6 @@
 # Echo field guide
 
-A guide page is a presentation of a typed catalog entry. The entry supplies identity and links. The page supplies text and, optionally, a timeline. The [example client](../examples/fieldguide) draws the page, but it is not part of either library.
+The [field guide](../examples/fieldguide) is one Marrow client of [Echo](../packages/echo). A catalog entry supplies identity and links. A lesson supplies text and an optional timeline. A recipe offers a material list for the same entry. The reader and the notebook share those exact references.
 
 ## Controls
 
@@ -12,15 +12,40 @@ Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned
 
 ## Local projects
 
-Build the [planner profile](../examples/planner) with `python3 scripts/verify_guide.py --planner --prepare --out dist/guide-planner`. This is a variant of the field guide, not a second mod to install beside it. The default guide remains read-only. The pinned Marrow SDK [bundles the Save service with WorldWrite](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/core/manifest/caps.blood#L727-L729). Only opt into this build if you accept that grant. Echo uses it for project saves, not for changing blocks or inventory.
+Every build includes the same project editor. **The default keeps projects only until you close the guide.** To keep them across launches in a local world, use `python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner`. The old `--planner` flag is an alias for `--world-save`. Neither flag installs another mod.
 
-1. Open a page or step, then press **F6**. Write a note. Enter a material and quantity, then choose **+ Add**. Mark rows as ready yourself. The numbers count checklist rows, not inventory items.
-2. Choose **Save** or press **F8**. This also adds a pending material. The host queues the edit for the next world save. Back, closing and Escape discard unsaved edits. A rejected save leaves the draft open and the last accepted version intact.
-3. From the result list, press **F6** for saved projects. Use the header arrows to switch pins. **F9** opens the saved page at the exact named frame, paused. If an author removes the step, the note and list remain editable. **Unpin** requires confirmation and deletes the project, including its note.
+1. Open **Quest hint**, step forward to **power** and press **F6**. Enter a note, then add a personal material with **+ Add**.
+2. Choose **Recipes** or press **F7**. Use Left and Right to compare **Direct power** and **Lever switch**. With [Keeper](../tests/addons/keeper/notes.json) installed you can also choose **Wire run**. Check the source ID and ingredients before selecting **Use recipe** or pressing Enter. F6 cancels the preview. Browsing does not save or replace anything.
+3. Mark individual rows. Recipe ingredients come first, then your personal rows. The count shows ready rows, not inventory items. Switching recipes resets only the ingredient marks. **Remove recipe** returns to your personal list. Choose **Save** or press **F8** to accept the draft, including any pending material. **Discard** leaves the previous project intact.
+4. From a result list, press **F6** for saved projects. Use the header arrows to switch pins. **F9** opens the saved page at its named step, paused. **Unpin** requires confirmation and removes the whole project.
 
-Each exact page contract has one pin. Saving a different frame on that page updates its bookmark. Reordering frames does not change the bookmark. See [library limits and persistence](library.md#save-local-projects).
+Every exact page contract has one pin. Re-pinning a different frame on the same page preserves the note and materials. If a recipe disappears or its requirements change, the editor flags the saved choice. Its old rows and marks remain usable. Nothing picks a replacement. If the page itself disappears, edit the pin from the list. See [selection and storage rules](library.md#save-local-projects).
 
-**Scope:** integrated, local worlds only. Marrow stores the mod’s data in `data/marrow/fieldguide.msav` inside the world. The optional `fieldguide.profile` setting separates local notebooks (default `local`); it is **not** an authenticated player identity. Anyone with the save can read the notes. Do not put secrets in them. Loading malformed or unsupported data does not write a replacement. No cloud sync, multiplayer permissions, recipe solving or quest credit.
+**Storage boundary:** the pinned SDK [bundles Save with WorldWrite](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/packages/core/manifest/caps.blood#L727-L729). The default [session hook](../examples/fieldguide/session_entry.blood) requests neither. The [world hook](../examples/fieldguide/world_entry.blood) passes the real save callback to the same app. It does not change blocks or inventory. A successful save queues data in `data/marrow/fieldguide.msav` in the integrated world. A rejection keeps the draft open and the last accepted plan intact.
+
+The `fieldguide.profile` setting separates local notebooks (default `local`). It is not authentication. A profile or world change retires the editor. Session data stays with the original owner until close. Anyone with the save can read the notes. Loading malformed or unsupported data never writes a replacement. No cloud sync, recipe solving or quest credit.
+
+## Add a recipe
+
+A publisher can extend another author’s lesson without changing its files. Add a declaration like this to `myport/switch.json` next to the other catalog sources. The target is the **page anchor**, not the selected frame. This example assumes the [harbor lesson](../examples/content/harbor/lesson.json) is present.
+
+```json
+[
+  {
+    "key": {"id":"myport:switch","kind":"build:recipe","version":1},
+    "target": {"id":"harbor:signal#test","kind":"guide:step","version":1},
+    "recipe": {
+      "name": "Wall switch",
+      "materials": [
+        {"item":{"id":"minecraft:redstone_lamp","kind":"minecraft:item","version":1},"name":"Redstone lamp","quantity":1},
+        {"item":{"id":"minecraft:lever","kind":"minecraft:item","version":1},"name":"Lever","quantity":1}
+      ]
+    }
+  }
+]
+```
+
+Use a unique key in your namespace and a nonempty name. Give each ingredient a distinct typed item reference, a name and a positive whole quantity. Omit `ready`: only the player can check a row. The payload defines a planning alternative, not a new Minecraft crafting recipe. The [existing importer](../tools/echo_index/main.blood) validates these declarations in the catalog pass; no recipe registry or second index is necessary.
 
 ## Add a page
 
@@ -51,7 +76,7 @@ The default catalog-only command skips the guide folder. Guide mode only reads d
 
 ## Embed without a game
 
-Add [echo](../packages/echo) and [echo_guide](../packages/guide) as Blood workspace members and declare both with empty capabilities. Use `Reader.new` with authored values or [`Reader.load`](../packages/guide/src/pack.blood) with a published catalog, the lesson index text, a bounded asset reader and a locale. Only the importer and client need access to files or game assets.
+Add only [echo](../packages/echo) to the Blood workspace and declare `Dep { name: "echo", caps: [] }`. Use `echo.Reader.new` with authored values, [`echo.Reader.from_pack`](../packages/echo/src/lesson_pack.blood) with both index texts and one bounded asset reader, or `echo.Reader.load` if you already have a published snapshot. The importer and client own file and asset access.
 
 ```blood
 namespace guest
@@ -60,13 +85,13 @@ test "a route author adds a text lesson without rendering or a game" {
     let pier = echo.Ref { id: "sailing:estuary#north", kind: "sailing:stop", version: 1 }
     let c = echo.Catalog.new()
     assert c.add(pier, .None).is_ok()
-    let edition = echo_guide.Edition {
+    let edition = echo.Edition {
         locale: "en_us", title: "North pier", summary: "Look for the green buoy.",
         keywords: ["harbor"], captions: Map.new<str, str>()
     }
-    let entry = echo_guide.Lesson { anchor: pier.clone(), editions: [move edition], frames: [] }
+    let entry = echo.Lesson { anchor: pier.clone(), editions: [move edition], frames: [] }
     let snapshot = echo.Catalog.publish(move c)
-    let .Ok(reader) = echo_guide.Reader.new(move snapshot, [move entry], "en_us") else {
+    let .Ok(reader) = echo.Reader.new(move snapshot, [move entry], "en_us") else {
         assert false
         return
     }
@@ -89,16 +114,16 @@ For a live test only, set `MARROW_SDK` to [the tested Marrow commit](https://git
 - A display or `xvfb-run` on headless Linux. The driver uses a disposable world, not the player’s saves.
 
 ```sh
-python3 scripts/verify_guide.py --channel nightly --planner --out dist/live-planner
+python3 scripts/verify_guide.py --channel nightly --world-save --extended --out dist/live-planner
 ```
 
 ## What the tests establish
 
-Use the [verified target and environment](../README.md#run-the-minecraft-proof). The stable source tag compiled and inspected the packs and validated the scenarios. Its `mc-driver` rejects the selected Minecraft release before launching it. The driver fix landed [after the release](https://github.com/MarrowMC/marrow/pull/133). Live tests on Linux ARM64 used development builds with input and lifecycle fixes, not the stable launcher. The default and planner builds verify their requested permissions against the compiled pack.
+The [stable development tools](../README.md#run-the-minecraft-proof) built and inspected the packs and validated the scenarios. The stable `mc-driver` rejects the selected game before launching it. The driver fix landed [after the release](https://github.com/MarrowMC/marrow/pull/133). Live tests on Linux ARM64 used the development commit above. Both storage modes check the compiled grants.
 
-- The [base run](../scripts/verify_guide.py) passed 138 checks, including language fallback, translated search, direct links, playback, closing and reopening. The extended run passed 88 checks, including pagination, competing pages, Back and the direct quest hint. The native agent captured the frames. Both runs checked for zero traps and quarantines.
-- The [planner scenario](../scripts/verify_guide.py) passed 116 checks across two launches on that development commit. It started in a fresh world, saved a note and two materials with one checked, exited Minecraft and verified the world save file. A second game process recovered the exact note, both quantities, the ready count and the paused step. It also tested confirmed removal. This is a clean restart test, not a crash-durability guarantee.
-- To check a missing publisher manually, build two packs with `--pack-only --planner` in separate directories. Add `--extended` to just one. In a disposable local world, use the extended pack to pin **Lamp wiring** and save a material. Load the same world with the other pack. The pin remains editable but cannot open the missing article. Check off the row, save and restore the extended pack. Verify the checkmark in Projects and open the article. The automatic planner scenario does not swap packs.
+- The [default guide run](../scripts/verify_guide.py) passed 193 checks, including translations, search, navigation, recipe selection from the keyboard, session retention and clearing on close.
+- The extended world-save run passed 162 checks across two game processes. It restored the Wire run recipe, ready marks, manual row, note and paused step. It also verified that discarding a recipe removal keeps the saved choice, and that unpinning requires confirmation. This was a clean restart, not a crash-durability test.
+- A separate three-launch test used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
 - The [SDK tests](../examples/fieldguide/input_tests.blood) cover simultaneous text and Enter, screen ownership, held inputs and narrow text. A separate desktop-input run checked G, Tab, typing `tide`, Enter and Escape. Unlike injected widget clicks, this exercise requires the host to translate SDL input and start native text entry on focus.
 - **Host limits:** pointer motion could still turn the camera behind the guide. The UI tree and search retained `Lámpara` and `señal`, but the captured glyphs for `á` and `ñ` showed as `?`. A passing text-node assertion does not verify rendered glyphs. The controls are in English; editions translate page content.
 - The shortcut is not a crosshair inspection. The demonstration draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).

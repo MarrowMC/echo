@@ -1,17 +1,17 @@
-namespace echo_guide
+namespace echo
 
 @derive(std.Json)
-priv struct Index {
+priv struct LessonIndex {
     format: u32
     sources: Vec<str>
 }
 
 /// Build the ordered sidecar for a pack of lesson assets. The catalog itself
 /// remains usable by consumers that know nothing about guides.
-pub fn index_json(sources: Vec<str>) -> str {
+pub fn lesson_index_json(sources: Vec<str>) -> str {
     let names = sources.clone()
     names.sort()
-    std.json.encode(Index { format: 1, sources: move names })
+    std.json.encode(LessonIndex { format: 1, sources: move names })
 }
 
 priv fn segment(name: str) -> bool {
@@ -33,13 +33,20 @@ priv fn publisher(name: str) -> Option<u64> {
     .Some(colon + 1)
 }
 
+/// Load the linked catalog and all localized pages in one operation. The
+/// same asset callback supplies both; no partially built reader escapes.
+pub fn Reader.from_pack(catalog: str, lessons: str, read: str -> Option<str>, locale: str) -> Result<Reader, GuideError> from { read } {
+    let draft = Catalog.load(catalog, read).map_err { move error => GuideError.Reference(move error) }?
+    Reader.load(Catalog.publish(move draft), lessons, read, locale)
+}
+
 /// Load a complete guide against an existing snapshot. Each publisher must
 /// own its page anchor; the anchor's target can belong to somebody else.
-pub fn Reader.load(move snapshot: echo.Snapshot, index: str, read: str -> Option<str>, locale: str) -> Result<Reader, GuideError> from { read } {
-    if index.len() > echo.ASSET_LIMIT { return .Err(.Reference(.TooLarge("guide index"))) }
-    let .Ok(spec) = try std.json.decode<Index>(index) else { return .Err(.Reference(.Malformed("guide index"))) }
+pub fn Reader.load(move snapshot: Snapshot, index: str, read: str -> Option<str>, locale: str) -> Result<Reader, GuideError> from { read } {
+    if index.len() > ASSET_LIMIT { return .Err(.Reference(.TooLarge("guide index"))) }
+    let .Ok(spec) = try std.json.decode<LessonIndex>(index) else { return .Err(.Reference(.Malformed("guide index"))) }
     if spec.format != 1 { return .Err(.Invalid { id: "guide index", reason: "unsupported format ${spec.format}" }) }
-    if spec.sources.len() > echo.SOURCE_LIMIT { return .Err(.Reference(.TooLarge("guide index"))) }
+    if spec.sources.len() > SOURCE_LIMIT { return .Err(.Reference(.TooLarge("guide index"))) }
     let seen = Set.new<str>()
     let lessons = Vec.new<Lesson>()
     for name in spec.sources {
@@ -48,7 +55,7 @@ pub fn Reader.load(move snapshot: echo.Snapshot, index: str, read: str -> Option
         }
         if !seen.insert(name.clone()) { return .Err(.Duplicate(name.clone())) }
         let .Some(raw) = read(name) else { return .Err(.Reference(.Unreadable(name.clone()))) }
-        if raw.len() > echo.ASSET_LIMIT { return .Err(.Reference(.TooLarge(name.clone()))) }
+        if raw.len() > ASSET_LIMIT { return .Err(.Reference(.TooLarge(name.clone()))) }
         let .Ok(lesson) = try std.json.decode<Lesson>(raw) else { return .Err(.Reference(.Malformed(name.clone()))) }
         if !lesson.anchor.id.starts_with(name[0..end]) {
             return .Err(.Reference(.WrongPublisher { asset: name.clone(), id: lesson.anchor.id.clone() }))

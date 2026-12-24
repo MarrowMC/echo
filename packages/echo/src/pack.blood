@@ -8,6 +8,21 @@ priv struct Index {
     format: u32
 }
 
+// Only the contribution key and target declare identity. Payloads cannot
+// supply a second, conflicting recipe ID or bypass publisher validation.
+@derive(std.Json)
+priv struct RecipeData {
+    name: str
+    materials: Vec<Material>
+}
+
+@derive(std.Json)
+priv struct Declaration {
+    key: Ref
+    target: Option<Ref>
+    recipe: Option<RecipeData> = .None
+}
+
 /// Bound the initial, in-memory catalog. Hosts must also cap reads before allocating.
 pub const ASSET_LIMIT: u64 = 65536
 
@@ -40,18 +55,23 @@ pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Iss
         if !qualified(name, false) { return .Err(.Invalid(name.clone())) }
         let .Some(raw) = read(name) else { return .Err(.Unreadable(name.clone())) }
         if raw.len() > ASSET_LIMIT { return .Err(.TooLarge(name.clone())) }
-        let .Ok(entries) = try std.json.decode<Vec<Contribution>>(raw) else {
+        let .Ok(entries) = try std.json.decode<Vec<Declaration>>(raw) else {
             return .Err(.Malformed(name.clone()))
         }
         let .Ok(colon) = try name.find(":") else { return .Err(.Invalid(name.clone())) }
         let prefix: str = name[0..colon + 1]
-        for i in 0..entries.len() {
-            let entry = entries[i]
+        let i = 0u64
+        for entry in move entries {
             if !entry.key.id.starts_with(prefix) {
                 return .Err(.WrongPublisher { asset: name.clone(), id: entry.key.id.clone() })
             }
-            c.add(entry.key, entry.target)?
-            c.origins.insert(entry.key.id.clone(), Origin { asset: name.clone(), index: i })
+            let id = entry.key.id.clone()
+            if entry.recipe is .Some(data) {
+                let .Some(anchor) = entry.target else { return .Err(.InvalidRecipe(move id)) }
+                register_recipe(mut c, anchor, Recipe { key: move entry.key, name: move data.name, materials: move data.materials })?
+            } else { c.add(entry.key, entry.target)? }
+            c.origins.insert(move id, Origin { asset: name.clone(), index: i })
+            i += 1
         }
     }
     .Ok(move c)

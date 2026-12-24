@@ -87,7 +87,50 @@ class Run:
         self.steps.extend(health())
 
 
-def projects(first: Run, again: Run) -> None:
+def choose_recipe(run: Run, extended: bool, *, keyboard: bool = False) -> str:
+    if keyboard:
+        run.key(296)  # F7
+    else:
+        run.click("recipes")
+    run.expect("Direct power", "Source: harbor:direct", "1 x Redstone block")
+    if keyboard:
+        run.key(262)  # Right
+    else:
+        run.click("next_recipe")
+    run.expect("Lever switch", "Source: harbor:lever", "1 x Lever")
+    if extended:
+        run.click("next_recipe")
+        run.expect("Wire run", "Source: keeper:wired", "4 x Redstone dust")
+    run.shot("recipes")
+    if keyboard:
+        run.key("Enter")
+    else:
+        run.click("use_recipe")
+    name = "Wire run" if extended else "Lever switch"
+    run.expect(f"Recipe: {name}", "1 x Redstone lamp")
+    return name
+
+
+def session_projects(run: Run, extended: bool) -> None:
+    # Both builds have the same screens. Only the default forgets on close.
+    run.click("back")
+    run.click("shortcut.1")
+    run.click("projects")
+    name = choose_recipe(run, extended, keyboard=True)
+    run.click("save")
+    run.expect("Kept until guide closes")
+    run.click("return")
+    run.click("back")
+    run.key(295)
+    run.expect(f"Recipe: {name}", "Kept until guide closes")
+    run.key("Escape")
+    run.key("G")
+    run.click("projects")
+    run.expect("Open a lesson and press F6 to pin it.")
+    run.click("return")
+
+
+def projects(first: Run, again: Run, extended: bool) -> None:
     empty = "Open a lesson and press F6 to pin it."
     note = "Keep the east pier lit"
     first.click("projects")
@@ -99,13 +142,16 @@ def projects(first: Run, again: Run) -> None:
     first.click("projects")
     first.expect("Harbor signal  /  power")
     first.text("note", note)
-    first.text("material", "Redstone lamp")
+    first.text("material", "Oak plank")
     first.text("quantity", "2")
     first.click("add")
-    first.text("material", "Redstone block")
-    first.click("add")
     first.click("check.0")
-    first.expect("1 / 2 ready")
+    first.expect("1 / 1 ready")
+    name = choose_recipe(first, extended)
+    total = 4 if extended else 3
+    first.expect(f"1 / {total} ready")
+    first.click("check.0")
+    first.expect(f"2 / {total} ready")
     first.click("save")
     first.expect("Queued for world save")
     first.shot("saved")
@@ -114,24 +160,32 @@ def projects(first: Run, again: Run) -> None:
     again.key(295)  # F6
     again.expect(
         "Harbor signal  /  power",
-        "1 / 2 ready",
-        "2 x Redstone lamp",
-        "1 x Redstone block",
+        f"Recipe: {name}",
+        f"2 / {total} ready",
+        "1 x Redstone lamp",
     )
     again.steps.append(
         {**text_node(note), "role": "Input", "id": "mod:fieldguide/note"}
     )
     again.shot("restored")
-    # The total alone would pass with the two checkmarks swapped.
     again.click("check.0")
-    again.expect("0 / 2 ready")
+    again.expect(f"1 / {total} ready")
     again.click("check.0")
-    again.expect("1 / 2 ready")
+    again.expect(f"2 / {total} ready")
+    again.click("recipes")
+    again.expect(name, "Source: keeper:wired" if extended else "Source: harbor:lever")
+    again.click("cancel_recipe")
     again.click("resume")
     again.expect("harbor:signal#test", "Step 2 / 3", "Play")
     again.shot("resumed")
     again.click("back")
     again.click("projects")
+    again.click("recipes")
+    again.click("remove_recipe")
+    again.expect("1 / 1 ready", "2 x Oak plank")
+    again.click("return")  # Discard the draft, not the original recipe.
+    again.click("projects")
+    again.expect(f"Recipe: {name}")
     again.click("unpin")
     again.expect("Unpin again to delete this project.")
     again.click("unpin")
@@ -237,20 +291,20 @@ def lessons(r: Run) -> None:
     r.expect("voyage:channel#jetty")
 
 
-def scenario(extended: bool, planner: bool, mc: str) -> dict:
+def scenario(extended: bool, persistent: bool, mc: str) -> dict:
     first = Run()
     game = {
         "version": 1,
-        "id": "echo_projects" if planner else "echo_guide",
+        "id": "echo_projects" if persistent else "echo_fieldguide",
         "mc_versions": [mc],
         "timeout_ms": 90000,
         "world": {"name": "guide", "preset": "superflat"},
         "steps": first.steps,
         "assertions": health(),
     }
-    if planner:
+    if persistent:
         again = Run()
-        projects(first, again)
+        projects(first, again, extended)
         game["relaunch"] = {
             "reuse_game_dir": True,
             "expected_msav_files": ["saves/guide/data/marrow/fieldguide.msav"],
@@ -262,6 +316,7 @@ def scenario(extended: bool, planner: bool, mc: str) -> dict:
             related(first)
         else:
             lessons(first)
+        session_projects(first, extended)
         first.key("Escape")
         first.shot("closed")
         first.steps.append(
@@ -270,21 +325,29 @@ def scenario(extended: bool, planner: bool, mc: str) -> dict:
     return game
 
 
+def stage_guide(mods: Path, persistent: bool) -> Path:
+    """One source tree. Only the host hook signature and its capability grant differ."""
+    copy_sources(ROOT / "packages/echo", mods / "echo")
+    client = copy_sources(ROOT / "examples/fieldguide", mods / "fieldguide")
+    if persistent:
+        for name, before, after in (
+            ("package.blood", "world_entry.blood", "session_entry.blood"),
+            ("marrow.blood", ".Hud, .Input]", ".Hud, .Input, .WorldWrite]"),
+        ):
+            path = client / name
+            text = path.read_text(encoding="utf-8")
+            if text.count(before) != 1:
+                raise ValueError(f"Unexpected storage binding in {name}")
+            path.write_text(text.replace(before, after), encoding="utf-8")
+    return client
+
+
 def verify(
-    runtime: Runtime, work: Path, mode: str, extended: bool, planner: bool
+    runtime: Runtime, work: Path, mode: str, extended: bool, persistent: bool
 ) -> None:
     work.mkdir(parents=True, exist_ok=False)
-    mods = work / "mods"
-    libraries = ["echo", "guide"]
-    client = copy_sources(ROOT / "examples/fieldguide", mods / "fieldguide")
-    if planner:
-        # Only this profile replaces the entry point and grants world saves.
-        libraries.append("plan")
-        copy_sources(ROOT / "examples/planner", client, overlay=True)
-    for library in libraries:
-        mod_id = "echo" if library == "echo" else f"echo_{library}"
-        copy_sources(ROOT / "packages" / library, mods / mod_id)
-    check_consumer(runtime, client, *libraries)
+    client = stage_guide(work / "mods", persistent)
+    check_consumer(runtime, client)
     content = ROOT / "examples/content"
     if extended:
         content = copy_sources(content, work / "content")
@@ -294,6 +357,8 @@ def verify(
     subprocess.run(
         [
             "blood",
+            "--db",
+            work / ".blood/indexer",
             "run",
             "echo_index.main",
             "--",
@@ -313,11 +378,11 @@ def verify(
         stage_index(content, client / "assets", "fieldguide", name, manifest)
         expected_assets += len(manifest["sources"])
     caps = {"Input", "Hud", "Assets"}
-    if planner:
+    if persistent:
         caps.add("WorldWrite")
     pack = fuse(runtime, work, "guide", expected_assets, grants={"fieldguide": caps})
     if mode != "pack":
-        path = prepare(runtime, work, scenario(extended, planner, runtime.mc))
+        path = prepare(runtime, work, scenario(extended, persistent, runtime.mc))
         if mode == "live":
             drive(runtime, work, pack, path)
 
@@ -329,12 +394,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--extended",
         action="store_true",
-        help="include a second author with two more articles",
+        help="include a second author with two articles and an alternative recipe",
     )
     parser.add_argument(
+        "--world-save",
         "--planner",
+        dest="persistent",
         action="store_true",
-        help="enable the local world notebook and verify a full game restart",
+        help="persist projects in a local world and verify a full game restart",
     )
     with arguments(parser) as (args, runtime):
         verify(
@@ -342,5 +409,5 @@ if __name__ == "__main__":
             args.out.resolve(),
             args.mode,
             args.extended,
-            args.planner,
+            args.persistent,
         )

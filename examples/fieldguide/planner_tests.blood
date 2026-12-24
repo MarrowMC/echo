@@ -28,20 +28,20 @@ test "switching world or profile cannot write an old editor into a new notebook"
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
     bind_world(sim, "coast")
-    let pin = echo_plan.Plan {
+    let pin = echo.Plan {
         anchor: echo.Ref { id: "boat:stop", kind: "boat:trip", version: 1 },
-        note: "North landing", materials: [echo_plan.Material { name: "Planks", quantity: 8 }]
+        note: "North landing", materials: [echo.Material { name: "Planks", quantity: 8 }]
     }
     provide { marrow.SimHost(sim) } {
         let .Ok(journal) = load_plans() else { assert false; return }
         bind_world(sim, "other")
-        assert save_plan(mut journal, pin) is .Err("World or profile changed")
+        assert save_plan(write_world, mut journal, pin) is .Err("World or profile changed")
         bind_world(sim, "coast")
-        assert save_plan(mut journal, pin).is_ok()
+        assert save_plan(write_world, mut journal, pin).is_ok()
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
             st.config.insert("fieldguide.profile", "guest")
         })
-        assert forget_plan(mut journal, pin.anchor) is .Err("World or profile changed")
+        assert forget_plan(write_world, mut journal, pin.anchor) is .Err("World or profile changed")
         let .Ok(guest) = load_plans() else { assert false; return }
         assert guest.book.entries().is_empty() && guest.key != journal.key
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -49,7 +49,7 @@ test "switching world or profile cannot write an old editor into a new notebook"
         })
         let .Ok(again) = load_plans() else { assert false; return }
         assert again.book.entries().len() == 1 && again.book.entries()[0] == pin
-        assert forget_plan(mut again, pin.anchor).is_ok()
+        assert forget_plan(write_world, mut again, pin.anchor).is_ok()
         assert load_plans() is .Ok(clean) && clean.book.entries().is_empty()
     }
 }
@@ -61,24 +61,24 @@ test "a saved draft reopens in a new editor; cancelling leaves the previous note
     let desk = reading_fixture()?
     assert desk.reader.enter(1)
     provide { marrow.SimHost(sim) } {
-        let .Ok(editor) = open_editor(desk.reader) else { assert false; return }
+        let .Ok(editor) = open_editor(load_plans, desk.reader) else { assert false; return }
         assert editor.draft.anchor.id == "demo:signal"
         editor.draft.note = "Beside the pier"
         editor.item = "Oak slab"
         editor.count = "3"
-        assert change(mut editor, mut desk.reader, .Add) is .Stay
-        assert change(mut editor, mut desk.reader, .Toggle(0)) is .Stay
-        assert change(mut editor, mut desk.reader, .Save) is .Stay
-        assert change(mut editor, mut desk.reader, .Back) is .Guide
+        assert change(write_world, mut editor, mut desk.reader, .Add) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Toggle(0)) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Save) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Back) is .Guide
         assert desk.reader.back()
-        let .Ok(fresh) = open_editor(desk.reader) else { assert false; return }
+        let .Ok(fresh) = open_editor(load_plans, desk.reader) else { assert false; return }
         assert fresh.draft.note == "Beside the pier" && fresh.draft.materials.len() == 1
-        assert fresh.draft.materials[0] == echo_plan.Material { name: "Oak slab", quantity: 3, ready: true }
+        assert fresh.draft.materials[0] == echo.Material { name: "Oak slab", quantity: 3, ready: true }
         fresh.draft.note = "different"
-        assert change(mut fresh, mut desk.reader, .Back) is .Guide
-        let .Ok(again) = open_editor(desk.reader) else { assert false; return }
+        assert change(write_world, mut fresh, mut desk.reader, .Back) is .Guide
+        let .Ok(again) = open_editor(load_plans, desk.reader) else { assert false; return }
         assert again.draft.note == "Beside the pier"
-        assert change(mut again, mut desk.reader, .Resume) is .Guide
+        assert change(write_world, mut again, mut desk.reader, .Resume) is .Guide
         assert desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
     }
 }
@@ -93,7 +93,7 @@ test "switching to projects suspends key handling and saves the last frame of in
     marrow.sim_tap_key(sim, marrow.KEY_F6)
     provide { marrow.SimHost(sim) } {
         handle_keys(mut app)
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         assert app.view is .Editing(_)
     }
     marrow.sim_advance_frame(sim)
@@ -105,7 +105,7 @@ test "switching to projects suspends key handling and saves the last frame of in
     marrow.sim_tap_key(sim, marrow.KEY_F8)
     provide { marrow.SimHost(sim) } {
         handle_keys(mut app)
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         let .Ok(saved) = load_plans() else { assert false; return }
         assert saved.book.entries().len() == 1
         let draft = saved.book.entries()[0]
@@ -125,12 +125,12 @@ test "a profile switch between input and rendering retires the old editor before
     assert desk.reader.enter(0)
     let app = App { desk: move desk, view: .Opening }
     provide { marrow.SimHost(sim) } {
-        assert planner_frame(mut app) && app.view is .Editing(_)
+        assert world_frame(mut app) && app.view is .Editing(_)
         handle_keys(mut app)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
             st.config.insert("fieldguide.profile", "guest")
         })
-        assert planner_frame(mut app) && app.view is .Reading
+        assert world_frame(mut app) && app.view is .Reading
     }
 }
 
@@ -142,14 +142,14 @@ test "a command from a hidden editor cannot fire on a later frame after resize" 
     assert desk.reader.enter(0)
     let app = App { desk: move desk, view: .Opening }
     provide { marrow.SimHost(sim) } {
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 210 })
         marrow.sim_tap_key(sim, marrow.KEY_F6)
         handle_keys(mut app)
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         marrow.sim_advance_frame(sim)
         bind_world(sim, "coast")
-        assert planner_frame(mut app) && app.view is .Editing(_)
+        assert world_frame(mut app) && app.view is .Editing(_)
     }
 }
 
@@ -158,24 +158,24 @@ test "an unavailable pin stays editable without redirecting or consuming its his
     defer marrow.sim_close(move sim)
     bind_world(sim, "coast")
     let desk = reading_fixture()?
-    let old = echo_plan.Plan {
+    let old = echo.Plan {
         anchor: echo.Ref { id: "demo:map", kind: "demo:text", version: 2 },
         note: "Keep until the add-on returns"
     }
     provide { marrow.SimHost(sim) } {
         let .Ok(journal) = load_plans() else { assert false; return }
-        assert save_plan(mut journal, old).is_ok()
-        let .Ok(editor) = open_editor(desk.reader) else { assert false; return }
-        assert change(mut editor, mut desk.reader, .Resume) is .Stay
+        assert save_plan(write_world, mut journal, old).is_ok()
+        let .Ok(editor) = open_editor(load_plans, desk.reader) else { assert false; return }
+        assert change(write_world, mut editor, mut desk.reader, .Resume) is .Stay
         assert editor.feedback is .Error("Step unavailable. Pin kept.")
         assert !desk.reader.can_back() && desk.reader.current().is_none()
         editor.item = "Blocks"
         editor.count = "0"
-        assert change(mut editor, mut desk.reader, .Save) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Save) is .Stay
         assert editor.feedback is .Error("Enter an item and a positive quantity.")
         assert load_plans() is .Ok(intact) && intact.book.entries()[0] == old
         editor.count = "12"
-        assert change(mut editor, mut desk.reader, .Save) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Save) is .Stay
         assert load_plans() is .Ok(updated) && updated.book.entries()[0].materials[0].quantity == 12
     }
 }
@@ -188,11 +188,11 @@ test "a narrow notebook can page through materials without covering row labels o
     assert desk.reader.enter(0)
     let r = marrow.rect(6.0f32, 5.0f32, 280.0f32, 218.0f32)
     provide { marrow.SimHost(sim) } {
-        let .Ok(e) = open_editor(desk.reader) else { assert false; return }
+        let .Ok(e) = open_editor(load_plans, desk.reader) else { assert false; return }
         for i in 0..5 {
             e.item = "Oak planks"
             e.count = "${i + 1}"
-            assert change(mut e, mut desk.reader, .Add) is .Stay
+            assert change(write_world, mut e, mut desk.reader, .Add) is .Stay
         }
         e.first = 2
         marrow.sim_click(sim, "rows_down")
@@ -207,7 +207,7 @@ test "a narrow notebook can page through materials without covering row labels o
             visible
         })
         assert controls == 2
-        assert change(mut e, mut desk.reader, .Remove(2)) is .Stay && e.draft.materials[2].quantity == 4
+        assert change(write_world, mut e, mut desk.reader, .Remove(2)) is .Stay && e.draft.materials[2].quantity == 4
     }
 }
 
@@ -219,20 +219,20 @@ test "switching pins protects drafts and cancels any unpin confirmation" {
     provide { marrow.SimHost(sim) } {
         let .Ok(journal) = load_plans() else { assert false; return }
         for id in ["demo:map", "demo:signal"] {
-            let pin = echo_plan.Plan { anchor: echo.Ref { id: id.clone(), kind: "demo:text", version: 1 } }
-            assert save_plan(mut journal, pin).is_ok()
+            let pin = echo.Plan { anchor: echo.Ref { id: id.clone(), kind: "demo:text", version: 1 } }
+            assert save_plan(write_world, mut journal, pin).is_ok()
         }
-        let .Ok(editor) = open_editor(desk.reader) else { assert false; return }
+        let .Ok(editor) = open_editor(load_plans, desk.reader) else { assert false; return }
         editor.draft.note = "Work in progress"
-        assert change(mut editor, mut desk.reader, .Select(1)) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Select(1)) is .Stay
         assert editor.draft.anchor.id == "demo:map" && editor.draft.note == "Work in progress"
-        assert change(mut editor, mut desk.reader, .Save) is .Stay
-        assert change(mut editor, mut desk.reader, .Forget) is .Stay
-        assert change(mut editor, mut desk.reader, .Select(1)) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Save) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Forget) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Select(1)) is .Stay
         assert editor.draft.anchor.id == "demo:signal"
-        assert change(mut editor, mut desk.reader, .Forget) is .Stay
+        assert change(write_world, mut editor, mut desk.reader, .Forget) is .Stay
         assert editor.journal.book.entries().len() == 2
-        assert change(mut editor, mut desk.reader, .Forget) is .Guide
+        assert change(write_world, mut editor, mut desk.reader, .Forget) is .Guide
         assert load_plans() is .Ok(after) && after.book.entries().len() == 1 && after.book.entries()[0].note == "Work in progress"
     }
 }
@@ -245,7 +245,7 @@ test "save stays with the visible editor across multiple ticks before one draw" 
     assert desk.reader.enter(0)
     let app = App { desk: move desk, view: .Opening }
     provide { marrow.SimHost(sim) } {
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         marrow.sim_advance_frame(sim)
         marrow.sim_tap_key(sim, marrow.KEY_F8)
         handle_keys(mut app)
@@ -255,7 +255,7 @@ test "save stays with the visible editor across multiple ticks before one draw" 
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
             st.input_values.insert("note", "West stairs")
         })
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         let .Ok(after) = load_plans() else { assert false; return }
         assert after.book.entries().len() == 1 && after.book.entries()[0].note == "West stairs"
     }
@@ -274,7 +274,7 @@ test "a tap before the first editor frame cannot save into a new profile" {
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
             st.config.insert("fieldguide.profile", "guest")
         })
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         let .Ok(guest) = load_plans() else { assert false; return }
         assert guest.book.entries().is_empty()
     }
@@ -289,12 +289,12 @@ test "an editor that has never fit on screen cannot accept save" {
     let app = App { desk: move desk, view: .Opening }
     provide { marrow.SimHost(sim) } {
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 210 })
-        assert planner_frame(mut app)
+        assert world_frame(mut app)
         marrow.sim_advance_frame(sim)
         marrow.sim_tap_key(sim, marrow.KEY_F8)
         handle_keys(mut app)
         bind_world(sim, "pier")
-        assert planner_frame(mut app) && app.view is .Editing(_)
+        assert world_frame(mut app) && app.view is .Editing(_)
         assert load_plans() is .Ok(book) && book.book.entries().is_empty()
     }
 }

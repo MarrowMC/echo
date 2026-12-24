@@ -1,0 +1,70 @@
+namespace echo
+
+priv fn build_ref(id: str) -> Ref {
+    Ref { id: id.clone(), kind: "test:build", version: 1 }
+}
+
+priv const LEVER: str = """
+[{"key":{"id":"yard:lever","kind":"plans:assembly","version":1},
+  "target":{"id":"port:pier","kind":"test:build","version":1},
+  "recipe":{"name":"Switch","materials":[
+    {"name":"Lever","quantity":1,"item":{"id":"minecraft:lever","kind":"minecraft:item","version":1}}
+  ]}}]
+"""
+
+priv fn pier_pack(raw: str) -> Result<Catalog, Issue> {
+    let index = index_json([build_ref("port:pier")], ["yard:switch.json"])
+    Catalog.load(index, { _ => .Some(raw.clone()) })
+}
+
+test "recipe declarations use the same typed links and publisher checks as other contributions" {
+    let .Ok(catalog) = pier_pack(LEVER) else { assert false; return }
+    let snapshot = Catalog.publish(move catalog)
+    let pier = build_ref("port:pier")
+    let .Ok(recipes) = snapshot.recipes(pier) else { assert false; return }
+    assert recipes.len() == 1 && recipes[0].name == "Switch"
+    assert recipes[0].materials[0].item is .Some(item) && item.id == "minecraft:lever"
+    let .Ok(links) = snapshot.discover_view(pier) else { assert false; return }
+    assert links.len() == 1 && links[0] == recipes[0].key
+    assert snapshot.recipes(links[0]) is .Ok(empty) && empty.is_empty()
+    assert snapshot.recipes(Ref { version: 2, ..pier.clone() }) is .Err(.Incompatible { .. })
+    assert pier_pack(LEVER.replace("yard:lever", "other:lever")) is .Err(.WrongPublisher { .. })
+    assert pier_pack(LEVER.replace("\"quantity\":1", "\"quantity\":0")) is .Err(.InvalidRecipe(_))
+    assert pier_pack(LEVER.replace("minecraft:lever", "bad")) is .Err(.InvalidRecipe(_))
+    assert pier_pack(LEVER.replace("\"quantity\":1", "\"quantity\":1,\"ready\":true")) is .Err(.InvalidRecipe(_))
+}
+
+test "a legacy project upgrades only on an explicit recipe save and never falls back on decode errors" {
+    let legacy = """
+    {"format":1,"owner":"local","entries":[{"anchor":{"id":"port:pier","kind":"test:build","version":1},"step":"power","note":"Keep","materials":[{"name":"Stone","quantity":3,"ready":true}]}]}
+    """
+    let .Ok(book) = Projects.open("local", .Some(legacy)) else { assert false; return }
+    let plan = book.entries()[0].clone()
+    assert plan.recipe.is_none() && plan.materials[0].ready
+    assert book.put(plan, { _ => assert false; false }).is_ok()
+    let .Ok(catalog) = pier_pack(LEVER) else { assert false; return }
+    let snapshot = Catalog.publish(move catalog)
+    let .Ok(options) = snapshot.recipes(plan.anchor) else { assert false; return }
+    assert plan.choose(snapshot, options[0].key).is_ok()
+    let saved = ""
+    assert book.put(plan, { bytes => saved = bytes.clone(); true }).is_ok()
+    assert saved.contains("\"format\":2")
+    let .Ok(reopened) = Projects.open("local", .Some(saved.clone())) else { assert false; return }
+    assert reopened.entries()[0] == plan
+    assert Projects.open("local", .Some(saved.replace("minecraft:lever", "bad"))) is .Err(.InvalidRecipe)
+    assert Projects.open("local", .Some(saved.replace("\"recipe\":{", "\"recipe\":false,\"other\":{"))) is .Err(.Malformed)
+    assert Projects.open("local", .Some(saved.replace("\"format\":2", "\"format\":1"))) is .Err(.Unsupported)
+}
+
+test "typed personal materials are protected from schema one writers too" {
+    let plan = Plan { anchor: build_ref("pier:station"), materials: [
+        Material { name: "Plank", quantity: 1, item: .Some(build_ref("port:plank")) },
+    ] }
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let saved = ""
+    assert book.put(plan, { bytes => saved = bytes.clone(); true }).is_ok()
+    assert saved.contains("\"format\":2")
+    assert Projects.open("owner", .Some(saved.replace("\"format\":2", "\"format\":1"))) is .Err(.Unsupported)
+    let .Ok(restored) = Projects.open("owner", .Some(saved)) else { assert false; return }
+    assert restored.entries()[0] == plan
+}

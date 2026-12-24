@@ -10,5 +10,27 @@
   {
     "key": {"id":"harbor:signal#test","kind":"guide:step","version":1},
     "target": {"id":"harbor:signal","kind":"guide:lesson","version":1}
+  },
+  {
+    "key": {"id":"harbor:direct","kind":"build:recipe","version":1},
+    "target": {"id":"harbor:signal#test","kind":"guide:step","version":1},
+    "recipe": {
+      "name": "Direct power",
+      "materials": [
+        {"item":{"id":"minecraft:redstone_lamp","kind":"minecraft:item","version":1},"name":"Redstone lamp","quantity":1},
+        {"item":{"id":"minecraft:redstone_block","kind":"minecraft:item","version":1},"name":"Redstone block","quantity":1}
+      ]
+    }
+  },
+  {
+    "key": {"id":"harbor:lever","kind":"build:recipe","version":1},
+    "target": {"id":"harbor:signal#test","kind":"guide:step","version":1},
+    "recipe": {
+      "name": "Lever switch",
+      "materials": [
+        {"item":{"id":"minecraft:redstone_lamp","kind":"minecraft:item","version":1},"name":"Redstone lamp","quantity":1},
+        {"item":{"id":"minecraft:lever","kind":"minecraft:item","version":1},"name":"Lever","quantity":1}
+      ]
+    }
   }
 ]

@@ -1,6 +1,0 @@
-Package {
-    name: "echo_guide"
-    caps: []
-    src: "src"
-    deps: [Dep { name: "echo", caps: [] }]
-}

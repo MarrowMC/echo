@@ -43,7 +43,7 @@ test "guide discovery is optional and rejects invalid additions before writing e
         let .Ok(basic) = assemble("subjects.json", "content") else { assert false; return }
         let .Ok(extended) = assemble("subjects.json", "content", true) else { assert false; return }
         assert basic.guide.is_none() && basic.index == extended.index
-        assert extended.guide == .Some(echo_guide.index_json(["skiff:guide/arrival.json"]))
+        assert extended.guide == .Some(echo.lesson_index_json(["skiff:guide/arrival.json"]))
         std.sys.Fs.write_atomic(name, page.replace("skiff:home", "foreign:home"))?
         assert assemble("subjects.json", "content", true) is .Err(problem) && problem.contains("skiff:guide/arrival.json cannot publish foreign:home")
         std.sys.Fs.write_atomic(name, page.replace("Head north", ""))?
@@ -67,6 +67,6 @@ test "preflight protects authored JSON before either output can change" {
         assert read_file("content/pier/page.json") is .Ok("[]")
         assert read_file("index.json") is .Ok("keep")
         assert build_indexes(["subjects.json", "content", "content-index.json", "--guide", "guide.json"]).is_ok()
-        assert read_file("guide.json") is .Ok(doc) && doc == echo_guide.index_json([])
+        assert read_file("guide.json") is .Ok(doc) && doc == echo.lesson_index_json([])
     }
 }

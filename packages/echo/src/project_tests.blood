@@ -1,7 +1,7 @@
-namespace echo_plan
+namespace echo
 
-priv fn dock(version: u32) -> echo.Ref {
-    echo.Ref { id: "skiff:landing#west", kind: "skiff:route", version }
+priv fn dock(version: u32) -> Ref {
+    Ref { id: "skiff:landing#west", kind: "skiff:route", version }
 }
 
 priv fn project() -> Plan {
@@ -29,7 +29,7 @@ test "a malformed, future or foreign document is never a new book" {
     let saved = ""
     assert book.put(project(), { bytes => saved = bytes.clone(); true }).is_ok()
     assert Projects.open("guest", .Some(saved.clone())) is .Err(.WrongOwner)
-    assert Projects.open("owner", .Some(saved.replace("\"format\":1", "\"format\":2"))) is .Err(.Unsupported)
+    assert Projects.open("owner", .Some(saved.replace("\"format\":1", "\"format\":3"))) is .Err(.Unsupported)
     assert Projects.open("owner", .Some("")) is .Err(.Malformed)
     assert Projects.open("owner", .Some(saved.replace("skiff:route", "unqualified"))) is .Err(.InvalidTarget)
     assert Projects.open("owner", .Some(saved.replace("\"quantity\":12", "\"quantity\":0"))) is .Err(.InvalidMaterial)

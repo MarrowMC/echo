@@ -1,16 +1,12 @@
 # Echo
 
-**Echo 0.2.0 preview** · Minecraft 26.4.1 · Marrow 0.3.3 · Blood 0.0.22 · JDK 25
+**Echo 0.3.0 preview** · Minecraft 26.4.1 · Marrow 0.3.3 · Blood 0.0.22 · JDK 25
 
 Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack author can link an article to a block, attach a hint to a named lesson step, or add a second explanation without changing the original mod.
 
-| Package | What it provides | Depends on |
-| --- | --- | --- |
-| [`echo`](packages/echo) | Typed links, catalog replacement, observations and local rules | Blood only |
-| [`echo_guide`](packages/guide) | Localized search, navigation and captioned playback | `echo` |
-| [`echo_plan`](packages/plan) | Pinned steps, notes and material checklists | `echo` |
+**One library, one dependency:** add [`echo`](packages/echo) with `Dep { name: "echo", caps: [] }`. A catalog connects typed subjects, articles, lesson steps and recipe choices. The same reader turns a lesson into a project and returns to its named step. Use just the catalog or rules if your mod has no book. The library needs no Minecraft installation, world permissions or renderer.
 
-All three libraries run without Minecraft. The [field guide](examples/fieldguide) and its [optional planner](examples/planner) use the same APIs available to other mods. This is a preview, not a stable SDK or a server-authoritative quest system.
+The [field guide](examples/fieldguide) is one example app built on that API. It supplies the game controls and storage, not a second set of planning rules. [Migrating a 0.2.x consumer](docs/library.md#upgrading-from-02x) requires a source change. This is a preview, not a stable SDK or a server-authoritative quest system.
 
 [Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
@@ -36,12 +32,14 @@ Use the [pinned SDK](#run-the-minecraft-proof) and a fresh output directory for 
 ```sh
 python3 scripts/verify_guide.py --pack-only --out dist/guide-test
 python3 scripts/verify_guide.py --extended --pack-only --out dist/guide-extended
-python3 scripts/verify_guide.py --planner --prepare --out dist/guide-planner
+python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner
 ```
 
 **Host status:** the stable tag builds the packs, but its test driver rejects the current Minecraft version. [Live checks](docs/field-guide.md#what-the-tests-establish) used a separate development host with input and lifecycle fixes. With a compatible host, press **G** alone in a world. Open **Redstone lamp** to step through a diagram. With the [Keeper add-on](tests/addons/keeper), that link offers two pages while **Quest hint** still opens the original step. Use **Tab** to search or **Esc** to close.
 
-**Local projects are opt-in.** In the planner build, press **F6** on a page, enter a note or materials and press **F8**. From the library, **F6** opens the first pin. Use the header arrows to select a project, then **F9** to resume its exact step. The pinned SDK bundles saves with `WorldWrite`. The default pack never requests it. See [storage and controls](docs/field-guide.md#local-projects) before enabling it.
+**Try the whole flow:** open **Quest hint**, advance a step, then press **F6** to pin it. Press **F7** for recipes, compare the ingredients and choose **Use recipe**. Add a note or personal materials, check rows, and press **F8** to save. **F9** returns to the exact step. The [Keeper add-on](tests/addons/keeper/notes.json) contributes another recipe without editing the original lesson.
+
+The default notebook lasts until you close the guide. For [local world saves](docs/field-guide.md#local-projects), build with `--world-save`. The pinned SDK bundles that service with `WorldWrite`, so the default pack never requests it.
 
 These are authored diagrams, not world reads. The [keyboard controls](docs/field-guide.md#controls) avoid a host issue where the camera follows pointer movement. Some accented glyphs display as question marks.
 

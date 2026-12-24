@@ -1,8 +1,5 @@
 Package {
     name: "benchmarks"
     caps: []
-    deps: [
-        Dep { name: "echo", caps: [] },
-        Dep { name: "echo_guide", caps: [] },
-    ]
+    deps: [Dep { name: "echo", caps: [] }]
 }

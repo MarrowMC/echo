@@ -1,0 +1,54 @@
+namespace reader
+
+// The consumer has a single dependency and no Marrow service grants.
+priv fn marker_ref(id: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: "map:point", version: 1 }
+}
+
+priv const WOODEN_PIER: str = """
+[{"key":{"id":"yard:deck","kind":"yard:recipe","version":1},
+  "target":{"id":"port:jetty","kind":"map:point","version":1},
+  "recipe":{"name":"Timber pier","materials":[
+    {"item":{"id":"yard:plank","kind":"yard:item","version":1},"name":"Plank","quantity":6}
+  ]}}]
+"""
+
+priv fn load_port(include_yard: bool) -> Result<echo.Reader, echo.GuideError> {
+    let anchor = marker_ref("port:jetty")
+    let sources: Vec<str> = if include_yard { ["yard:deck.json"] } else { [] }
+    let catalog = echo.index_json([anchor.clone()], sources)
+    let pages = echo.lesson_index_json(["port:guide/jetty.json"])
+    let chapter = echo.Lesson { anchor, frames: [], editions: [
+        echo.Edition { locale: "en_us", title: "Pier", summary: "Choose a build", keywords: [], captions: Map.new<str, str>() },
+    ] }
+    echo.Reader.from_pack(catalog, pages, { name =>
+        match name {
+            "port:guide/jetty.json" => .Some(std.json.encode(chapter)),
+            "yard:deck.json" => .Some(WOODEN_PIER),
+            _ => .None,
+        }
+    }, "en_us")
+}
+
+test "one Echo dependency follows a subject, saves the plan and returns to its page" {
+    let .Ok(reader) = load_port(true) else { assert false; return }
+    let .Ok(book) = echo.Projects.open("captain", .None) else { assert false; return }
+    assert reader.draft(book).is_none()
+    let chosen = echo.Ref { id: "yard:deck", kind: "yard:recipe", version: 1 }
+    assert reader.follow(chosen) is .Ok(.Opened)
+    let .Some(plan) = reader.draft(book) else { assert false; return }
+    assert plan.anchor == marker_ref("port:jetty")
+    assert plan.choose(reader.snapshot(), chosen).is_ok() && plan.toggle(0)
+    plan.note = "West pier"
+    let saved = ""
+    assert book.put(plan, { bytes => saved = bytes.clone(); true }).is_ok()
+    let .Ok(again) = echo.Projects.open("captain", .Some(saved)) else { assert false; return }
+    let .Ok(next) = load_port(false) else { assert false; return }
+    assert next.resume(again.entries()[0])
+    assert next.current() is .Some(page) && page.title == "Pier"
+    let .Some(draft) = next.draft(again) else { assert false; return }
+    assert draft.note == "West pier" && draft.recipe_status(next.snapshot()) is .Unavailable
+    assert draft.row(0) is .Some(row) && row.ready && row.quantity == 6
+    assert draft.recipe_status(reader.snapshot()) is .Available
+    assert next.back() && !next.can_back()
+}

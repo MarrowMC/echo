@@ -4,7 +4,7 @@
 
 [Implementation roadmap](ROADMAP.md) · [First proof](ROADMAP.md#0-prove-the-integration-boundary) · [Marrow evidence](#marrow-evidence)
 
-Echo is a Blood library and companion mod for Marrow. A developer should be able to build a research system, an interactive manual or an entirely new experience without adopting Echo’s guidebook. The field guide and local project notebook use the public libraries as clients. Quest and authoring tools should use them the same way.
+Echo is one Blood library for Marrow. A mod can use its catalog, rules, reading and planning APIs independently or together. The field guide is a consumer of that same public package. It owns rendering, key bindings and the choice of storage, not a private version of the data model.
 
 **The architectural bet:** give people a way to publish something *about* another creation without having to edit it. Give that contribution its own identity so someone else can build on it in turn. Keep the description, the source of live facts and the way those facts are presented independent.
 
@@ -44,26 +44,28 @@ Now remove the lamp from the design entirely. A sailing developer publishes a ro
 | EBI (Enough Bloody Items) | Item, recipe and usage discovery and recipe UI | Optional integration for deep links and recipe selection. Do not build a competing browser or require EBI to read a guide. |
 | Echo | Public composition rules, authoring and optional experiences | Keep all Echo-specific rules here. Never require another project to recognize a particular Echo feature. |
 
-### Proposed package boundaries
+### Responsibilities inside one project
 
-These are responsibilities, not a demand for seven repositories, seven mods or seven separate releases. Start with the smallest buildable separation that enforces them.
+The shipping boundary is [one capability-free package](packages/echo). Source files separate responsibilities without making downstream mods install, version or connect them. The diagram shows today’s data flow. The table also includes future host and authoring responsibilities.
 
 ```mermaid
 flowchart TD
-    Authors["Pack authors and Echo Studio"] --> Build["Validate and compile content"]
-    Build --> Catalog["Versioned content catalog"]
-    Catalog --> Runtime["Echo runtime mod"]
-    Host["Marrow services"] --> Runtime
-    Providers["Opt-in live providers"] -.-> Runtime
-    Runtime --> Public["Public queries, observations and actions"]
-    Public --> First["Guide, scenes, quests and plans"]
-    Public --> Other["Independent mods and interfaces"]
-    Build --> Model["Shared Blood definitions and rules"]
-    Runtime --> Model
-    Embed["Book-free Blood consumer"] --> Model
+    Assets["Publisher JSON"] --> Index["Echo importer"]
+    Index --> Catalog["Typed catalog snapshot"]
+    subgraph Echo["echo · one Blood dependency"]
+        Catalog --> Reader["Reader and playback"]
+        Catalog --> Recipes["Exact recipe offers"]
+        Reader -->|draft| Plan["Project and checklist"]
+        Plan -->|resume| Reader
+        Recipes -->|explicit choice| Plan
+        Rules["Observations and rules"]
+    end
+    Guide["Field guide app"] --> Reader
+    Guide --> Plan
+    Plan -->|accepted edits| Storage["Session or local world"]
+    Other["Other Blood mods"] --> Catalog
+    Other --> Rules
 ```
-
-Proposed flow of content and calls. The dotted live-provider connection requires a real integration test. The shared definitions do not import the runtime or any feature.
 
 | Boundary | Decisions it hides | What callers supply or receive |
 | --- | --- | --- |
@@ -71,7 +73,7 @@ Proposed flow of content and calls. The dotted live-provider connection requires
 | Content tools | Source formats, validation, localization, migrations, dependency ordering, indexes | Authored sources and declared packages in; reproducible catalog and source-located diagnostics out. |
 | Catalog | Lookup, reverse links, optional dependencies, overrides and visibility | Ask what applies to a target in a given context. Get matching contributions, their origins and any unresolved requirements. |
 | Runtime mod | Marrow hooks, active world, clocks, subscriptions, persistence, network authority | Supply approved observations, inspect state or request an action. Callers never have to coordinate ticks, retries or save order. |
-| Public feature libraries | Domain-specific concepts such as a timeline, a quest definition or a materials list | Reusable parts, not mandatory screens. A mod may use just one. |
+| Public operations | Domain-specific concepts such as a timeline, a quest definition or a materials list | Reusable parts, not mandatory screens. A mod may use just one. |
 | Player experiences | Navigation, playback, layouts, input and accessibility | Render public results; send explicit intents. No direct access to another feature’s private records. |
 | Studio | Editing operations, inspection, undo, preview and export | Edit the same definitions that the runtime consumes. No editor-only gameplay semantics. |
 
@@ -193,7 +195,7 @@ Proposed ownership of a milestone and the start of a claim. The interface can be
 
 ## Experiences built on the library
 
-**Implemented example:** [`echo_guide`](packages/guide) consumes a published `echo` snapshot. It owns the selected translation, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a diagram renderer. The core has no dependency on the guide. Neither library needs a game service or a specific type of subject. A different consumer can supply its own renderer, or use text alone.
+**Implemented example:** [`echo.Reader`](packages/echo/src/reader.blood) owns one published snapshot, the selected translations, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a renderer. A different consumer can supply its own renderer or use text alone.
 
 The [importer](tools/echo_index) can produce a separate lesson index. Pages are anchored in the author’s namespace. Their declarations can target other publishers. The same reader validates the assembled pack offline and in the game. If a subject has several related pages and no direct match, the reader offers a choice rather than picking the first one loaded.
 
@@ -209,9 +211,11 @@ The [importer](tools/echo_index) can produce a separate lesson index. Pages are 
 
 **Scenes.** Represent a lesson as a bounded scene description and named steps. Start with schematic or authored states, local transforms and a seekable timeline. Replay from checkpoints; separate preview signals from authoritative events. A static capture does not simulate machine logic. Interactive simulation needs an explicit preview provider. Fall back to a labeled diagram and readable steps if isolated rendering is unavailable.
 
-**Local projects (implemented).** [`echo_plan`](packages/plan) depends only on the core. It retains the full typed reference, an optional step name, note and manual checklist. It does not resolve content at load time. The UI [adapter](examples/planner/storage.blood) selects the world and local profile. An explicit edit stages a bounded replacement. Rejection preserves the previous notebook. Acceptance means queued by the host, not synced to disk. The reader opens the exact page and frame or leaves the view unchanged. See [controls and privacy](docs/field-guide.md#local-projects).
+**Local projects (implemented).** [`Reader.draft`](packages/echo/src/reader.blood) uses the displayed page and frame to edit a project. [`Projects`](packages/echo/src/projects.blood) owns the document and validates edits before passing bytes to a storage callback. One [app](examples/fieldguide/app.blood) uses the same editor, checklist and save contract for the guide session and an opt-in local world. Only the world HUD entry point asks Marrow for save access. A failed store never replaces the accepted plan. See [controls and privacy](docs/field-guide.md#local-projects).
 
-**Recipe planning (proposed).** Keep a player’s selection and assumptions, not just a generated answer. Record recipe identity, revision and chosen alternatives. Distinguish reusable tools from consumed inputs, totals from rates, inventory from reserved stock, and expected from guaranteed results. A changed recipe makes the affected estimate stale; offer a comparison before replacing a chosen route. A missing machine model yields a partial plan. Never claim an infeasible or cyclic chain is solved merely because traversal stopped.
+**Recipe selection (implemented).** A recipe is a catalog contribution about a specific typed subject. [Recipe selection](packages/echo/src/recipes.blood) saves the exact reference and a copy of the items and quantities alongside personal rows. Removing or changing a publisher cannot replace the player’s choice or erase checkmarks.
+
+**Production planning (proposed).** Distinguish reusable tools from consumed inputs, totals from rates, inventory from reserved stock, and expected from guaranteed results. A missing machine model should yield a partial plan. Echo does not solve production chains or read inventory.
 
 **Studio.** Begin with editing a document and inspecting a typed contribution. Generate simple controls from field descriptions. Native extensions can add specialized controls, preview data, validation and accessible alternatives through the public path. Preserve unknown fields and kinds when saving unrelated edits. Use explicit versions for undo and concurrent edits; reject or reconcile a stale draft. Preview uses isolated data and a separate clock, with no live rewards. A player may share a private draft only through a permitted publishing action. External editors can share definitions; native-only components need a portable fallback or an honest unavailable state.
 

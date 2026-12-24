@@ -1,4 +1,4 @@
-namespace echo_guide
+namespace echo
 
 /// When several lessons describe a subject, expose the choices rather than
 /// taking the first add-on that registered one.
@@ -21,7 +21,7 @@ priv struct Location {
 
 /// The snapshot owns the meaning of local indexes. None cross the public link boundary.
 pub struct Reader {
-    priv snapshot: echo.Snapshot
+    priv snapshot: Snapshot
     priv pages: Map<str, Page>
     priv results: Results
     priv history: Vec<Location>
@@ -29,7 +29,7 @@ pub struct Reader {
 }
 
 /// Validate anchors and every translation before exposing a page. Prefer the requested locale, then en_us, then the first edition.
-pub fn Reader.new(move snapshot: echo.Snapshot, move lessons: Vec<Lesson>, locale: str) -> Result<Reader, GuideError> {
+pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: str) -> Result<Reader, GuideError> {
     lessons.sort_by { a, b => a.anchor.id.cmp(b.anchor.id) }
     let pages = Map.new<str, Page>()
     let hits = Vec.new<u64>()
@@ -42,6 +42,9 @@ pub fn Reader.new(move snapshot: echo.Snapshot, move lessons: Vec<Lesson>, local
     }
     .Ok(Reader { snapshot: move snapshot, pages: move pages, history: Vec.new<Location>(), results: Results { query: .Some(""), hits: move hits } })
 }
+
+/// Borrow the exact catalog revision that validated the current pages.
+pub fn Reader.snapshot(r: Reader) -> view Snapshot { r.snapshot }
 
 /// Number of results in the active search or subject chooser.
 pub fn Reader.count(r: Reader) -> u64 { r.results.hits.len() }
@@ -111,13 +114,13 @@ pub fn Reader.enter(mut r: Reader, index: u64) -> bool {
     true
 }
 
-priv fn exact_index(r: Reader, anchor: echo.Ref) -> Option<u64> {
+priv fn exact_index(r: Reader, anchor: Ref) -> Option<u64> {
     let .Ok(i) = try r.pages.index_of_str(anchor.id) else { return .None }
     if r.pages.values_view()[i].anchor == anchor { .Some(i) } else { .None }
 }
 
 /// Look up one exact edition without changing the search or opening a page.
-pub fn Reader.page(r: Reader, anchor: echo.Ref) -> Option<view Page> from { r } {
+pub fn Reader.page(r: Reader, anchor: Ref) -> Option<view Page> from { r } {
     let .Some(i) = exact_index(r, anchor) else { return .None }
     let pages = r.pages.values_view()
     .Some(pages[i])
@@ -125,7 +128,7 @@ pub fn Reader.page(r: Reader, anchor: echo.Ref) -> Option<view Page> from { r } 
 
 /// Open a durable bookmark, never a related page. An unavailable page,
 /// incompatible contract or missing frame leaves even running playback intact.
-pub fn Reader.open_exact(mut r: Reader, anchor: echo.Ref, frame_id: Option<str> = .None) -> bool {
+pub fn Reader.open_exact(mut r: Reader, anchor: Ref, frame_id: Option<str> = .None) -> bool {
     let .Some(index) = exact_index(r, anchor) else { return false }
     let page = r.pages.values_view()[index]
     let position = if frame_id is .Some(id) {
@@ -137,9 +140,25 @@ pub fn Reader.open_exact(mut r: Reader, anchor: echo.Ref, frame_id: Option<str> 
     true
 }
 
+/// Start editing the current page at its named frame. Re-pinning updates the
+/// bookmark, not the owner's existing notes, recipe or checked materials.
+pub fn Reader.draft(r: Reader, projects: Projects) -> Option<Plan> {
+    let .Some(page) = r.current() else { return .None }
+    let plan = if projects.index(page.anchor) is .Some(i) {
+        projects.entries()[i].clone()
+    } else { Plan { anchor: page.anchor.clone() } }
+    plan.step = if r.frame() is .Some(frame) { .Some(frame.id.clone()) } else { .None }
+    .Some(move plan)
+}
+
+/// Return to the saved contract and frame only. Recipe availability is independent.
+pub fn Reader.resume(mut r: Reader, plan: Plan) -> bool {
+    r.open_exact(plan.anchor, plan.step)
+}
+
 /// Follow a direct link or a contribution about a lesson, then look for
 /// lessons describing the target itself. A failed link never changes the view.
-pub fn Reader.follow(mut r: Reader, target: echo.Ref) -> Result<Destination, echo.Issue> {
+pub fn Reader.follow(mut r: Reader, target: Ref) -> Result<Destination, Issue> {
     // Direct page bindings already proved the full path at publication.
     if r.open_exact(target) { return .Ok(.Opened) }
     let first: Option<u64> = .None

@@ -145,7 +145,7 @@ def verify(runtime: Runtime, work: Path, mode: str) -> None:
     copy_sources(ROOT / "packages/echo", mods / "echo")
     probe = copy_sources(ROOT / "examples/station", mods / "station")
     # A literal zero cannot pass the simulated nonzero control.
-    check_consumer(runtime, probe, "echo")
+    check_consumer(runtime, probe)
     pack = fuse(
         runtime, work, "station", 1, grants={"station": {"WorldRead", "Hud", "Assets"}}
     )

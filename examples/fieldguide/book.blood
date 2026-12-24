@@ -15,7 +15,7 @@ priv struct Book {
 priv struct Desk {
     book: Book
     art: Art
-    reader: echo_guide.Reader
+    reader: echo.Reader
     paragraph: Paragraph = Paragraph {}
     language: u64
     last_ms: u64 = 0
@@ -37,15 +37,10 @@ priv fn document<T: std.Json>(path: str) -> Result<T, str> needs { marrow.Assets
     .Ok(move value)
 }
 
-priv fn load_reader(book: Book, language: u64) -> Result<echo_guide.Reader, str> needs { marrow.Assets } {
+priv fn load_reader(book: Book, language: u64) -> Result<echo.Reader, str> needs { marrow.Assets } {
     let .Some(index) = read_asset("fieldguide:catalog.json") else { return .Err("Missing Echo catalog") }
-    let draft = match echo.Catalog.load(index, read_asset) {
-        .Ok(data) => move data,
-        .Err(error) => return .Err(error.describe()),
-    }
     let .Some(lessons) = read_asset("fieldguide:lessons.json") else { return .Err("Missing Echo lesson index") }
-    let snapshot = echo.Catalog.publish(move draft)
-    match echo_guide.Reader.load(move snapshot, lessons, read_asset, book.locales[language]) {
+    match echo.Reader.from_pack(index, lessons, read_asset, book.locales[language]) {
         .Ok(reader) => .Ok(move reader),
         .Err(error) => .Err(error.describe()),
     }

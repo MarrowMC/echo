@@ -5,6 +5,8 @@ namespace echo
 pub struct Snapshot {
     priv data: Catalog
     priv order: Vec<u64>
+    // Empty recipe views must borrow from the same owner as nonempty ones.
+    priv no_recipes: [Recipe; 0] = []
 }
 
 /// Take ownership of the draft and pay ordering and connectivity costs once.
@@ -13,6 +15,10 @@ pub fn Catalog.publish(move draft: Catalog) -> Snapshot {
     let groups = draft.incoming.values_view_mut()
     for group in mut groups {
         group.sort_by { a, b => a.id.cmp(b.id) }
+    }
+    let offers = draft.recipes.values_view_mut()
+    for recipes in mut offers {
+        recipes.sort_by { a, b => a.key.id.cmp(b.key.id) }
     }
     let (order, starts) = index_forest(draft)
     draft.child_starts = move starts
@@ -50,6 +56,13 @@ priv fn index_forest(c: Catalog) -> (Vec<u64>, Vec<u64>) {
 
 /// Use the same query API as the draft, with no mutation or extra ownership.
 pub fn Snapshot.read(s: Snapshot) -> view Catalog { s.data }
+
+/// Check an exact, connected contract without allocating diagnostics for a
+/// missing add-on. Use require_path on the catalog when the reason matters.
+pub fn Snapshot.has_path(s: Snapshot, target: Ref) -> bool {
+    let .Ok(slot) = try s.data.entries.index_of_str(target.id) else { return false }
+    s.data.child_starts[slot] != 0 && s.data.entries.values_view()[slot].key == target
+}
 
 /// Borrow a sorted slice, including an empty slice for a valid leaf.
 pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> from { s } {

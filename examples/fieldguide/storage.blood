@@ -6,7 +6,8 @@ priv struct Journal {
     world: str
     profile: str
     key: u64
-    book: echo_plan.Projects
+    book: echo.Projects
+    temporary: bool
 }
 
 priv fn profile() -> str needs { marrow.Core } {
@@ -14,7 +15,7 @@ priv fn profile() -> str needs { marrow.Core } {
 }
 
 priv fn read_projects(key: u64) -> Result<Option<str>, str> needs { marrow.Save } {
-    let buf = Vec.filled<u8>(echo_plan.SAVE_LIMIT, 0)
+    let buf = Vec.filled<u8>(echo.SAVE_LIMIT, 0)
     let n = marrow.Save.load_blob(key, mut buf.view_of_mut())
     if n == -1 { return .Ok(.None) }
     if n < 0 { return .Err("Cannot read projects in this world") }
@@ -26,26 +27,30 @@ priv fn read_projects(key: u64) -> Result<Option<str>, str> needs { marrow.Save 
 }
 
 priv fn load_plans() -> Result<Journal, str> needs { marrow.Core, marrow.Save } {
+    open_journal(false, read_projects)
+}
+
+priv fn open_journal(temporary: bool, read: u64 -> Result<Option<str>, str>) -> Result<Journal, str> from { read } needs { marrow.Core } {
     let world = marrow.Core.cfg_get_str("world_dir", "")
-    if world.is_empty() { return .Err("Open a local world to use projects") }
+    if !temporary && world.is_empty() { return .Err("Open a local world to use projects") }
     let owner = profile()
     let key = std.hash.xxh64("fieldguide:projects/$owner", 0)
-    let raw = read_projects(key)?
-    let book = echo_plan.Projects.open(owner, raw).map_err { move reason =>
+    let raw = read(key)?
+    let book = echo.Projects.open(owner, raw).map_err { move reason =>
         match reason {
             .Unsupported => "Unknown project format. Original kept.",
             .WrongOwner => "Wrong project profile. Original kept.",
             _ => "Unreadable projects. Original kept.",
         }
     }?
-    .Ok(Journal { world: move world, profile: move owner, key, book: move book })
+    .Ok(Journal { world: move world, profile: move owner, key, book: move book, temporary })
 }
 
 priv fn active(j: Journal) -> bool needs { marrow.Core } {
     j.world == marrow.Core.cfg_get_str("world_dir", "") && j.profile == profile()
 }
 
-priv fn message(move problem: echo_plan.Problem) -> str {
+priv fn message(move problem: echo.ProjectError) -> str {
     match problem {
         .Full => "No room. Remove a pin or material.",
         .TooLarge => "Projects full. Remove a pin first.",
@@ -56,14 +61,18 @@ priv fn message(move problem: echo_plan.Problem) -> str {
     }
 }
 
-priv fn save_plan(mut j: Journal, draft: echo_plan.Plan) -> Result<(), str> needs { marrow.Core, marrow.Save } {
-    if !active(j) { return .Err("World or profile changed") }
-    let key = j.key
-    j.book.put(draft, { bytes => marrow.Save.save_blob(key, bytes) }).map_err(message)
+priv fn write_world(key: u64, bytes: str) -> bool needs { marrow.Save } {
+    marrow.Save.save_blob(key, bytes)
 }
 
-priv fn forget_plan(mut j: Journal, anchor: echo.Ref) -> Result<(), str> needs { marrow.Core, marrow.Save } {
+priv fn save_plan(write: (u64, str) -> bool, mut j: Journal, draft: echo.Plan) -> Result<(), str> from { write } needs { marrow.Core } {
     if !active(j) { return .Err("World or profile changed") }
     let key = j.key
-    j.book.remove(anchor, { bytes => marrow.Save.save_blob(key, bytes) }).map_err(message)
+    j.book.put(draft, { bytes => write(key, bytes) }).map_err(message)
+}
+
+priv fn forget_plan(write: (u64, str) -> bool, mut j: Journal, anchor: echo.Ref) -> Result<(), str> from { write } needs { marrow.Core } {
+    if !active(j) { return .Err("World or profile changed") }
+    let key = j.key
+    j.book.remove(anchor, { bytes => write(key, bytes) }).map_err(message)
 }

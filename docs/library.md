@@ -2,6 +2,13 @@
 
 Run the examples from the repository root. [Game setup](../README.md#run-the-minecraft-proof) is only needed for the client and host probes.
 
+## Upgrading from 0.2.x
+
+Version 0.3.0 consolidates the catalog, guide and projects into one [Blood package](../packages/echo) and one Marrow library ID, `echo`. This is a source change, not a world migration.
+
+- Remove `echo_guide` and `echo_plan` from new workspace and manifest dependencies. Keep only `echo`. Replace those namespace prefixes with `echo.`. The old guide `index_json` is now `echo.lesson_index_json`, distinct from the catalog’s `echo.index_json`. Use `echo.ProjectError` for the former project `Problem` type.
+- Build a separate pack. Do not edit existing locks or install both versions into one instance. The [verifier](../scripts/versions.py) still accepts old packs with their original pins. The field guide keeps the same mod ID, world path and profile key. The first save of a recipe or a typed personal row requires project format 2. Keep backups for older clients.
+
 ## Use the library
 
 With the [pinned toolchain](../README.md#versions-and-upgrades), run from the repository root:
@@ -78,7 +85,7 @@ assert snapshot.visit_path(guide, { key =>
 assert found
 ```
 
-Successful walks borrow keys and need no heap storage of their own. Clone a key inside the callback if you need to keep it. Callbacks, diagnostics and owned results can still allocate. The [field guide](../packages/guide/src/reader.blood) keeps page indices only. The [inspector](../examples/inspector/lib.blood) stops on the first excess leaf, before formatting any paths. See the [downstream tests](../examples/reader/traversal_tests.blood) for mixed publishers and early exits.
+Successful walks borrow keys and need no heap storage of their own. Clone a key inside the callback if you need to keep it. Callbacks, diagnostics and owned results can still allocate. The [field guide](../packages/echo/src/reader.blood) keeps page indices only. The [inspector](../examples/inspector/lib.blood) stops on the first excess leaf, before formatting any paths. See the [downstream tests](../examples/reader/traversal_tests.blood) for mixed publishers and early exits.
 
 ## Replace a catalog safely
 
@@ -173,29 +180,47 @@ An observation is **not** a credential. Only the host adapter decides whether it
 
 [Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/cd43f16a0472d06d40f598b1420362775ab160c2/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
 
-- **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the libraries and client, independently from the save schema and content contract versions.
+- **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the library and client, independently from the save schema and content contract versions.
 - **Build once per directory.** Set `MARROW_SDK` to the intended clean Git source checkout. The scripts compile a temporary CLI and record the exact Git revision. The compiler emits `marrow.lock` with each mod’s source digest. Echo adds a create-only `marrow.lock.json` with those exact IDs, versions and digests, the verified pack digest, channel and runtime pins. Empty `layers` describe a local build, not a registry download. Keep both files next to the `.clot`. Live runs rebuild the CLI, native library and Java host together from a temporary copy of the same Git revision. Ignored output from earlier checkouts is not part of the build.
 - **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. We rechecked a 0.3.2 planner pack and its world lock using the original compiler and SDK after moving the build default to 0.3.3. Make a separate build if you intentionally change the target.
 - **World check.** `--world` reads an existing `.marrow/pack.lock.json` under the supplied world directory. It compares schema, Minecraft version and code, world data version, Marrow version, host and mod ABI, and required pack hash. Missing metadata or differences fail the check in either direction. The host’s required pack hash does not cover every client-only change. This is a local compatibility check, not authenticity verification, backup creation or a launcher-wide policy.
 
 ## Save local projects
 
-Add [echo_plan](../packages/plan) to the workspace alongside `echo`. A project can target any well-formed `echo.Ref`. It does not need a guide, a catalog or a running quest. One project belongs to each exact ID, kind and version in a notebook. A step is a stable name within the target, not a frame offset.
+Use `echo.Projects` from the same dependency. A project can target any well-formed `echo.Ref`. It does not need a guide, a catalog or a running quest. One project belongs to each exact ID, kind and version in a notebook. A step is a stable name within the target, not a frame offset.
 
 ```blood
-let .Ok(book) = echo_plan.Projects.open("player", .None) else { assert false; return }
+let .Ok(book) = echo.Projects.open("player", .None) else { assert false; return }
 let dock = echo.Ref { id: "sailing:route#pier", kind: "sailing:stop", version: 1 }
-let project = echo_plan.Plan {
+let project = echo.Plan {
     anchor: dock.clone(), step: .Some("footing"), note: "Start at the north end",
-    materials: [echo_plan.Material { name: "Oak slab", quantity: 12 }]
+    materials: [echo.Material { name: "Oak slab", quantity: 12 }]
 }
 let saved = ""
 assert book.put(project, { bytes => saved = bytes.clone(); true }).is_ok()
-let .Ok(restored) = echo_plan.Projects.open("player", .Some(saved)) else { assert false; return }
+let .Ok(restored) = echo.Projects.open("player", .Some(saved)) else { assert false; return }
 assert restored.index(dock) == .Some(0) && restored.entries()[0] == project
 ```
 
 - The host chooses one writer and a separate storage location for each world and owner. The owner label is checked on load, not authenticated. Pass `.None` **only** for a missing document. Never turn a read error into an empty notebook.
 - The callback receives the complete versioned JSON document. Return true only if the host accepted the replacement. A refusal keeps the previous state. Repeating an unchanged `put` or removing an absent anchor skips the callback. Never store a position from `index` as identity.
-- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes) and up to 32 rows with names up to 48 bytes, positive counts and manual checkmarks. The total byte limit applies even below the row limits.
-- To reopen a guide pin, use `reader.open_exact(plan.anchor, plan.step)`. Unlike `follow` it never selects a related page. A missing or incompatible page or frame leaves the current view unchanged. Use `reader.page(anchor)` for the exact translation without navigating.
+- A document holds up to 32 projects and 64 KiB encoded. Each project holds one single-line note (192 UTF-8 bytes), up to 32 personal rows and an optional recipe with 1–32 ingredients. Material and recipe names have a 48-byte limit. Quantities are positive and checkmarks belong to the player. The total byte limit applies even below the row limits.
+- Format 1 still loads and an unchanged save writes nothing. An explicit save that includes recipe or item identities advances to format 2. Removing a recipe never downgrades the document. Old clients reject format 2 rather than losing fields on a later edit.
+
+### Use a recipe from a guide
+
+The [reader](../packages/echo/src/reader.blood) owns the same snapshot that supplied its pages. `reader.draft(book)` creates an editable copy at the current frame or returns `.None` outside a page. The copy preserves any previous project for that exact anchor. Commit it with `book.put`. Use `reader.resume(plan)` to return to the named step. A missing page or frame leaves navigation unchanged.
+
+A mod can call `catalog.add_recipe(anchor, recipe)` directly or supply a [JSON declaration](field-guide.md#add-a-recipe). Choose by the complete reference, not display text or array position. Here is the selection operation for a host that already has a draft and a selected reference:
+
+```blood
+priv fn select_build(mut draft: echo.Plan, reader: echo.Reader, selected: echo.Ref) -> Result<(), echo.ProjectError> {
+    draft.choose(reader.snapshot(), selected)
+}
+```
+
+- `snapshot.recipes(anchor)` borrows only direct recipes in public ID order. It returns an empty slice for a valid subject without offers, or an issue for a broken reference. `snapshot.has_path(anchor)` checks availability without allocating a diagnostic. You can use either operation without a guide.
+- `plan.recipe_status(snapshot)` returns `Manual`, `Available`, `Unavailable` or `Changed`. The plan owns a copy of the original choice. Different wording or order does not move checkmarks. A changed item contract or quantity requires explicit reselection. A different recipe version, kind or parent never silently replaces the original.
+- `plan.row_count()`, `row(i)` and `toggle(i)` cover recipe ingredients followed by personal rows. `recipe_rows()` gives the boundary. `remove_manual(i)` rejects ingredient rows, and `clear_recipe()` drops only the chosen recipe. None of these operations writes to a save until the host commits the draft.
+
+See the [standalone reader](../examples/reader/project_tests.blood) and [recipe cases](../examples/reader/recipe_tests.blood) for full examples without Marrow, a GUI or a world.
