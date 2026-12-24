@@ -51,6 +51,54 @@ test "snapshot walks agree with owned queries from every root, subtree and leaf"
     for i in 0u64..46u64 { check_walk(snapshot, point(i)) }
 }
 
+// This oracle uses the owned catalog walk, independent of the published
+// queue boundaries and the reader's page index.
+priv fn expected_links(catalog: echo.Catalog, target: echo.Ref, pages: Set<str>) -> Vec<str> {
+    let .Ok(path) = catalog.trace(target) else { assert false; return [] }
+    for id in path { if pages.contains(id) { return [id.clone()] } }
+    let .Ok(below) = catalog.descendants(target) else { assert false; return [] }
+    let ids = Vec.new<str>()
+    for item in below { if pages.contains(item.key.id) { ids.push(item.key.id.clone()) } }
+    ids
+}
+
+test "guide links agree with a full catalog scan from every branch" (seed: u64) {
+    let draft = echo.Catalog.new()
+    let pages = Set.new<str>()
+    let lessons = Vec.new<echo.Lesson>()
+    let random = seed
+    for offset in 0u64..64u64 {
+        let i = 63u64 - offset
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let parent: Option<echo.Ref> = if i < 3 { .None } else { .Some(point((random >> 32u32) % i)) }
+        let key = point(i)
+        assert draft.add(key, parent).is_ok()
+        if random % 5 != 0 { continue }
+        assert pages.insert(key.id.clone())
+        let text = echo.Edition { locale: "en_us", title: "Port", summary: "Pier", keywords: [], captions: Map.new<str, str>() }
+        lessons.push(echo.Lesson { anchor: move key, editions: [move text], frames: [] })
+    }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move lessons, "en_us") else { assert false; return }
+    for i in 0u64..64u64 {
+        let key = point(i)
+        let expected = expected_links(reader.snapshot().read(), key, pages)
+        assert reader.can_follow(key) == !expected.is_empty()
+        let result = reader.follow(key)
+        if expected.is_empty() {
+            assert result is .Ok(.NoMatch) && !reader.can_back()
+            continue
+        }
+        if expected.len() == 1 {
+            assert result is .Ok(.Opened)
+            assert reader.current() is .Some(page) && page.anchor.id == expected[0]
+        } else {
+            assert result is .Ok(.Choices) && reader.count() == expected.len()
+            for j in 0..expected.len() { assert reader.result(j) is .Some(page) && page.anchor.id == expected[j] }
+        }
+        assert reader.back() && !reader.can_back()
+    }
+}
+
 test "stopping a snapshot walk succeeds without visiting the rest of the path or queue" {
     let draft = echo.Catalog.new()
     assert draft.add(point(0), .None).is_ok()

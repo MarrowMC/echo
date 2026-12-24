@@ -9,11 +9,14 @@ priv fn round_trip(mut reader: echo.Reader, target: echo.Ref, expected: echo.Ref
     size
 }
 
-priv fn follow(mut b: std.perf.Bencher, move c: echo.Catalog, target: echo.Ref, anchor: echo.Ref) -> u64 {
-    let article = echo.Lesson { anchor: anchor.clone(), frames: [], editions: [
+priv fn page(anchor: echo.Ref) -> echo.Lesson {
+    echo.Lesson { anchor: anchor.clone(), frames: [], editions: [
         echo.Edition { locale: "en_us", title: "Sailing", summary: "Find the entrance", keywords: [], captions: Map.new<str, str>() },
     ] }
-    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [move article], "en_us") else { assert false; return 0 }
+}
+
+priv fn follow(mut b: std.perf.Bencher, move c: echo.Catalog, target: echo.Ref, anchor: echo.Ref) -> u64 {
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [page(anchor)], "en_us") else { assert false; return 0 }
     round_trip(mut reader, target, anchor) // Grow history before timing.
     let count: u64 = 0
     while b.step() { count += round_trip(mut reader, target, anchor) }
@@ -31,6 +34,61 @@ pub fn bench_follow_one(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 1) 
 pub fn bench_follow_64(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 64) }
 pub fn bench_follow_1000(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 1000) }
 pub fn bench_follow_direct(mut b: std.perf.Bencher) -> u64 { follow_wide(mut b, 1000, true) }
+
+// Keep startup, misses, and many matching pages visible beside the single-hit case.
+pub fn bench_guide_build_1000(mut b: std.perf.Bencher) -> u64 {
+    let count: u64 = 0
+    while b.step() {
+        let snapshot = echo.Catalog.publish(catalog(1000))
+        let .Ok(reader) = echo.Reader.new(move snapshot, [page(note(101000))], "en_us") else { assert false; return 0 }
+        count += reader.count()
+    }
+    count
+}
+
+pub fn bench_guide_missing_1000(mut b: std.perf.Bencher) -> u64 {
+    let c = catalog(1000)
+    let target = route()
+    let other = note(200000)
+    assert c.add(other, .None).is_ok()
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move c), [page(other)], "en_us") else { assert false; return 0 }
+    let count: u64 = 0
+    while b.step() {
+        assert !reader.can_follow(target)
+        assert reader.follow(target) is .Ok(.NoMatch) && !reader.can_back()
+        count += 1
+    }
+    count
+}
+
+priv fn dense_guide() -> Result<echo.Reader, echo.GuideError> {
+    let pages = Vec.new<echo.Lesson>()
+    for i in 100001u64..=101000u64 { pages.push(page(note(i))) }
+    echo.Reader.new(echo.Catalog.publish(catalog(1000)), move pages, "en_us")
+}
+
+pub fn bench_guide_build_dense_1000(mut b: std.perf.Bencher) -> u64 {
+    let count: u64 = 0
+    while b.step() {
+        let .Ok(reader) = dense_guide() else { assert false; return 0 }
+        count += reader.count()
+    }
+    count
+}
+
+pub fn bench_guide_choices_1000(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(reader) = dense_guide() else { assert false; return 0 }
+    let target = route()
+    let last = note(101000)
+    let count: u64 = 0
+    while b.step() {
+        assert reader.follow(target) is .Ok(.Choices) && reader.count() == 1000
+        assert reader.result(999) is .Some(hit) && hit.anchor == last
+        count += reader.count()
+        assert reader.back()
+    }
+    count
+}
 
 pub fn bench_follow_hint_1000(mut b: std.perf.Bencher) -> u64 {
     let c = echo.Catalog.new()

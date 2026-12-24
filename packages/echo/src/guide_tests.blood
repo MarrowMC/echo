@@ -182,6 +182,46 @@ test "several independent guides on a block produce choices in stable order" {
     assert reader.count() == 3
 }
 
+test "guide choices keep breadth and sibling order across sparse levels and neighboring roots" {
+    let c = Catalog.new()
+    let root = key("walk:root", "walk:topic")
+    let other = key("walk:other", "walk:topic")
+    let a = key("walk:a", "walk:branch")
+    let b = key("walk:b", "walk:branch")
+    let empty = key("walk:c", "walk:branch")
+    let late = key("walk:z", "walk:page")
+    let early = key("walk:d", "walk:page")
+    let deepest = key("walk:below", "walk:page")
+    assert c.add(early, .Some(b.clone())).is_ok()
+    assert c.add(late, .Some(a.clone())).is_ok()
+    assert c.add(deepest, .Some(late.clone())).is_ok()
+    assert c.add(step(), .Some(root.clone())).is_ok()
+    assert c.add(route(), .Some(other.clone())).is_ok()
+    assert c.add(root, .None).is_ok() && c.add(other, .None).is_ok()
+    for child in [empty.clone(), b.clone(), a.clone()] {
+        assert c.add(child, .Some(root.clone())).is_ok()
+    }
+    let pages: Vec<Lesson> = [article(), lesson()]
+    for anchor in [early.clone(), deepest.clone(), late.clone()] {
+        pages.push(Lesson { anchor: anchor.clone(), ..article() })
+    }
+    let .Ok(reader) = Reader.new(Catalog.publish(move c), move pages, "en_us") else { assert false; return }
+    reader.search("glow")
+    assert !reader.can_follow(empty) && reader.follow(empty) is .Ok(.NoMatch)
+    assert reader.can_follow(root) && reader.follow(root) is .Ok(.Choices)
+    assert reader.count() == 4
+    assert reader.result(0) is .Some(first) && first.anchor == step()
+    assert reader.result(1) is .Some(second) && second.anchor == late
+    assert reader.result(2) is .Some(third) && third.anchor == early
+    assert reader.result(3) is .Some(last) && last.anchor == deepest
+    assert reader.back() && reader.query() == "glow"
+    assert reader.follow(a) is .Ok(.Choices) && reader.count() == 2
+    assert reader.result(0) is .Some(hit) && hit.anchor == late
+    assert reader.result(1) is .Some(hit) && hit.anchor == deepest
+    assert reader.back() && reader.follow(other) is .Ok(.Opened)
+    assert reader.current() is .Some(page) && page.anchor == route()
+}
+
 test "a timeline uses named captions after reordering and ticks without heap traffic" {
     let source = lesson()
     let tmp = source.frames[0].clone()

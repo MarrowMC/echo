@@ -211,7 +211,7 @@ Proposed ownership of a milestone and the start of a claim. The interface can be
 
 ## Experiences built on the library
 
-**Implemented example:** [`echo.Reader`](packages/echo/src/reader.blood) owns one published snapshot, the selected translations, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a renderer. A different consumer can supply its own renderer or use text alone.
+**Implemented example:** [`echo.Reader`](packages/echo/src/reader.blood) owns one published snapshot, the selected translations, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. For related pages, each reader stores the start of each non-root page’s sibling group and its page number. A descendant level contains whole sibling groups. This lets the reader skip unrelated entries while preserving breadth-first order, then public ID order within each group. Exact links and the nearest page on the path still take precedence. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a renderer. A different consumer can supply its own renderer or use text alone.
 
 A [block card](docs/library.md#block-cards) is an authoring shorthand, not a new reader or renderer. At build time Echo resolves explicit declarations before inferring any new block subjects. At runtime the approved index bounds that decision. One validated card supplies an ordinary article and/or an inspection contribution. The offline preview uses the same reader and inspection index as the field guide.
 

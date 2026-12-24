@@ -91,29 +91,47 @@ pub fn Snapshot.visit_path(s: Snapshot, target: Ref, visit: Ref -> Visit) -> Res
     .Ok(())
 }
 
-/// Visit (key, depth, is_leaf) below a valid subject in breadth-first order.
-/// Direct children have depth 1. Siblings are sorted by public ID.
-pub fn Snapshot.visit_descendants(s: Snapshot, target: Ref, visit: (Ref, u64, bool) -> Visit) -> Result<(), Issue> from { visit } {
+// Each generation below a subject is a contiguous part of the publication
+// queue. Its two boundaries also delimit the next generation, even when some
+// parents have no children. A filtered walk need not inspect skipped entries.
+priv fn visit_levels(s: Snapshot, target: Ref, visit: (u64, u64, u64) -> Visit) -> Result<(), Issue> from { visit } {
     let slot = connected_slot(s.data, target)?
     let .Some(children) = s.data.incoming.get_view(target) else { return .Ok(()) }
-    let entries = s.data.entries.values_view()
     let starts = s.data.child_starts.view_of()
     let order = s.order.view_of()
     let begin = starts[slot]
     let end = begin + children.len()
     let depth = 1u64
     while begin < end {
-        let next_begin = starts[order[begin]]
-        let next_end = next_begin
-        for i in begin..end {
-            let first = next_end
-            // The following parent's start closes this parent's child range.
-            next_end = if i + 1 < order.len() { starts[order[i + 1]] } else { order.len() }
-            if visit(entries[order[i]].key, depth, first == next_end) is .Stop { return .Ok(()) }
-        }
-        begin = next_begin
-        end = next_end
+        if visit(begin, end, depth) is .Stop { break }
+        begin = starts[order[begin]]
+        if end < order.len() { end = starts[order[end]] }
         depth += 1
     }
     .Ok(())
+}
+
+// A whole sibling group falls inside or outside any descendant level.
+// Roots have no group: they can be exact or ancestor hits, never descendants.
+priv fn sibling_start(s: Snapshot, key: Ref) -> Result<Option<u64>, Issue> {
+    let slot = connected_slot(s.data, key)?
+    let .Some(parent) = s.data.entries.values_view()[slot].target else { return .Ok(.None) }
+    let parent_slot = resolve_slot(s.data, parent)?
+    .Ok(.Some(s.data.child_starts[parent_slot]))
+}
+
+/// Visit (key, depth, is_leaf) below a valid subject in breadth-first order.
+/// Direct children have depth 1. Siblings are sorted by public ID.
+pub fn Snapshot.visit_descendants(s: Snapshot, target: Ref, visit: (Ref, u64, bool) -> Visit) -> Result<(), Issue> from { visit } {
+    let entries = s.data.entries.values_view()
+    let starts = s.data.child_starts.view_of()
+    let order = s.order.view_of()
+    visit_levels(s, target, { begin, end, depth =>
+        for i in begin..end {
+            let slot = order[i]
+            let after = if i + 1 < order.len() { starts[order[i + 1]] } else { order.len() }
+            if visit(entries[slot].key, depth, starts[slot] == after) is .Stop { return .Stop }
+        }
+        .Continue
+    })
 }
