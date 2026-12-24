@@ -371,7 +371,11 @@ def stage_indexes(
             raise FileExistsError(path)
 
     if content.is_symlink():
-        raise ValueError(f"Cannot stage a linked content directory: {content}")
+        raise ValueError(f"Cannot stage linked content: {content}")
+    if content.is_file():
+        if sources != [f"{content.parent.name}:{content.name}"]:
+            raise ValueError(f"Index does not match the selected file: {content}")
+        content = content.parent.parent
     copies = {}
     for name in sources:
         namespace, source = name.split(":")

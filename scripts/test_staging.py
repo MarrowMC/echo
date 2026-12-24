@@ -11,6 +11,7 @@ import verify_pack
 
 
 SOURCES = ["bells:cue.json", "voyage:channel.json"]
+EMPTY_LESSONS = b'{"format":1,"sources":[]}'
 LESSONS = b'{"format":1, "sources":["harbor:guide/signal.json"]}\r\n'
 
 
@@ -42,18 +43,27 @@ class StagingTests(unittest.TestCase):
         with patch("verify_pack.subprocess.run", side_effect=publish):
             verify_pack.stage(self.work, case, Path("echo-index"))
 
-    def guide(self, lessons):
+    def guide(self, lessons, *, sources=SOURCES, content=None, inspect=False):
         def publish(command, **kwargs):
-            command[-3].write_bytes(catalog() + b"\n")
-            command[-1].write_bytes(lessons)
+            subjects, selected, index, flag, pages = command[-5:]
+            self.assertEqual(flag, "--guide")
+            if content is not None:
+                self.assertEqual(selected, content)
+                self.assertEqual(json.loads(subjects.read_bytes()), [])
+            index.write_bytes(catalog(sources) + b"\n")
+            pages.write_bytes(lessons)
 
         with (
             patch("verify_guide.subprocess.run", side_effect=publish),
             patch("verify_guide.check_consumer"),
             patch("verify_guide.fuse") as fuse,
         ):
-            verify_guide.verify(None, self.work, "pack", False, False)
-            self.assertEqual(fuse.call_args.args[3], 7)
+            verify_guide.verify(
+                None, self.work, "pack", False, False, inspect=inspect, content=content
+            )
+        assets = self.work / "mods/fieldguide/assets"
+        self.assertEqual(fuse.call_args.args[3], len(list(assets.rglob("*.json"))))
+        return assets
 
     def test_catalog_preserves_bytes_at_limit(self):
         data = catalog().ljust(65536)
@@ -62,8 +72,7 @@ class StagingTests(unittest.TestCase):
         self.assertEqual((self.owner / "catalog.json").read_bytes(), data)
 
     def test_guide_preserves_both_indexes(self):
-        self.guide(LESSONS)
-        assets = self.work / "mods/fieldguide/assets"
+        assets = self.guide(LESSONS)
         self.assertEqual(
             (assets / "fieldguide/catalog.json").read_bytes(), catalog() + b"\n"
         )
@@ -127,24 +136,9 @@ class StagingTests(unittest.TestCase):
         card = content / "woodshop/logs.json"
         original = card.read_bytes()
 
-        def publish(command, **kwargs):
-            self.assertEqual(command[-4], content)
-            self.assertEqual(json.loads(command[-5].read_bytes()), [])
-            command[-3].write_text(
-                '{"format":1,"subjects":[],"sources":["woodshop:logs.json"]}'
-            )
-            command[-1].write_text('{"format":1,"sources":[]}')
-
-        with (
-            patch("verify_guide.subprocess.run", side_effect=publish),
-            patch("verify_guide.check_consumer"),
-            patch("verify_guide.fuse") as fuse,
-        ):
-            verify_guide.verify(
-                None, self.work, "pack", False, False, inspect=True, content=content
-            )
-            self.assertEqual(fuse.call_args.args[3], 3)
-        assets = self.work / "mods/fieldguide/assets"
+        assets = self.guide(
+            EMPTY_LESSONS, sources=["woodshop:logs.json"], content=content, inspect=True
+        )
         self.assertEqual(
             {p.relative_to(assets).as_posix() for p in assets.rglob("*.json")},
             {
@@ -155,6 +149,64 @@ class StagingTests(unittest.TestCase):
         )
         self.assertEqual((assets / "woodshop/logs.json").read_bytes(), original)
         self.assertEqual(card.read_bytes(), original)
+
+    def test_single_file_build_keeps_its_publisher_and_ignores_siblings(self):
+        folder = self.work.parent / "drafts" / "mill"
+        folder.mkdir(parents=True)
+        card = folder / "press.json"
+        card.write_text(
+            '{"block":"mill:press","detail":{"label":"Tip","text":"Sneak"}}'
+        )
+        (folder / "unfinished.json").write_text("{")
+
+        assets = self.guide(EMPTY_LESSONS, sources=["mill:press.json"], content=card)
+        shipped = assets / "mill"
+        self.assertEqual(list(shipped.iterdir()), [shipped / card.name])
+        self.assertEqual((shipped / card.name).read_bytes(), card.read_bytes())
+
+    def test_an_invalid_card_stops_before_installing_the_consumer_sdk(self):
+        card = verify_pack.ROOT / "examples/starter/woodshop/logs.json"
+        with (
+            patch("verify_guide.subprocess.run", side_effect=ValueError("bad card")),
+            patch("verify_guide.check_consumer") as check_consumer,
+            patch("verify_guide.fuse") as fuse,
+        ):
+            with self.assertRaisesRegex(ValueError, "bad card"):
+                verify_guide.verify(None, self.work, "pack", False, False, content=card)
+        check_consumer.assert_not_called()
+        fuse.assert_not_called()
+
+    def test_single_file_index_cannot_pull_in_a_neighbor(self):
+        source = self.work.parent / "mill"
+        source.mkdir()
+        for name in ("press.json", "draft.json"):
+            (source / name).write_text("{}")
+        with self.assertRaisesRegex(ValueError, "selected file"):
+            verify_pack.stage_indexes(
+                source / "press.json",
+                self.assets,
+                "fieldguide",
+                catalog(["mill:draft.json"]),
+            )
+        self.assertFalse(self.assets.exists())
+
+    def test_single_file_build_rejects_links_and_outputs_inside_the_publisher(self):
+        source = self.work.parent / "mill"
+        source.mkdir()
+        card = source / "press.json"
+        card.write_text("{}")
+        link = source / "link.json"
+        link.symlink_to(card)
+        alias = source.parent / "alias"
+        alias.symlink_to(source, target_is_directory=True)
+        for path, out in [
+            (link, self.work),
+            (alias / card.name, self.work),
+            (card, source / "build"),
+        ]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                verify_guide.verify(None, out, "pack", False, False, content=path)
+            self.assertFalse(out.exists())
 
     def test_custom_packs_do_not_run_fixture_scenarios_or_write_into_content(self):
         source = self.work.parent / "input"
@@ -173,25 +225,12 @@ class StagingTests(unittest.TestCase):
                 self.assertFalse(out.exists())
 
     def test_inspection_uses_the_single_file_starter_without_a_guide_sidecar(self):
-        def publish(command, **kwargs):
-            content = command[-4]
-            source = content / "woodshop/logs.json"
-            starter = verify_pack.ROOT / "examples/starter/woodshop/logs.json"
-            self.assertEqual(source.read_bytes(), starter.read_bytes())
-            self.assertFalse((source.parent / "guide").exists())
-            command[-3].write_bytes(catalog(["woodshop:logs.json"]))
-            command[-1].write_text('{"format":1,"sources":[]}')
-
-        with (
-            patch("verify_guide.subprocess.run", side_effect=publish),
-            patch("verify_guide.check_consumer"),
-            patch("verify_guide.fuse") as fuse,
-        ):
-            verify_guide.verify(None, self.work, "pack", False, False, inspect=True)
-            self.assertEqual(fuse.call_args.args[3], 5)
-        self.assertTrue(
-            (self.work / "mods/fieldguide/assets/woodshop/logs.json").is_file()
+        assets = self.guide(EMPTY_LESSONS, sources=["woodshop:logs.json"], inspect=True)
+        starter = verify_pack.ROOT / "examples/starter/woodshop/logs.json"
+        self.assertEqual(
+            (assets / "woodshop/logs.json").read_bytes(), starter.read_bytes()
         )
+        self.assertFalse((self.work / "content/woodshop/guide").exists())
 
     def test_direct_staging_rejects_linked_sources_before_any_copy(self):
         content = self.work / "content"

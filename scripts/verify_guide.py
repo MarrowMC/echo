@@ -19,6 +19,9 @@ from verify_pack import (
 )
 
 
+EMPTY_PROJECTS = "Open a page and press F6 to pin it."
+
+
 class Run:
     """One Minecraft process. Every interaction observes a fresh semantic tree."""
 
@@ -108,7 +111,7 @@ def session_projects(run: Run, extended: bool) -> None:
     run.key("Escape")
     run.key("G", until="search")
     run.click("projects")
-    run.expect("Open a lesson and press F6 to pin it.")
+    run.expect(EMPTY_PROJECTS)
     run.click("return")
 
 
@@ -141,10 +144,9 @@ def layout(run: Run, progress: str | None = None) -> None:
 
 
 def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -> None:
-    empty = "Open a lesson and press F6 to pin it."
     note = "Keep the east pier lit"
     first.click("projects")
-    first.expect(empty)
+    first.expect(EMPTY_PROJECTS)
     first.click("return")
     first.click("shortcut.1")
     first.click("next")
@@ -214,7 +216,7 @@ def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -
     again.expect("Unpin again to delete this project.")
     again.click("unpin")
     again.click("projects")
-    again.expect(empty)
+    again.expect(EMPTY_PROJECTS)
     again.key("Escape", until="hud.materials")
     again.expect("0 / 0 ready")
     again.check_before_quit()
@@ -393,7 +395,11 @@ def inspection(run: Run, extended: bool, persistent: bool) -> None:
     run.expect("woodshop:logs#page", "Lay a log sideways")
     run.shot("card-article")
     run.click("projects")
-    run.expect("Lay a log sideways", "0 / 0 ready")
+    run.expect("Lay a log sideways", "0 / 0 ready", "Open page")
+    absent("recipes")
+    run.key(296)  # F7 has no action on a project without recipes.
+    absent("recipe_heading")
+    run.expect("Open page")
     run.shot("card-plan")
     run.key("Escape", until="inspect.title")
     command("tp @p 8.5 79 5.5 0 -65", 35)
@@ -484,6 +490,23 @@ def stage_guide(
     return client
 
 
+def checked_content(source: Path, work: Path) -> Path:
+    """Keep pack output outside the source tree, including unfinished siblings."""
+    if source.is_symlink():
+        raise ValueError(f"Expected unlinked content: {source}")
+    if source.is_dir():
+        boundary = source
+    elif (
+        source.is_file() and source.suffix == ".json" and not source.parent.is_symlink()
+    ):
+        boundary = source.parent
+    else:
+        raise ValueError(f"Expected a content folder or publisher/card.json: {source}")
+    if work.resolve().is_relative_to(boundary.resolve()):
+        raise ValueError("Choose an output directory outside your content")
+    return source.resolve()
+
+
 def verify(
     runtime: Runtime,
     work: Path,
@@ -497,11 +520,7 @@ def verify(
     if content is not None:
         if mode != "pack" or extended:
             raise ValueError("Use --content with --pack-only and without --extended")
-        if content.is_symlink() or not content.is_dir():
-            raise ValueError(f"Expected an unlinked content directory: {content}")
-        content = content.resolve()
-        if work.resolve().is_relative_to(content):
-            raise ValueError("Choose an output directory outside your content")
+        content = checked_content(content, work)
     work.mkdir(parents=True, exist_ok=False)
     samples = content is None
     client = stage_guide(work / "mods", persistent, inspect=inspect, samples=samples)
@@ -518,7 +537,6 @@ def verify(
     else:
         subjects = work / "subjects.json"
         subjects.write_text("[]", encoding="utf-8")
-    check_consumer(runtime, client)
     index = work / "index.json"
     lessons = work / "lessons.json"
     subprocess.run(
@@ -538,6 +556,8 @@ def verify(
         cwd=ROOT,
         check=True,
     )
+    # Report invalid cards before installing and testing a consumer SDK.
+    check_consumer(runtime, client)
     # Custom builds have no demo shortcuts or diagram atlas.
     expected_assets = (4 if samples else 2) + stage_indexes(
         content,
@@ -567,7 +587,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--content",
         type=Path,
-        help="build only your publisher folders, without sample content (--pack-only)",
+        help="build one publisher/card.json or a folder of publishers, without samples (--pack-only)",
     )
     parser.add_argument(
         "--inspect",

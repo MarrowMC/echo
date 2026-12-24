@@ -103,8 +103,10 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
     if sh >= r.h + 45.0f32 {
         let hint = if app.view is .Editing(e) && e.picker.is_some() {
             "Left / Right: Recipe    Enter: Use    F6: Cancel"
+        } else if app.view is .Editing(e) && can_manage_recipes(e.draft, app.desk.reader.snapshot()) {
+            "F6: Back    F7: Recipes    F8: Save    F9: Open"
         } else if app.view is .Editing(_) {
-            "F6: Back    F7: Recipes    F8: Save    F9: Open step"
+            "F6: Back    F8: Save    F9: Open"
         } else { "F6: Back    Esc: Close" }
         if width(hint) < sw { centered("keys", hint, r.x, r.y + r.h + 9.0f32, r.w, INK) }
     }
