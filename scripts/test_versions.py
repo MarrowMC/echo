@@ -1,9 +1,12 @@
 """Offline release checks. No Minecraft installation or network required."""
 
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -532,9 +535,31 @@ class DocumentationChecks(unittest.TestCase):
         for pinned in re.findall(r"Minecraft (\d+\.\d+\.\d+)", controls):
             self.assertEqual(pinned, stable["mc"])
 
+    def command_error(self, name, args):
+        # Run the real __main__ path, including its argument parser, but don't
+        # boot an interpreter for every example or let it launch the SDK.
+        script = ROOT / "scripts" / name
+        stderr = StringIO()
+        with (
+            patch.dict(os.environ),
+            patch.object(sys, "argv", [str(script), *args]),
+            patch.object(subprocess, "Popen", side_effect=AssertionError("spawned")),
+            redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as stop,
+        ):
+            os.environ.pop("MARROW_SDK", None)
+            runpy.run_path(str(script), run_name="__main__")
+        self.assertEqual(stop.exception.code, 2)
+        return stderr.getvalue()
+
+    def test_unknown_flag_fails_before_sdk_discovery_and_restores_environment(self):
+        with patch.dict(os.environ, {"MARROW_SDK": "not-an-sdk"}):
+            message = self.command_error("verify_pack.py", ["--not-a-mode"])
+            self.assertIn("unrecognized arguments: --not-a-mode", message)
+            self.assertNotIn("set MARROW_SDK", message)
+            self.assertEqual(os.environ["MARROW_SDK"], "not-an-sdk")
+
     def test_documented_commands_parse_before_toolchain_discovery(self):
-        # No build or install: the verifier must stop at the missing SDK, not an unknown flag.
-        env = {k: v for k, v in os.environ.items() if k != "MARROW_SDK"}
         scripts = {
             "verify_guide.py",
             "verify_pack.py",
@@ -551,15 +576,7 @@ class DocumentationChecks(unittest.TestCase):
                 with self.subTest(doc=doc.name, command=command):
                     self.assertIn(name, scripts)
                     seen.add(name)
-                    result = subprocess.run(
-                        [sys.executable, "-B", ROOT / "scripts" / name, *args],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=10,
-                    )
-                    self.assertEqual(result.returncode, 2)
-                    self.assertIn("set MARROW_SDK", result.stderr)
+                    self.assertIn("set MARROW_SDK", self.command_error(name, args))
         self.assertEqual(seen, scripts)
 
     def test_local_markdown_targets_resolve(self):
