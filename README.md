@@ -8,7 +8,19 @@ Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack
 
 The [field guide](examples/fieldguide) is one example app built on that API. It supplies the game controls and storage, not a second set of planning rules. [Migrating a 0.2.x consumer](docs/library.md#upgrading-from-02x) requires a source change. This is a preview, not a stable SDK or a server-authoritative quest system.
 
-[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Define an extension](docs/library.md#define-an-extension) · [Write a page](docs/field-guide.md#add-a-page) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+[Versions and upgrades](#versions-and-upgrades) · [Library reference](docs/library.md) · [Define an extension](docs/library.md#define-an-extension) · [Write a card](docs/field-guide.md#make-a-block-card) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+
+## Make your first card
+
+Edit [one JSON file](examples/starter/woodshop/logs.json). It teaches a player how to place a log and shows the grain direction when they aim at it. Keep just `page` or `detail` if you only need one.
+
+From this checkout with Blood 0.0.22, preview just that file. You don't need Minecraft or Marrow:
+
+```sh
+blood run echo_index.main -- --preview examples/starter/woodshop/logs.json
+```
+
+The preview lists the page, the grain labels and a sample to try. Append `'minecraft:oak_log[axis=x]'` to see `Grain: East / west`. [Make your own pack](docs/field-guide.md#make-a-block-card) without shipping the demo content, or use the same [Blood API](docs/library.md#block-cards) in a mod.
 
 ## Use the library
 
@@ -52,7 +64,7 @@ With the [live prerequisites](docs/field-guide.md#live-prerequisites), press **G
 
 The default notebook lasts until you close the guide. `--inspect` grants the example `WorldRead`; `--world-save` independently grants `Save` for [local persistence](docs/field-guide.md#local-projects). Neither grants `WorldWrite`. The Echo library requests no game permissions.
 
-These are authored diagrams, not world reads. The [controls](docs/field-guide.md#controls) belong to the example client, not the Echo library.
+The diagrams are authored illustrations; Block info reads the actual client target. The [controls](docs/field-guide.md#controls) belong to the example client, not the Echo library.
 
 ## Check scaling
 

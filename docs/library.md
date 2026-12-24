@@ -122,7 +122,7 @@ blood run echo_index.main -- examples/subjects.json examples/content catalog.jso
 
 Choose distinct output files outside the content directory. Neither output can replace the subjects file.
 
-The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. Each [source](../examples/content) is an array of typed declarations with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
+The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. A source is either a [single block card](#block-cards) or an [array of typed declarations](../examples/content) with a `key` and a `target` (or `null` for a root). A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
 
 The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. The pack verifier preserves validated index bytes. Only deliberate test variants change the source list, and they must still fit the byte limit. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
 
@@ -133,6 +133,30 @@ A malformed or unreadable listed file prevents publication. A missing or incompa
 ```text
 access:pulse.json[0] access:pulse: bells:ready expected sound:cue@2, found sound:cue@1; update the reference or install a compatible definition
 ```
+
+## Block cards
+
+For [data-only authoring](field-guide.md#make-a-block-card), use one JSON object per file. In Blood, the same [card](../packages/echo/src/cards.blood) can be published directly:
+
+```blood
+let catalog = echo.Catalog.new()
+let card = echo.BlockCard {
+    block: "minecraft:oak_log",
+    page: .Some(echo.Article { title: "Roof beams", text: "Place a log against a side." }),
+    detail: .Some(echo.BlockDetail { label: "Grain", property: .Some("axis") })
+}
+assert catalog.add_block_card("workshop:logs", card).is_ok()
+let .Ok(guide) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
+let .Some(log) = echo.BlockState.parse("minecraft:oak_log[axis=x]") else { assert false; return }
+assert guide.follow(log.subject()) is .Ok(.Opened)
+assert guide.current() is .Some(page) && page.title == "Roof beams"
+```
+
+- `page` requires `title` and `text`. `locale` defaults to `en_us`, `keywords` to an empty list. `detail` is an ordinary [inspection definition](#add-block-information). Supply at least one. Invalid data or a collision rejects the whole edit.
+- `workshop/logs.json` gives the page ID `workshop:logs#page` (`echo:article` v1) and the line ID `workshop:logs#detail` (`echo:block_detail` v1). The base name is free for the block itself. Adding the other part later does not rename either. Multiple authors on one subject remain separate choices.
+- Check `reader.can_follow(block.subject())` before offering a link. This does not change the search, history or selection. A line without a matching page does not imply a guide link.
+- The pack builder calls `echo.index_content(subjects, assets)` to produce the canonical index and validated catalog together. It records new external block names in the index, not in the author’s namespace. It refuses to repair an unrelated dangling reference implicitly; list that shared block explicitly in the subjects file. This describes a block, not evidence it is installed.
+- `Catalog.load` accepts only blocks already approved by the index or an exact declaration. A changed asset cannot invent a root at runtime. `Reader.new` and `Reader.from_pack` combine the inline pages with regular lessons. Existing declaration arrays and guide sidecars keep their original meaning.
 
 ## Define an extension
 
@@ -192,7 +216,7 @@ Instead of `add_payload`, a publisher can put the same contribution in `yard/gau
 
 ## Add block information
 
-[Block info](field-guide.md#block-inspection) displays a registry identity even without an article. To add a line, declare the subject in your catalog and add a normal contribution in your publisher’s folder. Here is the complete [meter example](../tests/addons/meter/lamps.json):
+[Block info](field-guide.md#block-inspection) displays a registry identity even without an article. Use a [card](#block-cards) for a standalone line. For a full declaration, register the subject in your catalog and add a contribution in your publisher’s folder. Here is the complete [meter example](../tests/addons/meter/lamps.json):
 
 ```json
 [
@@ -227,6 +251,7 @@ assert rows == 1
 ```
 
 - **Load once:** [`Snapshot.block_details()`](../packages/echo/src/inspection.blood) validates compatible providers and returns an owned index. Build a replacement before discarding a working index. Only directly attached contributions to the exact connected `minecraft:block` version 1 subject apply. No loose name matching.
+- **For author tools:** `details.visit_rules({ target, source, rule => ... })` visits validated definitions in contribution ID order within each block. Return `.Stop` to end the scan. The [offline preview](../tools/echo_index/main.blood) can suggest sample inputs from these definitions without guessing world state.
 - **On target change:** resolve the complete registry name with Marrow and parse it with `BlockState.parse`. Use `subject()` for the guide and `property(name)` for raw readings. A numeric state ID is a local cache key, never a bookmark. The [client](../examples/fieldguide/inspection.blood) rechecks the aimed cell and drops the card on a miss or unknown state.
 - **Other kinds of information:** `snapshot.inspectors<T, I, D, V>()` uses the same [extension contract](#define-an-extension) as `bind`. Instead of choosing one winner, `visit(subject, current_input, emit)` evaluates all exact providers in public-ID order, stopping at `.Stop`. See the [two independent kiln providers](../examples/reader/inspection_tests.blood). A machine display should pass a fresh sample when its readings change, even if the block stays the same. The sample guide reads block states only. Data does not install code, grant permissions or expose another mod’s private state.
 

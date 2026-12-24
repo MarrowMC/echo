@@ -6,7 +6,7 @@ The [field guide](../examples/fieldguide) is one Marrow client of [Echo](../pack
 
 Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned Minecraft and Marrow versions](../README.md#versions-and-upgrades). These shortcuts are currently fixed in the example, not registered in Minecraft’s Key Binds screen. Release other keys and mouse buttons, then press **G** while no other screen is open. Escape closes the guide. It does not pause the game.
 
-- **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language. Search checks every word against the public ID, translated title, summary, keywords and captions.
+- **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language when the book offers more than one. Search checks every word against the public ID, translated title, summary, keywords and captions.
 - **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
 - **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. The reader remembers up to 32 transitions including the highlighted result and paused frame. A changed search starts a new history.
 
@@ -26,7 +26,7 @@ Press **H** alone in the world, or choose **HUD** in the guide’s library when 
 
 A pack can enable a small read-only card like [Waila](https://www.curseforge.com/minecraft/mc-mods/waila). Aim at a block to see its name and registry ID, such as `minecraft:redstone_lamp`. A pack can add a live reading or a tip. Point at stone instead and the lamp’s lines disappear. Look into the sky, at an entity or into an unavailable section and there is no card. The title is derived from the registry path, not a translation or verified publisher name.
 
-- **Player:** In the HUD editor, select **Block info** to hide, move, scale or reset it. The card never captures input. If you open the guide while a cataloged block is displayed, **About: Redstone Lamp** (for example) follows that exact subject. One page opens directly; several offer a choice. Nothing opens automatically.
+- **Player:** In the HUD editor, select **Block info** to hide, move, scale or reset it. The card never captures input. When the displayed block has related pages, the guide offers an **About** link for that exact subject. One page opens directly; several offer a choice. Nothing opens automatically.
 - **Pack maker:** Add `--inspect` to the [guide build](../README.md#try-the-field-guide). The example [book settings](../examples/fieldguide/assets/fieldguide/book.json) choose the initial widget and `max_details` (zero for identity only). Player overrides take precedence. The display only draws whole detail lines that fit. No new shortcut is installed.
 - **Mod developer:** [Publish a note or a state property](library.md#add-block-information), or use your own linked Blood provider. No Waila jar, recipe browser or world modification is involved.
 
@@ -38,7 +38,7 @@ With the [live prerequisites](#live-prerequisites), this command uses a disposab
 python3 scripts/verify_guide.py --inspect --extended --world-save --out dist/live-inspection
 ```
 
-The driver, not the mod, places the lamp, changes its power source and replaces it with stone. It checks the lamp’s observed `lit` property, the extra author’s tip, the guide link, hiding, placement, target loss and the saved scale after a restart. This does not establish server-side power, inventory contents or quest credit.
+The driver, not the mod, places the lamp, changes its power source and replaces it with stone. It checks the lamp’s observed `lit` property, the extra author’s tip, the guide link, hiding, placement, target loss and the saved scale after a restart. The same scenario turns a log sideways and opens its page and project from one [card](../examples/starter/woodshop/logs.json). This does not establish server-side power, inventory contents or quest credit.
 
 ## Local projects
 
@@ -48,6 +48,8 @@ Every build includes the same project editor. **The default keeps projects only 
 2. Choose **Recipes** or press **F7**. Use Left and Right to compare **Direct power** and **Lever switch**. With [Keeper](../tests/addons/keeper/notes.json) installed you can also choose **Wire run**. Check the source ID and ingredients before selecting **Use recipe** or pressing Enter. F6 cancels the preview. Browsing does not save or replace anything.
 3. Mark individual rows. Recipe ingredients come first, then your personal rows. The count shows ready rows, not inventory items. Switching recipes resets only the ingredient marks. **Remove recipe** returns to your personal list. Choose **Save** or press **F8** to accept the draft, including any pending material. **Discard** leaves the previous project intact.
 4. From a result list, press **F6** for saved projects. Use the header arrows to switch pins. **F9** opens the saved page at its named step, paused. **Unpin** requires confirmation and removes the whole project.
+
+Pages without recipes still support notes and personal materials. The editor hides **Recipes** and ignores F7 unless a recipe is offered or already saved.
 
 Every exact page contract has one pin. Re-pinning a different frame on the same page preserves the note and materials. If a recipe disappears or its requirements change, the editor flags the saved choice. Its old rows and marks remain usable. Nothing picks a replacement. If the page itself disappears, edit the pin from the list. See [selection and storage rules](library.md#save-local-projects).
 
@@ -77,11 +79,50 @@ A publisher can extend another author’s lesson without changing its files. Add
 ]
 ```
 
-Use a unique key in your namespace and a nonempty name. Give each ingredient a distinct typed item reference, a name and a positive whole quantity. Omit `ready`: only the player can check a row. The payload defines a planning alternative, not a new Minecraft crafting recipe. The [existing importer](../tools/echo_index/main.blood) validates these declarations in the catalog pass; no recipe registry or second index is necessary.
+Use a unique key in your namespace and a nonempty name. Give each ingredient a distinct typed item reference, a name and a positive whole quantity. Omit `ready`: only the player can check a row. The payload defines a planning alternative, not a new Minecraft crafting recipe. The [importer](../tools/echo_index/main.blood) validates these declarations in the catalog pass; no recipe registry or second index is necessary.
+
+## Make a block card
+
+A block card can add a guide page, an on-screen line, or both. No Blood code, separate page file or list of blocks is required.
+
+**1. Make a folder.** Put a file such as `my-pack/workshop/logs.json` inside it. The middle folder is your author name. The filename is the permanent name of this entry. Both can match your block, for example `mill/press.json` for `mill:press`. Use lowercase letters, digits, dots, underscores and hyphens. Do not start a name with a dot.
+
+**2. Write what you want players to see.** This is a complete file:
+
+```json
+{
+  "block": "minecraft:oak_log",
+  "page": {"title": "Roof beams", "text": "Place a log against the side of another block."},
+  "detail": {"label": "Tip", "text": "Use the side face"}
+}
+```
+
+The [starter card](../examples/starter/woodshop/logs.json) reads `axis` instead of showing fixed text. Use `property` and optional `values` to turn the game’s state into words. The author chooses those words. A missing reading never invents an answer.
+
+**3. Check before launching.** From the repository root, use Blood 0.0.22. The first command reads only the selected file. The second checks all publishers together against a sample you supply. Neither reads a world.
+
+```sh
+blood run echo_index.main -- --preview my-pack/workshop/logs.json
+blood run echo_index.main -- --preview my-pack 'minecraft:oak_log[axis=x]'
+```
+
+Expect `Tip: Use the side face` and `Roof beams`. For a property with named values, the first command also suggests a sample. A missing property or untranslated value explains why its line stays hidden. A typo such as `page.txet` reports the file and valid fields. Fix the file and run the command again. Preview writes no indexes.
+
+**4. Build just your pack.** Set up the [stable SDK](../README.md#versions-and-upgrades) and choose a new output folder outside your content:
+
+```sh
+python3 scripts/verify_guide.py --content my-pack/workshop/logs.json --pack-only --inspect --out dist/my-guide
+```
+
+Use the file path to leave unfinished neighbors out. For the whole pack, use `--content my-pack`, the folder **above** the publisher folders. The card keeps the same ID either way. Neither build adds the sample lamp, links or artwork.
+
+`--content` requires `--pack-only` and cannot be combined with `--extended`. Omit `--inspect` for a guide without crosshair access. `--world-save` is independent. The command verifies `guide.clot` without installing it in a world.
+
+Players can search for the article and pin it as a project. With inspection enabled, they can also aim at the block and open **About**. Renaming the folder or file changes its saved identity; edit the title or text instead. For translations, timelines and advanced links, use the full format below.
 
 ## Add a page
 
-The smallest independent add-on is a folder under [examples/content](../examples/content). Use a new publisher name. For example, the [keeper](../tests/addons/keeper) adds two articles to existing subjects without editing either original publisher or the guide.
+For the full format, add a publisher folder under [examples/content](../examples/content). Use a new publisher name. For example, the [keeper](../tests/addons/keeper) adds two articles to existing subjects without editing either original publisher or the guide.
 
 1. Declare your own public name in `<publisher>/<file>.json`. Give the entry a `key` and the exact typed `target` it describes. To create an independent root use `null`. See [notes.json](../tests/addons/keeper/notes.json).
 2. Put a lesson in `<publisher>/guide/<file>.json`. Set `anchor` to **your key**, not the target. One page may bind to each anchor. This checks names, not publisher authenticity. See [circuit.json](../tests/addons/keeper/guide/circuit.json).
@@ -102,7 +143,7 @@ blood run echo_index.main -- examples/subjects.json "$out/content" \
   "$out/catalog.json" --guide "$out/lessons.json"
 ```
 
-The importer validates all four pages against the catalog before writing either file. The verifier stages the original index bytes, including non-ASCII text. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../scripts/verify_guide.py) does this in a private directory with `--extended`. For your own documents, put the publisher folder under `examples/content` and build with `--pack-only`. The live scenario assertions target the fixtures, not arbitrary books.
+The importer validates all four pages against the catalog before writing either file. The verifier stages the original index bytes, including non-ASCII text. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../scripts/verify_guide.py) does this in a private directory with `--extended`. For your own documents, follow [the custom pack steps](#make-a-block-card). The live scenario assertions target the fixtures, not arbitrary books.
 
 The default catalog-only command skips the guide folder. Guide mode only reads directly contained JSON files there. It skips hidden entries, symlinks and deeper directories. Guide asset names are lowercase `publisher:guide/file.json`, at most 256 bytes. Use letters, digits, dots, underscores and hyphens in each name, with no leading dot. Each index lists at most 64 sources. Each source and each index is limited to 64 KiB. Failures such as a duplicate anchor, wrong publisher, missing file or incomplete translation reject the candidate guide. The core catalog does not depend on that candidate.
 
@@ -153,6 +194,7 @@ python3 scripts/verify_guide.py --world-save --extended --out dist/live-planner
 
 The [stable verification commands](../README.md#run-the-minecraft-proof) check the compiled grants for each storage mode. We ran both the base and Keeper catalogs in session and world-save mode on Linux ARM64 with Marrow 0.3.6 and Minecraft 26.4.1. The automated driver checks the UI tree and captures game frames; these are not physical keyboard tests.
 
+- A separate build with only [one card](../examples/starter/woodshop/logs.json) and two generated indexes showed both grain directions. The player could open **About: Oak Log**, pin the article, add 12 logs and return to the same page. With no recipe provider, F7 left the notebook open. Rebuilding from the whole starter folder produced the same pack and both lockfiles byte for byte on this host.
 - The [default guide run](../scripts/verify_guide.py) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
 - Both world-save runs restored the passive overlay before any shortcut in a second game process. The saved tally was **2 / 3 ready** with the base catalog and **2 / 4 ready** with Keeper. Each run checked the selected recipe, marks, manual row, note and paused step. Discarding a recipe removal kept the saved choice. Confirming **Unpin** changed the overlay to **0 / 0 ready**. This tests a clean restart, not crash durability.
 - A separate three-launch test on the [earlier development host](https://github.com/MarrowMC/marrow/commit/7a1e8ba35bc98f80e6fbe950fff0c9be04d7d865) used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
