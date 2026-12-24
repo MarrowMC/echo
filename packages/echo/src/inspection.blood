@@ -65,6 +65,8 @@ priv fn property_token(text: str) -> bool {
     true
 }
 
+priv fn block_ref(move id: str) -> Ref { Ref { id: move id, kind: "minecraft:block", version: 1 } }
+
 /// Accept a complete Marrow block name, with or without [property=value,...].
 /// A truncated or duplicate property is not evidence of a usable state.
 pub fn BlockState.parse(name: str) -> Option<BlockState> {
@@ -94,8 +96,7 @@ pub fn BlockState.parse(name: str) -> Option<BlockState> {
             }
         }
     }
-    let target = Ref { id: id.clone(), kind: "minecraft:block", version: 1 }
-    .Some(BlockState { target: move target, properties: move properties })
+    .Some(BlockState { target: block_ref(id.clone()), properties: move properties })
 }
 
 /// The same exact definition may also have lessons, plans and other contributions.

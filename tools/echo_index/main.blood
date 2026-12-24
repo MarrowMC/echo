@@ -5,6 +5,8 @@ priv struct Build {
     index: str
     guide: Option<str>
     problems: Vec<str>
+    reader: Option<echo.Reader>
+    details: echo.BlockDetails
 }
 
 priv fn read_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
@@ -30,6 +32,10 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
     let .Ok(subjects) = try std.json.decode<Vec<echo.Ref>>(raw) else {
         return .Err("expected an array of public subjects in $subjects_path")
     }
+    compile_sources(subjects, root, include_guide)
+}
+
+priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool) -> Result<Build, str> needs { std.sys.Fs } {
     let .Ok(publishers) = try std.sys.Fs.list(root) else { return .Err("cannot list $root") }
     let assets = Map.new<str, str>()
     let pages = Map.new<str, str>()
@@ -47,26 +53,25 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
             }
         }
     }
-    let index = echo.index_json(subjects, assets.keys())
-    let catalog = match echo.Catalog.load(index, { name => assets.lookup(name) }) {
-        .Ok(c) => move c,
-        .Err(error) => return .Err(error.describe()),
+    if subjects.is_empty() && assets.is_empty() {
+        return .Err("No content in $root. Point at the folder containing publisher folders, e.g. content/author/page.json")
     }
+    let (index, catalog) = echo.index_content(subjects, assets).map_err { move issue => issue.describe() }?
     let problems = Vec.new<str>()
     for diagnostic in catalog.diagnostics() {
         problems.push(diagnostic.describe())
     }
     let snapshot = echo.Catalog.publish(move catalog)
-    if snapshot.block_details() is .Err(issue) { return .Err(issue.describe()) }
+    let details = snapshot.block_details().map_err { move issue => issue.describe() }?
     let guide: Option<str> = .None
+    let reader: Option<echo.Reader> = .None
     if include_guide {
         let manifest = echo.lesson_index_json(pages.keys())
-        if echo.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us") is .Err(error) {
-            return .Err(error.describe())
-        }
+        let book = echo.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us")
+        reader = .Some(book.map_err { move error => error.describe() }?)
         guide = .Some(move manifest)
     }
-    .Ok(Build { index: move index, guide: move guide, problems: move problems })
+    .Ok(Build { index: move index, guide: move guide, problems: move problems, reader: move reader, details: move details })
 }
 
 // Resolve existing ancestors as well as the filename. Lexical normalization
@@ -88,10 +93,52 @@ priv fn check_output(path: str, subjects: str, root: str) -> Result<str, str> ne
     .Ok(move file)
 }
 
+priv fn preview_page(page: echo.Page) -> str {
+    "${page.title}  [${page.anchor.id}]\n${page.summary}\n"
+}
+
+// Preview uses the very same published reader and inspection rules as the
+// client. A state supplied by the author is a sample, never a world reading.
+priv fn preview(root: str, sample: Option<str>) -> Result<str, str> needs { std.sys.Fs } {
+    let build = compile_sources([], root, true)?
+    let .Some(reader) = move build.reader else { return .Err("No guide loaded") }
+    let report = ""
+    for warning in build.problems { report.push("Warning: $warning\n") }
+    if sample is .Some(name) {
+        let .Some(block) = echo.BlockState.parse(name) else { return .Err("Expected a block ID or block state, not $name") }
+        if !reader.snapshot().has_path(block.subject()) { return .Err("No subject for ${block.subject().id}") }
+        report.push("Sample: $name\n")
+        build.details.visit(block, { _, label, value =>
+            report.push("$label: $value\n")
+            .Continue
+        })
+        match reader.follow(block.subject()) {
+            .Err(issue) => return .Err(issue.describe()),
+            .Ok(.Opened) => {
+                if reader.current() is .Some(page) { report.push(preview_page(page)) }
+                return .Ok(move report)
+            },
+            .Ok(.NoMatch) => return .Ok(move report),
+            .Ok(.Choices) => (),
+        }
+    }
+    for i in 0..reader.count() {
+        if reader.result(i) is .Some(page) { report.push(preview_page(page)) }
+    }
+    if report.is_empty() { report = "No pages. Supply a block state to preview inspection lines.\n" }
+    .Ok(move report)
+}
+
 priv fn build_indexes(args: Vec<str>) -> Result<(), str> needs { std.sys.Stdio, std.sys.Fs } {
+    if (args.len() == 2 || args.len() == 3) && args[0] == "--preview" {
+        let sample: Option<str> = if args.len() == 3 { .Some(args[2].clone()) } else { .None }
+        let report = preview(args[1], sample)?
+        let .Ok(_) = try std.sys.Stdio.write_out(report) else { return .Err("Cannot print preview") }
+        return .Ok(())
+    }
     let include_guide = args.len() == 5 && args[3] == "--guide"
     if args.len() != 3 && !include_guide {
-        return .Err("usage: echo-index SUBJECTS.json CONTENT_DIR OUTPUT.json [--guide LESSONS.json]")
+        return .Err("usage: echo-index SUBJECTS.json CONTENT_DIR OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT_DIR [BLOCK_STATE]")
     }
     let subjects = canonical(args[0])?
     let root = canonical(args[1])?

@@ -70,6 +70,55 @@ test "bad inspection data names its source and never replaces an index" {
     }
 }
 
+test "card preview uses the real reader and property mapping without writing any files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("starter/woodshop")?
+        std.sys.Fs.write_atomic("starter/woodshop/logs.json", """
+        {"block":"minecraft:oak_log", "page":{"title":"Beams","text":"Place on a side."},
+         "detail":{"label":"Grain", "property":"axis", "values":{"x":"Across"}}}
+        """)?
+        let .Ok(pages) = preview("starter", .None) else { assert false; return }
+        assert pages.contains("Beams") && pages.contains("Place on a side.") && pages.contains("woodshop:logs")
+        let .Ok(report) = preview("starter", .Some("minecraft:oak_log[axis=x]")) else { assert false; return }
+        assert report.contains("Grain: Across") && report.contains("Beams")
+        assert preview("starter", .Some("minecraft:oak_log[axis=z]")) is .Ok(other) && !other.contains("Grain:")
+        assert preview("starter", .Some("minecraft:birch_log")) is .Err(problem) && problem.contains("birch_log")
+        assert preview("starter", .Some("not-a-block")) is .Err(_)
+        assert std.sys.Fs.list("starter")?.len() == 1 && std.sys.Fs.list("starter/woodshop")?.len() == 1
+    }
+}
+
+test "a malformed card leaves both previous indexes untouched and identifies the file" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("content/grove")?
+        std.sys.Fs.write_atomic("subjects.json", "[]")?
+        std.sys.Fs.write_atomic("content/grove/logs.json", """
+        {"block":"minecraft:oak_log", "page":{"title":"Logs", "txet":"Wiring"}}
+        """)?
+        std.sys.Fs.write_atomic("index.json", "previous catalog")?
+        std.sys.Fs.write_atomic("lessons.json", "previous lessons")?
+        let result = build_indexes(["subjects.json", "content", "index.json", "--guide", "lessons.json"])
+        assert result is .Err(problem) && problem.contains("grove:logs.json") && problem.contains("page.txet")
+        assert read_file("index.json") is .Ok("previous catalog")
+        assert read_file("lessons.json") is .Ok("previous lessons")
+    }
+}
+
+test "preview explains the publisher folder and keeps optional link warnings nonfatal" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("pack/tips")?
+        std.sys.Fs.write_atomic("pack/tips/beam.json", """
+        {"block":"minecraft:oak_log","page":{"title":"Beams","text":"Make a frame."}}
+        """)?
+        assert preview("pack/tips", .None) is .Err(problem) && problem.contains("publisher")
+        std.sys.Fs.write_atomic("pack/tips/links.json", """
+        [{"key":{"id":"tips:optional","kind":"tips:link","version":1},
+          "target":{"id":"other:topic","kind":"other:page","version":1}}]
+        """)?
+        assert preview("pack", .None) is .Ok(report) && report.contains("other:topic") && report.contains("Beams")
+    }
+}
+
 test "preflight protects authored JSON before either output can change" {
     provide { std.sys.MemFs, std.sys.SystemStdio } {
         std.sys.Fs.make_dir_all("content/pier")?

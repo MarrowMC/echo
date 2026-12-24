@@ -73,17 +73,53 @@ pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Iss
     if index.len() > ASSET_LIMIT { return .Err(.TooLarge("index")) }
     let .Ok(spec) = try std.json.decode<Index>(index) else { return .Err(.Malformed("index")) }
     if spec.format != 1 { return .Err(.UnsupportedFormat(spec.format)) }
+    let (catalog, cards) = read_sources(spec, read)?
+    for source in cards {
+        if !catalog.entries.contains(source.card.block) {
+            return .Err(invalid_card(source.name, "Unlisted block ${source.card.block}; rebuild the catalog index"))
+        }
+        register_card(mut catalog, source)?
+    }
+    .Ok(move catalog)
+}
+
+/// Assemble an author's folder in memory. Only the pack builder may declare
+/// a new external block. A runtime asset cannot extend the approved root list.
+pub fn index_content(subjects: Vec<Ref>, assets: Map<str, str>) -> Result<(str, Catalog), Issue> {
+    let names = assets.keys()
+    names.sort()
+    let spec = Index { format: 1, subjects: subjects.clone(), sources: move names }
+    let (catalog, cards) = read_sources(spec, { name => assets.lookup(name) })?
+    for source in cards {
+        let inferred = !catalog.entries.contains(source.card.block)
+        register_card(mut catalog, source)?
+        if inferred { spec.subjects.push(block_ref(source.card.block.clone())) }
+    }
+    spec.subjects.sort_by { a, b => a.id.cmp(b.id) }
+    let index = std.json.encode(spec)
+    if index.len() > ASSET_LIMIT { return .Err(.TooLarge("index")) }
+    .Ok((move index, move catalog))
+}
+
+// Resolve explicit declarations first, regardless of source order. Each asset
+// is read just once; cards are small owned definitions, not a second file list.
+priv fn read_sources(spec: Index, read: str -> Option<str>) -> Result<(Catalog, Vec<CardSource>), Issue> from { read } {
     if spec.sources.len() > SOURCE_LIMIT { return .Err(.TooLarge("index")) }
     let c = Catalog.new()
     for subject in spec.subjects {
         c.add(subject, .None)?
     }
     let seen = Set.new<str>()
+    let cards = Vec.new<CardSource>()
     for name in spec.sources {
         if !seen.insert(name.clone()) { return .Err(.Duplicate(name.clone())) }
         if !qualified(name, false) { return .Err(.Invalid(name.clone())) }
         let .Some(raw) = read(name) else { return .Err(.Unreadable(name.clone())) }
         if raw.len() > ASSET_LIMIT { return .Err(.TooLarge(name.clone())) }
+        if is_card(raw) {
+            cards.push(read_card(name, raw)?)
+            continue
+        }
         let .Ok(entries) = try std.json.decode<Vec<Declaration>>(raw) else {
             return .Err(.Malformed(name.clone()))
         }
@@ -113,5 +149,5 @@ pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Iss
             i += 1
         }
     }
-    .Ok(move c)
+    .Ok((move c, move cards))
 }

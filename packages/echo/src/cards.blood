@@ -1,0 +1,159 @@
+namespace echo
+
+/// A plain guide page. Timelines and multiple editions use the full Lesson format.
+@derive(std.Json)
+pub struct Article {
+    pub title: str
+    pub text: str
+    pub locale: str = "en_us"
+    pub keywords: Vec<str> = []
+}
+
+/// One block, an optional guide page and an optional inspection line.
+/// The registry name describes a subject; it does not register an in-game block.
+@derive(std.Json)
+pub struct BlockCard {
+    pub block: str
+    pub page: Option<Article> = .None
+    pub detail: Option<BlockDetail> = .None
+}
+
+// An object at publisher:file.json is a card. Existing declaration arrays
+// keep their original format and do not pay for a second parse or read.
+priv struct CardSource {
+    name: str
+    id: str
+    card: BlockCard
+}
+
+priv fn is_card(raw: str) -> bool {
+    for c in raw.chars() {
+        if c > 32 { return c == '{' }
+    }
+    false
+}
+
+// The derived decoder tolerates unknown fields. In a hand-written card that
+// can silently lose an entire guide page or an inspection line.
+priv fn named_field(names: [str], key: str) -> bool {
+    for name in names { if name == key { return true } }
+    false
+}
+
+priv fn check_fields(cursor: std.json.Cursor, path: str, required: [str], optional: [str]) -> Option<str> fails { std.json.Bad } {
+    if cursor.kind()? != .Object { return .Some("Expected an object for $path") }
+    let it = cursor
+    let seen = Set.new<str>()
+    loop {
+        let .Some(field) = it.next_field()? else { break }
+        let key = field.key_str()?
+        if !text_ok(key, ASSET_LIMIT) { return .Some("Invalid field name in $path") }
+        if !seen.insert(key.clone()) { return .Some("Duplicate field $path$key") }
+        // The values dictionary has open keys, not a schema of its own.
+        if required.is_empty() && optional.is_empty() { continue }
+        if named_field(required, key) || named_field(optional, key) { continue }
+        let names = required.to_vec()
+        for name in optional { names.push(name.clone()) }
+        return .Some("Unknown field $path$key. Expected: ${std.text.join(names, ", ")}")
+    }
+    for name in required {
+        if !seen.contains(name) { return .Some("Missing field $path$name") }
+    }
+    .None
+}
+
+priv fn card_problem(raw: str) -> Option<str> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(raw)
+    if check_fields(root, "", ["block"], ["page", "detail"])? is .Some(error) { return .Some(move error) }
+    if root.opt_field("page")? is .Some(page) && page.kind()? != .Null {
+        let problem = check_fields(page, "page.", ["title", "text"], ["locale", "keywords"])?
+        if problem.is_some() { return move problem }
+    }
+    if root.opt_field("detail")? is .Some(detail) && detail.kind()? != .Null {
+        let problem = check_fields(detail, "detail.", ["label"], ["text", "property", "values"])?
+        if problem.is_some() { return move problem }
+        if detail.opt_field("values")? is .Some(values) && values.kind()? != .Null {
+            return check_fields(values, "detail.values.", [], [])?
+        }
+    }
+    .None
+}
+
+priv fn read_card(name: str, raw: str) -> Result<CardSource, Issue> {
+    let .Ok(colon) = try name.find(":") else { return .Err(.Invalid(name.clone())) }
+    if !name.ends_with(".json") || !segment(name[0..colon]) || !segment(name[colon + 1..name.len() - 5]) {
+        return .Err(invalid_card(name, "Use publisher:name.json for a block card"))
+    }
+    let .Ok(problem) = try card_problem(raw) else { return .Err(.Malformed(name.clone())) }
+    if problem is .Some(reason) { return .Err(invalid_card(name, move reason)) }
+    let .Ok(card) = try std.json.decode<BlockCard>(raw) else {
+        return .Err(invalid_card(name, "Expected block and a page (title, text) or detail (label, text or property)"))
+    }
+    let id: str = name[0..name.len() - 5]
+    .Ok(CardSource { name: name.clone(), id: id.clone(), card: move card })
+}
+
+priv fn register_card(mut c: Catalog, source: CardSource) -> Result<(), Issue> {
+    if c.add_block_card(source.id, source.card) is .Err(issue) {
+        let reason = match move issue {
+            .InvalidExtension { reason, .. } => move reason,
+            other => other.describe(),
+        }
+        return .Err(invalid_card(source.name, move reason))
+    }
+    if source.card.page.is_some() {
+        c.origins.insert(source.id.clone(), Origin { asset: source.name.clone(), index: 0 })
+    }
+    if source.card.detail.is_some() {
+        c.origins.insert("${source.id}#detail", Origin { asset: source.name.clone(), index: 0 })
+    }
+    .Ok(())
+}
+
+priv fn article_lesson(id: str, article: Article) -> Result<Lesson, Issue> {
+    if article.title.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.title")) }
+    if article.text.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.text")) }
+    if article.locale.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.locale or omit it")) }
+    let key = Ref { id: id.clone(), kind: "echo:article", version: 1 }
+    let edition = Edition {
+        locale: article.locale.clone(), title: article.title.clone(), summary: article.text.clone(),
+        keywords: article.keywords.clone(), captions: Map.new<str, str>()
+    }
+    .Ok(Lesson { anchor: move key, editions: [move edition], frames: [] })
+}
+
+priv fn invalid_card(id: str, move reason: str) -> Issue {
+    .InvalidExtension { id: id.clone(), origin: .None, reason: move reason }
+}
+
+/// Add the whole card or nothing. The page keeps id, and the inspection line
+/// keeps id#detail even when one or the other is omitted.
+pub fn Catalog.add_block_card(mut c: Catalog, id: str, card: BlockCard) -> Result<(), Issue> {
+    if !qualified(id, false) { return .Err(.Invalid(id.clone())) }
+    if !valid_block_id(card.block) { return .Err(invalid_card(id, "Expected a block ID like minecraft:oak_log")) }
+    if card.page.is_none() && card.detail.is_none() { return .Err(invalid_card(id, "Add a page or a detail")) }
+    let target = block_ref(card.block.clone())
+    let known = c.entries.contains(target.id)
+    if known { let _ = resolve_slot(c, target)? }
+    else if c.incoming.contains(target) {
+        return .Err(invalid_card(id, "Add ${target.id} to the explicit subjects list; another declaration already depends on it"))
+    }
+    let article: Option<Lesson> = .None
+    if card.page is .Some(page) {
+        if id == target.id || c.entries.contains(id) { return .Err(.Duplicate(id.clone())) }
+        article = .Some(article_lesson(id, page)?)
+    }
+    // The detail is the only fallible insertion left. Its fragment cannot
+    // collide with the preflighted block and page, which have no fragments.
+    if card.detail is .Some(detail) {
+        if detail.validate(target) is .Err(reason) { return .Err(invalid_card(id, move reason)) }
+        let key = Ref { id: "${id}#detail", kind: "echo:block_detail", version: 1 }
+        c.add_payload(key, target, detail)?
+    }
+    if !known { c.add(target, .None)? }
+    if article is .Some(lesson) {
+        c.add(lesson.anchor, .Some(move target))?
+        c.articles.push(move lesson)
+    }
+    .Ok(())
+}
