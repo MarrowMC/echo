@@ -1,6 +1,6 @@
 # Echo
 
-**Echo 0.3.0 preview** · Minecraft 26.4.1 · Marrow 0.3.6 · Blood 0.0.22 · JDK 25
+**Echo 0.3.0 preview** · Minecraft 26.4.1 · Marrow 0.3.6 · Blood 0.0.23 · JDK 25
 
 Echo is a Blood library for [Marrow](https://github.com/MarrowMC/marrow). A pack author can link an article to a block, attach a hint to a named lesson step, or add a second explanation without changing the original mod.
 
@@ -14,7 +14,7 @@ The [field guide](examples/fieldguide) is one example app built on that API. It 
 
 Edit [one JSON file](examples/starter/woodshop/logs.json). It teaches a player how to place a log and shows the grain direction when they aim at it. Keep just `page` or `detail` if you only need one.
 
-From this checkout with Blood 0.0.22, preview just that file. You don't need Minecraft or Marrow:
+From this checkout with Blood 0.0.23, preview just that file. You don't need Minecraft or Marrow:
 
 ```sh
 blood run echo_index.main -- --preview examples/starter/woodshop/logs.json
@@ -75,7 +75,7 @@ Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_byte
 [versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.6`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
 
 - **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.6](https://github.com/MarrowMC/marrow/tree/354b1bc4837372c769683f451bfa714133f5add8). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
-- **Nightly** requires `--channel nightly` or `MARROW_CHANNEL=nightly` and Blood 0.0.22. The flag overrides the environment. Use a clean development checkout, preferably separate from stable. The verifier pins its exact commit and generated SDK schema even if the SemVer matches stable. Changing channels does not change the Minecraft target. `--track lts` refuses until an LTS is designated.
+- **Nightly** requires `--channel nightly` or `MARROW_CHANNEL=nightly` and Blood 0.0.23. The flag overrides the environment. Use a clean development checkout, preferably separate from stable. The verifier pins its exact commit and generated SDK schema even if the SemVer matches stable. Changing channels does not change the Minecraft target. `--track lts` refuses until an LTS is designated.
 - **Keep an existing world pinned.** Retain the pack, both lockfiles and its original source revisions. Build updates separately. Compare a copy of the save before any manual migration. Never point a newer Minecraft at the only copy of a world.
 
 ```sh

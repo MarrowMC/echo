@@ -101,7 +101,7 @@ Keep the title, locale and each keyword on one line. In `page.text`, use `\n` or
 
 The [starter card](../examples/starter/woodshop/logs.json) reads `axis` instead of showing fixed text. Use `property` and optional `values` to turn the game’s state into words. The author chooses those words. A missing reading never invents an answer.
 
-**3. Check before launching.** From the repository root, use Blood 0.0.22. The first command reads only the selected file. The second checks all publishers together against a sample you supply. Neither reads a world.
+**3. Check before launching.** From the repository root, use Blood 0.0.23. The first command reads only the selected file. The second checks all publishers together against a sample you supply. Neither reads a world.
 
 ```sh
 blood run echo_index.main -- --preview my-pack/workshop/logs.json
