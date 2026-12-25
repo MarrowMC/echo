@@ -153,6 +153,7 @@ assert guide.current() is .Some(page) && page.title == "Roof beams"
 ```
 
 - `page` requires `title` and `text`. `locale` defaults to `en_us`, `keywords` to an empty list. `detail` is an ordinary [inspection definition](#add-block-information). Supply at least one. Invalid data or a collision rejects the whole edit.
+- Direct Blood articles and decoded JSON pages share one `ASSET_LIMIT` (64 KiB) budget for the UTF-8 bytes of title, text, locale and keywords, plus one separator byte per keyword. Only `page.text` accepts line breaks (LF or CRLF). Other control characters are rejected. JSON source files must also fit the separate 64 KiB file limit.
 - `workshop/logs.json` gives the page ID `workshop:logs#page` (`echo:article` v1) and the line ID `workshop:logs#detail` (`echo:block_detail` v1). The base name is free for the block itself. Adding the other part later does not rename either. Multiple authors on one subject remain separate choices.
 - Check `reader.can_follow(block.subject())` before offering a link. This does not change the search, history or selection. A line without a matching page does not imply a guide link.
 - The pack builder calls `echo.index_content(subjects, assets)` to produce the canonical index and validated catalog together. It records new external block names in the index, not in the author’s namespace. It refuses to repair an unrelated dangling reference implicitly; list that shared block explicitly in the subjects file. This describes a block, not evidence it is installed.

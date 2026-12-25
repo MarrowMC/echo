@@ -182,6 +182,51 @@ test "card validation uses author field names rather than internal lesson vocabu
     assert !problem.contains("edition") && !problem.contains("summary")
 }
 
+test "direct articles share one UTF-8 budget and reject the entire edit on overflow" {
+    let catalog = echo.Catalog.new()
+    let .Some(press) = echo.BlockState.parse("mill:press") else { assert false; return }
+    let body = ""
+    // Two bytes of title, five of locale, and a one-byte keyword plus separator.
+    for _ in 0..echo.ASSET_LIMIT - 9 { body.push("x") }
+    let page = echo.Article { title: "é", text: move body, keywords: ["a"] }
+    let detail = echo.BlockDetail { label: "Tip", text: .Some("Use water") }
+    let card = echo.BlockCard { block: "mill:press", detail: .Some(move detail) }
+    let too_big = echo.Article { keywords: ["ab"], ..page.clone() }
+    let result = catalog.add_block_card("mill:press", echo.BlockCard { page: .Some(too_big), ..card.clone() })
+    assert result is .Err(.InvalidExtension { id: "mill:press", reason, .. }) && reason.contains("page.keywords")
+    assert catalog.require_path(press.subject()) is .Err(.Missing("mill:press"))
+    assert catalog.add_block_card("mill:press", echo.BlockCard { page: .Some(page), ..card }).is_ok()
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
+    assert reader.follow(press.subject()) is .Ok(.Opened)
+    assert reader.current() is .Some(stored) && stored.title == "é" && stored.summary.len() == echo.ASSET_LIMIT - 9
+}
+
+priv fn check_bad_article(page: echo.Article, field: str) {
+    let card = echo.BlockCard { block: "grove:beam", page: .Some(page.clone()) }
+    let catalog = echo.Catalog.new()
+    let result = catalog.add_block_card("grove:logs", card)
+    assert result is .Err(.InvalidExtension { id: "grove:logs", reason, .. }) && reason.contains(field)
+    let error = card_failure(std.json.encode(card))
+    assert error.contains("grove:logs.json") && error.contains(field)
+}
+
+test "article controls name the field for direct calls and JSON without losing paragraph breaks" {
+    let page = echo.Article { title: "Café", locale: "fr_fr", text: "Fermer.\r\nOuvrir.\nFin." }
+    check_bad_article(echo.Article { title: "Two\nlines", ..page.clone() }, "page.title")
+    check_bad_article(echo.Article { text: "Escape\x1b", ..page.clone() }, "page.text")
+    check_bad_article(echo.Article { text: "Bare\rreturn", ..page.clone() }, "page.text")
+    check_bad_article(echo.Article { text: "Trailing\r", ..page.clone() }, "page.text")
+    check_bad_article(echo.Article { text: "Escape\u{009b}", ..page.clone() }, "page.text")
+    check_bad_article(echo.Article { locale: "fr\x7f", ..page.clone() }, "page.locale")
+    check_bad_article(echo.Article { keywords: ["ok", "bad\tkey"], ..page.clone() }, "page.keywords")
+    let raw = std.json.encode(echo.BlockCard { block: "grove:beam", page: .Some(page.clone()) })
+    let assets = Map.new<str, str>()
+    assets.insert("grove:logs.json", move raw)
+    let .Ok((_, catalog)) = echo.index_content([], assets) else { assert false; return }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "fr_fr") else { assert false; return }
+    assert reader.result(0) is .Some(hit) && hit.title == page.title && hit.summary == page.text
+}
+
 test "a mod can name a card after its own block without competing for the registry name" {
     let c = echo.Catalog.new()
     let page = echo.Article { title: "The press", text: "Apply power." }

@@ -32,9 +32,16 @@ def replace_label(scenario: dict, prefix: str, expected: str) -> None:
     node["label"] = expected
 
 
+def is_link(path: Path) -> bool:
+    """Windows directory junctions are distinct from symlinks on Python 3.12+."""
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
 def copy_sources(source: Path, target: Path, *, include_assets: bool = True) -> Path:
     """Stage only authored Blood and JSON, never local caches, links or saves."""
 
+    if is_link(source):
+        raise ValueError(f"Cannot copy linked source: {source}")
     if target.resolve().is_relative_to(source.resolve()):
         raise ValueError(f"Cannot stage {target} inside its source {source}")
 
@@ -44,7 +51,7 @@ def copy_sources(source: Path, target: Path, *, include_assets: bool = True) -> 
             for name in names
             if name.startswith(".")
             or (not include_assets and name == "assets")
-            or (Path(folder) / name).is_symlink()
+            or is_link(Path(folder) / name)
             or (
                 not name.endswith((".blood", ".json"))
                 and not (Path(folder) / name).is_dir()
@@ -370,7 +377,7 @@ def stage_indexes(
         if os.path.lexists(path):
             raise FileExistsError(path)
 
-    if content.is_symlink():
+    if is_link(content):
         raise ValueError(f"Cannot stage linked content: {content}")
     if content.is_file():
         if sources != [f"{content.parent.name}:{content.name}"]:
@@ -395,7 +402,7 @@ def stage_indexes(
         path = content
         for part in relative.parts:
             path /= part
-            if path.is_symlink():
+            if is_link(path):
                 raise ValueError(f"Cannot stage a linked source: {name}")
         if not path.is_file():
             raise FileNotFoundError(path)

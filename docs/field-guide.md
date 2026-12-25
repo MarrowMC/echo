@@ -55,7 +55,7 @@ Every exact page contract has one pin. Re-pinning a different frame on the same 
 
 **Storage boundary:** the default [session hook](../examples/fieldguide/session_entry.blood) has no save service. The opt-in [world hook](../examples/fieldguide/world_entry.blood) requests [`.Save` without `.WorldWrite`](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/core/manifest/caps.blood#L781-L786). A successful save queues data in `data/marrow/fieldguide.msav` in the integrated world. A rejection keeps the draft open and the last accepted plan intact.
 
-Only [`load_blob` returning `-1`](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/sdk/services_v2.blood#L2088-L2095) means the save is absent. Marrow can return `-2` before world data is ready. The passive HUD retries an unavailable profile with increasing delays, capped at one second. A malformed document stays untouched until an explicit retry or scope change. The [simulator test](../examples/fieldguide/client_tests.blood) injects the early failure; a normal live restart does not prove that timing.
+Only [`load_blob` returning `-1`](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/sdk/services_v2.blood#L2088-L2095) means the save is absent. Marrow can return `-2` before world data is ready. The passive HUD retries after 1 ms of elapsed time and doubles the delay up to one second. Wall-clock changes do not affect the wait. Opening the HUD editor or switching worlds or profiles bypasses the delay. A malformed document stays untouched until an explicit retry or scope change. The [simulator test](../examples/fieldguide/client_tests.blood) injects the early failure; a normal live restart does not prove that timing.
 
 The `fieldguide.profile` setting separates local notebooks (default `local`). It is not authentication. A profile or world change retires the editor. Session data stays with the original owner until close. Anyone with the save can read the notes. Loading malformed or unsupported data never writes a replacement. No cloud sync, recipe solving or quest credit.
 
@@ -96,6 +96,8 @@ A block card can add a guide page, an on-screen line, or both. No Blood code, se
   "detail": {"label": "Tip", "text": "Use the side face"}
 }
 ```
+
+Keep the title, locale and each keyword on one line. In `page.text`, use `\n` or `\r\n` for a line break. The [page and file limits](library.md#block-cards) apply before Echo publishes the card.
 
 The [starter card](../examples/starter/woodshop/logs.json) reads `axis` instead of showing fixed text. Use `property` and optional `values` to turn the game’s state into words. The author chooses those words. A missing reading never invents an answer.
 

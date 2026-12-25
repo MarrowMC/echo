@@ -32,6 +32,12 @@ class StagingTests(unittest.TestCase):
         self.assets = self.work / "mods/inspector/assets"
         self.owner = self.assets / "inspector"
 
+    def make_link(self, link, target):
+        try:
+            link.symlink_to(target, target_is_directory=target.is_dir())
+        except OSError as error:
+            self.skipTest(f"Creating symlinks is not available: {error}")
+
     def stage(self, data, case="baseline", existing=None):
         self.work.mkdir()
 
@@ -190,23 +196,50 @@ class StagingTests(unittest.TestCase):
             )
         self.assertFalse(self.assets.exists())
 
-    def test_single_file_build_rejects_links_and_outputs_inside_the_publisher(self):
+    def test_junctions_are_not_treated_as_ordinary_publisher_directories(self):
+        content = self.work.parent / "content"
+        publisher = content / "mill"
+        publisher.mkdir(parents=True)
+        card = publisher / "press.json"
+        card.write_text("{}")
+        # Exercise the Windows path even on hosts without junction support.
+        with patch.object(
+            Path, "is_junction", lambda path: path == publisher, create=True
+        ):
+            with self.assertRaisesRegex(ValueError, "content folder"):
+                verify_guide.checked_content(card, self.work)
+            with self.assertRaisesRegex(ValueError, "unlinked"):
+                verify_guide.checked_content(publisher, self.work)
+            with self.assertRaisesRegex(ValueError, "linked source"):
+                verify_pack.stage_indexes(
+                    content, self.assets, "inspector", catalog(["mill:press.json"])
+                )
+            self.assertFalse(self.assets.exists())
+            with self.assertRaisesRegex(ValueError, "linked source"):
+                verify_pack.copy_sources(publisher, self.work)
+            copy = verify_pack.copy_sources(content, self.work)
+            self.assertFalse((copy / "mill").exists())
+
+    def test_single_file_build_rejects_outputs_inside_the_publisher(self):
+        card = self.work.parent / "press.json"
+        card.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "outside your content"):
+            verify_guide.verify(None, self.work, "pack", False, False, content=card)
+        self.assertFalse(self.work.exists())
+
+    def test_single_file_build_rejects_linked_files_and_publishers(self):
         source = self.work.parent / "mill"
         source.mkdir()
         card = source / "press.json"
         card.write_text("{}")
         link = source / "link.json"
-        link.symlink_to(card)
         alias = source.parent / "alias"
-        alias.symlink_to(source, target_is_directory=True)
-        for path, out in [
-            (link, self.work),
-            (alias / card.name, self.work),
-            (card, source / "build"),
-        ]:
+        self.make_link(link, card)
+        self.make_link(alias, source)
+        for path in (link, alias / card.name):
             with self.subTest(path=path), self.assertRaises(ValueError):
-                verify_guide.verify(None, out, "pack", False, False, content=path)
-            self.assertFalse(out.exists())
+                verify_guide.verify(None, self.work, "pack", False, False, content=path)
+            self.assertFalse(self.work.exists())
 
     def test_custom_packs_do_not_run_fixture_scenarios_or_write_into_content(self):
         source = self.work.parent / "input"
@@ -241,11 +274,8 @@ class StagingTests(unittest.TestCase):
         outside.mkdir()
         target = outside / "extra.json"
         target.write_text("[]")
-        try:
-            (harbor / "linked.json").symlink_to(target)
-            (harbor / "guide").symlink_to(outside, target_is_directory=True)
-        except OSError as error:
-            self.skipTest(f"Creating symlinks is not available: {error}")
+        self.make_link(harbor / "linked.json", target)
+        self.make_link(harbor / "guide", outside)
         sources = ("harbor:linked.json", "harbor:guide/extra.json")
         for case, linked in enumerate(sources):
             assets = self.assets / str(case)

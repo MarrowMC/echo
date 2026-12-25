@@ -5,7 +5,7 @@ namespace fieldguide
 @derive(Copy)
 priv enum HudRetry {
     OnRequest
-    After { at_ms: u64, delay_ms: u64 }
+    After { started_ns: u64, delay_ns: u64 }
 }
 
 priv struct HudBinding {
@@ -73,12 +73,12 @@ priv fn take_dashboard(
     mut client: Client, scope: SaveScope, persistent: bool,
     read: u64 -> Result<Option<str>, ReadFailure>
 ) -> Option<Dashboard> from { read } needs { marrow.Core } {
-    let delay = 1u64
+    let retry_ns = 1000000u64
     if client.hud is .Some(prior) && prior.data is .Err(retry) {
         if !(client.screen is .OpenLayout(_)) {
-            let .After { at_ms, delay_ms } = retry else { return .None }
-            if marrow.Core.wall_time_ns() / 1000000u64 < at_ms { return .None }
-            delay = std.num.min(delay_ms * 2, 1000u64)
+            let .After { started_ns, delay_ns } = retry else { return .None }
+            if marrow.Core.monotonic_ns().wrapping_sub(started_ns) < delay_ns { return .None }
+            retry_ns = std.num.min(delay_ns * 2, 1000000000u64)
         }
         client.hud = .None
     }
@@ -90,7 +90,7 @@ priv fn take_dashboard(
         .Err(reason) => {
             if persistent {
                 let retry: HudRetry = if reason is .Unavailable {
-                    .After { at_ms: marrow.Core.wall_time_ns() / 1000000u64 + delay, delay_ms: delay }
+                    .After { started_ns: marrow.Core.monotonic_ns(), delay_ns: retry_ns }
                 } else { .OnRequest }
                 client.hud = .Some(HudBinding { scope: scope.clone(), data: .Err(retry) })
             }
