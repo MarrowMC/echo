@@ -82,6 +82,7 @@ test "a pre-load save result cannot create a blank HUD and the next ready read r
         assert profile.save({ bytes => write_world(key, bytes) }).is_ok()
         assert decode_blob(-1, []) is .Ok(.None)
         assert decode_blob(-2, []) is .Err(.Unavailable)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.time_ns = 5000000000u64 })
         let reads = 0u64
         for _ in 0..5 {
             draw(true, world_frame, { id =>
@@ -93,8 +94,39 @@ test "a pre-load save result cannot create a blank HUD and the next ready read r
         }
         assert reads == 1
         marrow.sim_advance_frame(sim)
+        // The wall clock moved backwards, but the retry interval elapsed.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.time_ns = 0 })
+        marrow.sim_set_monotonic_ns(sim, 1000000u64)
         draw_world()
         assert shown(sim, "hud.timer") && !captured(sim)
+        on_shutdown()
+    }
+}
+
+test "passive HUD retries use elapsed time even when the wall clock advances early" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        let reads = 0u64
+        let now = 1750000u64
+        let expected = 0u64
+        for delay_ms in [1u64, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1000, 1000] {
+            marrow.sim_set_monotonic_ns(sim, now)
+            draw(true, world_frame, { _ => reads += 1; .Err(.Unavailable) }, { _, _ => assert false; false })
+            expected += 1
+            assert reads == expected
+            now += delay_ms * 1000000u64
+            // SimHost advances wall time, not its separate monotonic clock.
+            marrow.sim_advance_frame(sim)
+            marrow.sim_set_monotonic_ns(sim, now - 1)
+            draw(true, world_frame, { _ => reads += 1; .Err(.Unavailable) }, { _, _ => assert false; false })
+            assert reads == expected
+        }
+        marrow.sim_tap_key(sim, marrow.KEY_H)
+        on_client_tick()
+        draw_world()
+        assert shown(sim, "hud_apply")
         on_shutdown()
     }
 }
@@ -105,7 +137,8 @@ test "unavailable saves back off without delaying the next world" {
     bind_world(sim, "coast")
     provide { marrow.SimHost(sim) } {
         let reads = 0u64
-        for _ in 0..120 {
+        for frame in 0u64..120u64 {
+            marrow.sim_set_monotonic_ns(sim, frame * 16000000u64)
             draw(true, world_frame, { _ => reads += 1; .Err(.Unavailable) }, { _, _ => assert false; false })
             marrow.sim_advance_frame(sim)
         }
