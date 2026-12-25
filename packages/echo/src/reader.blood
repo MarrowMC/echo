@@ -19,10 +19,16 @@ priv struct Location {
     results: Option<Results>
 }
 
+// A compact projection of the snapshot's breadth-first order. Page numbers
+// already follow public ID order, so they break ties inside a sibling group.
+@derive(Copy)
+priv struct LinkedPage { group: u64, page: u64 }
+
 /// The snapshot owns the meaning of local indexes. None cross the public link boundary.
 pub struct Reader {
     priv snapshot: Snapshot
     priv pages: Map<str, Page>
+    priv linked: Vec<LinkedPage>
     priv results: Results
     priv history: Vec<Location>
     priv playback: Option<Playback> = .None
@@ -32,16 +38,22 @@ pub struct Reader {
 pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: str) -> Result<Reader, GuideError> {
     for article in snapshot.data.articles { lessons.push(article.clone()) }
     lessons.sort_by { a, b => a.anchor.id.cmp(b.anchor.id) }
-    let pages = Map.new<str, Page>()
-    let hits = Vec.new<u64>()
+    let pages = Map.with_capacity<str, Page>(lessons.len())
+    let hits = Vec.with_capacity<u64>(lessons.len())
+    let linked = Vec.new<LinkedPage>()
     for lesson in move lessons {
-        if snapshot.read().require_path(lesson.anchor) is .Err(error) { return .Err(.Reference(move error)) }
+        let start = sibling_start(snapshot, lesson.anchor).map_err { move error => GuideError.Reference(move error) }?
         if pages.contains(lesson.anchor.id) { return .Err(.Duplicate(lesson.anchor.id.clone())) }
         let page = compile_page(move lesson, locale)?
+        if start is .Some(group) { linked.push(LinkedPage { group, page: pages.len() }) }
         hits.push(pages.len())
         pages.insert(page.anchor.id.clone(), move page)
     }
-    .Ok(Reader { snapshot: move snapshot, pages: move pages, history: Vec.new<Location>(), results: Results { query: .Some(""), hits: move hits } })
+    linked.sort_by { a, b => if a.group == b.group { a.page.cmp(b.page) } else { a.group.cmp(b.group) } }
+    .Ok(Reader {
+        snapshot: move snapshot, pages: move pages, linked: move linked,
+        history: Vec.new<Location>(), results: Results { query: .Some(""), hits: move hits }
+    })
 }
 
 /// Borrow the exact catalog revision that validated the current pages.
@@ -172,9 +184,22 @@ priv fn visit_matches(r: Reader, target: Ref, visit: u64 -> Visit) -> Result<(),
             .Stop
         } else { .Continue }
     })?
-    if found { return .Ok(()) }
-    r.snapshot.visit_descendants(target, { key, _, _ =>
-        if (try r.pages.index_of_str(key.id)) is .Ok(i) { visit(i) } else { .Continue }
+    if found || r.linked.is_empty() { return .Ok(()) }
+    let links = r.linked.view_of()
+    let cursor = 0u64
+    visit_levels(r.snapshot, target, { begin, end, _ =>
+        // Skip other branches between levels. Each page in this level
+        // belongs to the requested subtree, including pages below pages.
+        let limit = links.len()
+        while cursor < limit {
+            let mid = cursor + (limit - cursor) / 2
+            if links[mid].group < begin { cursor = mid + 1 } else { limit = mid }
+        }
+        while cursor < links.len() && links[cursor].group < end {
+            if visit(links[cursor].page) is .Stop { return .Stop }
+            cursor += 1
+        }
+        if cursor == links.len() { .Stop } else { .Continue }
     })
 }
 
