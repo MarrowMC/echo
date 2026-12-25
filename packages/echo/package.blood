@@ -1,5 +1,5 @@
 Package {
     name: "echo"
     caps: []
-    src: "src"
+    unloaded: ["packages/echo/marrow.blood"]
 }
