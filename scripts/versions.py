@@ -3,9 +3,11 @@
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -342,15 +344,56 @@ def build_host(sdk: Path, db: Path) -> Path:
 
 
 @contextmanager
-def load_runtime(
-    sdk: Path, track: str, channel: str, *, pack: Path | None = None, live: bool = False
+def cli_database(
+    private: Path, sdk: Path, revision: str, compiler: dict, incremental: bool
 ):
+    """Keep the compiler's input checks and build a new executable on every run."""
+    if not incremental:
+        yield private
+        return
+    identity = [
+        str(sdk.resolve()),
+        revision,
+        compiler,
+        sys.platform,
+        platform.machine(),
+    ]
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    folder = ROOT / ".blood" / "verification" / key
+    folder.mkdir(parents=True, exist_ok=True)
+    # Blood supersedes the first build when two processes own the same store.
+    # A busy or abandoned claim must never block an independent verification.
+    claim = folder / "building"
+    try:
+        claim.mkdir()
+    except FileExistsError:
+        yield private
+        return
+    try:
+        yield folder / "db"
+    finally:
+        claim.rmdir()
+
+
+@contextmanager
+def load_runtime(
+    sdk: Path,
+    track: str,
+    channel: str,
+    *,
+    pack: Path | None = None,
+    live: bool = False,
+    incremental: bool = False,
+):
+    if live and incremental:
+        raise ValueError("Use a fresh build for live runs; omit --incremental")
     saved = saved_target(pack, track, channel) if pack is not None else None
     target = saved if saved is not None else target_for(track)
     revision = clean_revision(sdk)
     # Reject the wrong source before executing any of its code.
     pins = select(track, channel, target["marrow"], revision, saved=saved)
-    blood = json.loads(output("blood", "--version", "--json", cwd=ROOT))["version"]
+    compiler = json.loads(output("blood", "--version", "--json", cwd=ROOT))
+    blood = compiler["version"]
     if blood != pins["blood"]:
         raise ValueError(f"Expected Blood {pins['blood']}, found {blood}")
     with tempfile.TemporaryDirectory(prefix="echo-cli-") as temp:
@@ -360,20 +403,14 @@ def load_runtime(
             sdk = clean
         # dist/marrow may still contain a nightly build after a checkout.
         cli = Path(temp) / ("marrow.exe" if os.name == "nt" else "marrow")
-        subprocess.run(
-            [
-                "blood",
-                "--db",
-                Path(temp) / "db",
-                "build",
-                "cli.main",
-                "--opt=2",
-                "-o",
-                cli,
-            ],
-            cwd=sdk,
-            check=True,
-        )
+        with cli_database(
+            Path(temp) / "db", sdk, revision, compiler, incremental
+        ) as db:
+            subprocess.run(
+                ["blood", "--db", db, "build", "cli.main", "--opt=2", "-o", cli],
+                cwd=sdk,
+                check=True,
+            )
         if clean_revision(sdk) != revision:
             raise ValueError("SDK changed while compiling the CLI")
         version = output(cli, "--version", cwd=sdk).removeprefix("marrow ")
@@ -397,6 +434,11 @@ def arguments(parser: argparse.ArgumentParser):
         default="latest",
         help="Minecraft support track; LTS is fixes only",
     )
+    parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help="reuse Blood compiler data for local CLI builds (not live runs)",
+    )
     args = parser.parse_args()
     if not os.environ.get("MARROW_SDK"):
         parser.error("set MARROW_SDK to a clean Marrow source checkout")
@@ -411,6 +453,7 @@ def arguments(parser: argparse.ArgumentParser):
             runtime_channel(args.channel),
             pack=getattr(args, "pack", None),
             live=getattr(args, "mode", None) == "live",
+            incremental=args.incremental,
         ) as runtime:
             yield args, runtime
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

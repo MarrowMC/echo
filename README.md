@@ -20,7 +20,7 @@ From this checkout with Blood 0.0.22, preview just that file. You don't need Min
 blood run echo_index.main -- --preview examples/starter/woodshop/logs.json
 ```
 
-The preview lists the page, the grain labels and a sample to try. Append `'minecraft:oak_log[axis=x]'` to see `Grain: East / west`. [Make your own pack](docs/field-guide.md#make-a-block-card) without shipping the demo content, or use the same [Blood API](docs/library.md#block-cards) in a mod.
+The preview lists the page, the grain labels and a sample to try. Append `'minecraft:oak_log[axis=x]'` to see `Grain: East / west`. Supply several states in one call to load the pack only once. [Make your own pack](docs/field-guide.md#make-a-block-card) without shipping the demo content, or use the same [Blood API](docs/library.md#block-cards) in a mod.
 
 ## Use the library
 
@@ -85,6 +85,8 @@ python3 scripts/verify_guide.py --channel nightly --pack-only --out dist/nightly
 ```
 
 For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
+
+**Faster local rechecks:** add `--incremental` to a pack recheck, `--pack-only` or `--prepare` command in a trusted checkout. Blood reuses compiler work for the Marrow CLI. It still builds a private executable, checks the SDK revision and inspects each pack. The first run fills `.blood/verification/`. A competing build uses a private database. After an interrupted run, remove that ignored directory only when no verification is running to reclaim disk space or clear a stale claim. Omit the flag for a fresh build. Live runs always require fresh builds.
 
 ## Run the Minecraft proof
 

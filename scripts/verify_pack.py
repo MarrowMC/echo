@@ -606,7 +606,13 @@ def fresh_output(path: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=CASES + INTERNAL_CASES)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--case", choices=CASES + INTERNAL_CASES)
+    selection.add_argument(
+        "--include-wayfinder",
+        action="store_true",
+        help="also run the independent internal Wayfinder pack in this matrix",
+    )
     run_modes(parser)
     parser.add_argument(
         "--out", type=Path, help="keep packs and results under a fresh directory"
@@ -616,7 +622,9 @@ def main() -> None:
         tempfile.TemporaryDirectory(prefix="echo-probe-") as tmp,
     ):
         out = fresh_output(args.out) if args.out else Path(tmp)
-        cases = [args.case] if args.case else CASES
+        cases = (args.case,) if args.case else CASES
+        if args.include_wayfinder:
+            cases += ("wayfinder",)
         for source in sorted({consumer_source(case) for case in cases}):
             check_consumer(runtime, source)
         indexer = Path(tmp) / "echo-index"
