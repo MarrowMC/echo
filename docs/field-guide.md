@@ -97,6 +97,8 @@ A block card can add a guide page, an on-screen line, or both. No Blood code, se
 }
 ```
 
+Keep the title, locale and each keyword on one line. In `page.text`, use `\n` or `\r\n` for a line break. The [page and file limits](library.md#block-cards) apply before Echo publishes the card.
+
 The [starter card](../examples/starter/woodshop/logs.json) reads `axis` instead of showing fixed text. Use `property` and optional `values` to turn the game’s state into words. The author chooses those words. A missing reading never invents an answer.
 
 **3. Check before launching.** From the repository root, use Blood 0.0.22. The first command reads only the selected file. The second checks all publishers together against a sample you supply. Neither reads a world.

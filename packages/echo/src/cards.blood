@@ -1,6 +1,8 @@
 namespace echo
 
-/// A plain guide page. Timelines and multiple editions use the full Lesson format.
+/// A plain guide page. Only text may include LF or CRLF line breaks.
+/// Title, text, locale and keywords share ASSET_LIMIT UTF-8 bytes, including
+/// one separator per keyword. Use Lesson for timelines or multiple editions.
 @derive(std.Json)
 pub struct Article {
     pub title: str
@@ -115,7 +117,30 @@ priv fn register_card(mut c: Catalog, source: CardSource) -> Result<(), Issue> {
     .Ok(())
 }
 
+// Bound direct Blood input before trimming or cloning any authored strings.
+priv fn article_field(id: str, field: str, value: str, mut remaining: u64, multiline: bool = false) -> Result<(), Issue> {
+    if value.len() > remaining { return .Err(invalid_card(id, "$field exceeds the $ASSET_LIMIT-byte page budget")) }
+    let after_cr = false
+    for ch in value.chars() {
+        if multiline && ch == '\n' { after_cr = false; continue }
+        if after_cr { return .Err(invalid_card(id, "Use LF or CRLF for line breaks in $field")) }
+        if multiline && ch == '\r' { after_cr = true; continue }
+        if ch < 32 || (ch >= 127 && ch <= 159) { return .Err(invalid_card(id, "Invalid control character in $field")) }
+    }
+    if after_cr { return .Err(invalid_card(id, "Use LF or CRLF for line breaks in $field")) }
+    remaining -= value.len()
+    .Ok(())
+}
+
 priv fn article_lesson(id: str, article: Article) -> Result<Lesson, Issue> {
+    let remaining = ASSET_LIMIT
+    article_field(id, "page.title", article.title, mut remaining)?
+    article_field(id, "page.text", article.text, mut remaining, true)?
+    article_field(id, "page.locale", article.locale, mut remaining)?
+    // Search inserts a separator for each keyword, including an empty one.
+    if article.keywords.len() > remaining { return .Err(invalid_card(id, "Too many page.keywords")) }
+    remaining -= article.keywords.len()
+    for term in article.keywords { article_field(id, "page.keywords", term, mut remaining)? }
     if article.title.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.title")) }
     if article.text.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.text")) }
     if article.locale.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.locale or omit it")) }
