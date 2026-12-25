@@ -11,6 +11,7 @@ from verify_pack import (
     drive,
     fuse,
     health,
+    is_link,
     prepare,
     run_modes,
     stage_indexes,
@@ -492,13 +493,11 @@ def stage_guide(
 
 def checked_content(source: Path, work: Path) -> Path:
     """Keep pack output outside the source tree, including unfinished siblings."""
-    if source.is_symlink():
+    if is_link(source):
         raise ValueError(f"Expected unlinked content: {source}")
     if source.is_dir():
         boundary = source
-    elif (
-        source.is_file() and source.suffix == ".json" and not source.parent.is_symlink()
-    ):
+    elif source.is_file() and source.suffix == ".json" and not is_link(source.parent):
         boundary = source.parent
     else:
         raise ValueError(f"Expected a content folder or publisher/card.json: {source}")
