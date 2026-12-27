@@ -4,7 +4,7 @@
 
 ## Current results and next work
 
-**27 December 2026** · Echo 0.4.0 preview · [Minecraft 26.4.1, Marrow 0.3.7, Blood 0.0.23](versions.json)
+**27 December 2026** · Echo 0.4.0 preview · [Minecraft 26.4.1, Marrow 0.3.7, Blood 0.0.24](versions.json)
 
 A tick covers only the behavior described. Checked work is in [main at f861fc2](https://github.com/MarrowMC/echo/tree/f861fc2b3b2be333e68ea8ae326caa633d7998f9) unless marked **Local** (tested, not merged). Open **Marrow** items need a host capability or proof on that host. Tasks vary in size; the count is not a completion percentage.
 
