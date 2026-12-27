@@ -25,6 +25,7 @@ priv struct Report {
     status: str
     title: str
     rows: Vec<Row>
+    row_height: u64 = 13
 }
 
 priv fn show_branch(snapshot: echo.Snapshot, root: echo.Ref, mut rows: Vec<Row>) -> Result<(), str> {
@@ -95,7 +96,8 @@ priv fn draw(report: Report, status: str, failed: bool) needs { marrow.Ui } {
     }
     let status_w = marrow.Ui.measure_text(status, 0, 1.0f32, 0) + 16.0f32
     if status_w > panel_w { panel_w = status_w }
-    let panel_h = 37.0f32 + report.rows.len().to_f32() * 13.0f32
+    let spacing = report.row_height.to_f32()
+    let panel_h = 37.0f32 + report.rows.len().to_f32() * spacing
     let panel = echo.Panel { width: panel_w, height: panel_h, min_height: panel_h }
     let safe = echo.Insets { left: 8.0f32, top: 30.0f32, right: 8.0f32 }
     let .Some(r) = panel.place(width, height, safe) else { return }
@@ -114,7 +116,7 @@ priv fn draw(report: Report, status: str, failed: bool) needs { marrow.Ui } {
             .Warning => (r.x + 8.0f32, 0xFFBE75FFu32),
         }
         marrow.Ui.glyph_run(row.id, row.label, x, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
-        y += 13.0f32
+        y += spacing
     }
     let color = if failed { 0xFFBE75FFu32 } else { 0x9BB4C8FFu32 }
     marrow.Ui.glyph_run("status", status, r.x + 8.0f32, y + 1.0f32, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
@@ -138,10 +140,10 @@ priv fn draw_inspector(inspector: Inspector) needs { marrow.Ui } {
 
 /// The first HUD frame reads current config. Later updates arrive through
 /// Marrow's reload hook, never by scanning assets in the draw loop.
-pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets } {
+priv fn hud(open: () -> Inspector) from { open } needs { marrow.Core, marrow.Ui } {
     let handle = marrow.Core.state_handle_get()
     if handle == 0 {
-        let inspector = open_inspector()
+        let inspector = open()
         draw_inspector(inspector)
         if std.hot.try_box_new_shared<Inspector>(move inspector) is .Ok(h) {
             marrow.Core.state_handle_set(h)
@@ -159,11 +161,11 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets } {
     }
 }
 
-pub fn on_config_reload() needs { marrow.Core, marrow.Assets } {
+priv fn update(change: (move Inspector) -> Inspector) from { change } needs { marrow.Core } {
     let handle = marrow.Core.state_handle_get()
     if handle == 0 { return }
     if std.hot.try_box_claim<Inspector>(handle) is .Claimed { value } {
-        let _ = std.hot.try_box_put<Inspector>(handle, refresh(move value))
+        let _ = std.hot.try_box_put<Inspector>(handle, change(move value))
     }
 }
 

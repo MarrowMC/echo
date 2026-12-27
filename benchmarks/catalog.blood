@@ -9,8 +9,9 @@ priv fn route() -> echo.Ref {
     echo.Ref { id: "voyage:channel", kind: "voyage:route", version: 1 }
 }
 
-priv fn catalog(width: u64) -> echo.Catalog {
-    let parent = route()
+priv fn catalog(width: u64) -> echo.Catalog { catalog_for(route(), width) }
+
+priv fn catalog_for(parent: echo.Ref, width: u64) -> echo.Catalog {
     let c = echo.Catalog.new()
     assert c.add(parent, .None).is_ok()
     for i in 0..width {
@@ -67,15 +68,27 @@ pub fn bench_discover_view_1000(mut b: std.perf.Bencher) -> u64 {
     count
 }
 
-// Keep one-time publication visible separately from steady-state reads.
-pub fn bench_publish_1000(mut b: std.perf.Bencher) -> u64 {
-    let parent = route()
-    let count: u64 = 0
+priv fn publish_group(mut b: std.perf.Bencher, parent: echo.Ref) -> u64 {
+    let count = 0u64
+    let first = note(100001)
+    let last = note(101000)
     while b.step() {
-        let snapshot = echo.Catalog.publish(catalog(1000))
-        let .Ok(items) = snapshot.discover_view(parent) else { assert false; break }
-        assert items.len() == 1000
+        let snapshot = echo.Catalog.publish(catalog_for(parent, 1000))
+        let .Ok(items) = snapshot.discover_view(parent) else { assert false; return 0 }
+        assert items.len() == 1000 && items[0] == first && items[999] == last
         count += items.len()
     }
     count
+}
+
+pub fn bench_publish_1000(mut b: std.perf.Bencher) -> u64 { publish_group(mut b, route()) }
+
+// Literal strings can share static storage. Build both long strings dynamically
+// so repeated copies of a shared parent are reflected in allocation counters.
+pub fn bench_publish_long_parent_1000(mut b: std.perf.Bencher) -> u64 {
+    let id = "workshop:"
+    let kind = "workshop:"
+    id.push("the_long_shared_target_name")
+    kind.push("long_shared_contract_name")
+    publish_group(mut b, echo.Ref { id: move id, kind: move kind, version: 1 })
 }

@@ -6,6 +6,7 @@ priv fn read_frame(mut app: App) -> bool needs { marrow.Core, marrow.Ui, marrow.
     app.desk.submit = false
     match move action {
         .Close => return false,
+        .Settings => open_settings(mut app),
         .Layout => { app.view = .Layout },
         .Projects => { app.view = .Opening },
         other => {

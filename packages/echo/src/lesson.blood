@@ -24,6 +24,8 @@ pub struct Lesson {
     pub anchor: Ref
     pub editions: Vec<Edition>
     pub frames: Vec<Frame>
+    /// Optional exact page references shared by every translation.
+    pub links: Vec<Ref> = []
 }
 
 /// An immutable page in the selected locale, with its search text prepared once.
@@ -33,6 +35,8 @@ pub struct Page {
     pub title: str
     pub summary: str
     pub frames: Vec<Frame>
+    /// As authored, including unavailable destinations for author diagnostics.
+    pub links: Vec<Ref>
     priv captions: Vec<str>
     priv searchable: str
 }
@@ -96,6 +100,9 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
 }
 
 priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideError> {
+    for target in lesson.links {
+        if !target.valid() { return .Err(invalid(lesson, "invalid page link: ${target.id}")) }
+    }
     let index = edition_for(lesson, locale)?
     let text = lesson.editions[index]
     let search = "${lesson.anchor.id} ${text.title} ${text.summary}"
@@ -113,6 +120,7 @@ priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideErro
         title: text.title.clone()
         summary: text.summary.clone()
         frames: move lesson.frames
+        links: move lesson.links
         captions: move captions
         searchable: std.text.lower(search)
     })

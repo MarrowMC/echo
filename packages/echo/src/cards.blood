@@ -9,6 +9,7 @@ pub struct Article {
     pub text: str
     pub locale: str = "en_us"
     pub keywords: Vec<str> = []
+    pub links: Vec<Ref> = []
 }
 
 /// One block, an optional guide page and an optional inspection line.
@@ -68,8 +69,19 @@ priv fn card_problem(raw: str) -> Option<str> fails { std.json.Bad } {
     let root = std.json.Cursor.new(raw)
     if check_fields(root, "", ["block"], ["page", "detail"])? is .Some(error) { return .Some(move error) }
     if root.opt_field("page")? is .Some(page) && page.kind()? != .Null {
-        let problem = check_fields(page, "page.", ["title", "text"], ["locale", "keywords"])?
+        let problem = check_fields(page, "page.", ["title", "text"], ["locale", "keywords", "links"])?
         if problem.is_some() { return move problem }
+        if page.opt_field("links")? is .Some(links) {
+            if links.kind()? != .Array { return .Some("Expected an array for page.links") }
+            let items = links
+            let i = 0u64
+            loop {
+                let .Some(link) = items.next_elem()? else { break }
+                let issue = check_fields(link, "page.links[$i].", ["id", "kind", "version"], [])?
+                if issue.is_some() { return move issue }
+                i += 1
+            }
+        }
     }
     if root.opt_field("detail")? is .Some(detail) && detail.kind()? != .Null {
         let problem = check_fields(detail, "detail.", ["label"], ["text", "property", "values"])?
@@ -141,6 +153,11 @@ priv fn article_lesson(id: str, article: Article) -> Result<Lesson, Issue> {
     if article.keywords.len() > remaining { return .Err(invalid_card(id, "Too many page.keywords")) }
     remaining -= article.keywords.len()
     for term in article.keywords { article_field(id, "page.keywords", term, mut remaining)? }
+    for link in article.links {
+        if !link.valid() { return .Err(invalid_card(id, "Invalid reference in page.links")) }
+        article_field(id, "page.links.id", link.id, mut remaining)?
+        article_field(id, "page.links.kind", link.kind, mut remaining)?
+    }
     if article.title.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.title")) }
     if article.text.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.text")) }
     if article.locale.trim().is_empty() { return .Err(invalid_card(id, "Fill in page.locale or omit it")) }
@@ -149,7 +166,7 @@ priv fn article_lesson(id: str, article: Article) -> Result<Lesson, Issue> {
         locale: article.locale.clone(), title: article.title.clone(), summary: article.text.clone(),
         keywords: article.keywords.clone(), captions: Map.new<str, str>()
     }
-    .Ok(Lesson { anchor: move key, editions: [move edition], frames: [] })
+    .Ok(Lesson { anchor: move key, editions: [move edition], frames: [], links: article.links.clone() })
 }
 
 priv fn invalid_card(id: str, move reason: str) -> Issue {

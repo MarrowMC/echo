@@ -1,0 +1,83 @@
+namespace inspector
+
+// The report can be re-spaced immediately. Its startup catalog is selected
+// only when the mod opens; an edit never swaps out the current session.
+@derive(std.Json)
+priv struct Display {
+    format: u32
+    startup: str
+    row_height: u64
+}
+
+priv fn valid_height(value: u64) -> bool { value >= 11 && value <= 18 }
+
+priv fn read_display() -> Result<Display, str> needs { marrow.Save } {
+    let defaults = Display { format: 1, startup: "catalog", row_height: 13 }
+    let raw = marrow.Save.cfg_get("display", std.json.encode(defaults))
+    let .Ok(value) = try std.json.decode<Display>(raw) else { return .Err("Unreadable display settings") }
+    if value.format != 1 || !valid_height(value.row_height) { return .Err("Invalid display settings") }
+    .Ok(move value)
+}
+
+priv fn show_display(mut report: Report, display: Display) {
+    report.row_height = display.row_height
+    report.status = "Active: ${report.name}  /  Row height: ${display.row_height}"
+    if report.name != display.startup { report.status.push("  /  Next launch: ${display.startup}") }
+}
+
+priv fn start_configured() -> Inspector needs { marrow.Save, marrow.Assets } {
+    let display = match read_display() {
+        .Ok(value) => move value,
+        .Err(reason) => return .Unavailable(move reason),
+    }
+    let ready = match prepare_report(display.startup) {
+        .Ok(result) => move result,
+        .Err(reason) => return .Unavailable("Cannot load startup catalog / $reason"),
+    }
+    let session = echo.Session.new(move ready)
+    let initial = session.revision()
+    let _ = session.apply(initial, { mut report => show_display(mut report, display) })
+    .Active { session: move session, warning: .None }
+}
+
+priv fn display_draft(saved: Display) -> Result<echo.Settings, str> {
+    echo.Settings.new([
+        echo.Setting { key: "row_height", label: "Row height", value: "${saved.row_height}", default_value: "13" },
+        echo.Setting { key: "startup", label: "Startup catalog", value: saved.startup.clone(), default_value: "catalog", mode: .Restart },
+    ]).map_err { move _ => "Invalid display schema" }
+}
+
+// This consumer takes an edit from the host's config hook instead of a menu.
+// Decode the entire request before accepting anything, including hidden changes.
+priv fn edit_display(mut session: echo.Session<Report>, input: str) -> Result<echo.AppliedSettings, str> needs { marrow.Save, marrow.Assets } {
+    let .Ok(edits) = try std.json.decode<Map<str, str>>(input) else { return .Err("Expected a settings object") }
+    let next = read_display()?
+    let draft = display_draft(next)?
+    for i in 0..edits.len() {
+        let key = edits.keys_view()[i]
+        draft.set(key, edits.values_view()[i].clone()).map_err { move _ => "Unknown option: $key" }?
+    }
+    let revision = session.revision()
+    draft.apply({ changes =>
+        for change in changes {
+            if change.key == "row_height" {
+                let height: Option<u64> = try std.num.parse_u64(change.value)
+                if height is .Some(n) && valid_height(n) { next.row_height = n }
+                else { return .Err("Use a row height from 11 to 18") }
+            } else if change.key == "startup" {
+                // Validate the actual catalog and every query, not just the file name.
+                let _ = prepare_report(change.value)?
+                next.startup = change.value.clone()
+            } else { return .Err("Unknown display option") }
+        }
+        let raw = std.json.encode(next)
+        let accepted = session.apply(revision, { mut report =>
+            marrow.Save.cfg_set("display", raw)
+            if marrow.Save.cfg_get("display", "") != raw { return false }
+            show_display(mut report, next)
+            true
+        })
+        if !(accepted is .Ok(true)) { return .Err("Display settings not accepted") }
+        .Ok(())
+    })
+}

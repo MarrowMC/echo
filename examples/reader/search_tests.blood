@@ -1,0 +1,54 @@
+namespace reader
+
+priv fn search_book() -> Result<echo.Reader, echo.GuideError> {
+    let catalog = echo.Catalog.new()
+    assert catalog.add(point(0), .None).is_ok()
+    let lessons = Vec.new<echo.Lesson>()
+    let summary = ""
+    for _ in 0..64 { summary.push("La luz del puerto marca el camino de regreso. ") }
+    for i in [4u64, 2, 1, 3] {
+        let parent: Option<echo.Ref> = if i < 3 { .Some(point(0)) } else { .None }
+        assert catalog.add(point(i), parent).is_ok()
+        let keyword = match i { 1 => "seña", 2 => "brújula", 3 => "señal 東京", _ => "señal ΟΣΑ" }
+        let text = echo.Edition { locale: "es_es", title: "Guía", summary: summary.clone(), keywords: [move keyword], captions: Map.new<str, str>() }
+        lessons.push(echo.Lesson { anchor: point(i), editions: [move text], frames: [] })
+    }
+    echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, "es_es")
+}
+
+test "mixed search edits agree with a fresh full scan of long translations" {
+    let .Ok(reader) = search_book() else { assert false; return }
+    let .Ok(full) = search_book() else { assert false; return }
+    for query in ["se", "señ", "seña", "señal", "señal ", "señal  東", "señal  東京", "señal  東京駅",
+                  "señal  東京駅前", "señal", "SEÑAL", "  SEÑAL\tPUERTO ", "ΟΣ", "ΟΣΑ", "brújula", "\t ", "", "東", "東京", ""] {
+        full.search("")
+        full.search(query)
+        reader.search(query)
+        assert reader.query() == query && reader.count() == full.count()
+        assert reader.selected() == 0 && !reader.can_back() && reader.result(reader.count()).is_none()
+        for i in 0..full.count() {
+            let .Some(expected) = full.result(i) else { assert false; return }
+            assert reader.result(i) is .Some(hit) && hit.anchor == expected.anchor
+        }
+        if reader.count() > 0 { assert reader.enter(reader.count() - 1) }
+    }
+}
+
+test "a chooser is not an empty search and back restores the original search domain" {
+    let .Ok(reader) = search_book() else { assert false; return }
+    reader.search("seña")
+    assert reader.highlight(2) && reader.follow(point(0)) is .Ok(.Choices)
+    assert reader.count() == 2 && reader.query() == ""
+    assert reader.back() && reader.selected() == 2 && reader.query() == "seña"
+    assert reader.enter(2)
+    reader.search("seña")
+    assert reader.selected() == 2 && reader.can_back()
+    reader.search("señal")
+    assert reader.count() == 2 && reader.selected() == 0 && !reader.can_back()
+    assert reader.follow(point(0)) is .Ok(.Choices)
+    reader.search("東京")
+    assert reader.count() == 1 && reader.result(0) is .Some(hit) && hit.anchor == point(3)
+    assert reader.follow(point(0)) is .Ok(.Choices)
+    reader.search("")
+    assert reader.count() == 4 && !reader.can_back()
+}

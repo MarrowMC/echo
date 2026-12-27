@@ -20,6 +20,7 @@ priv struct Desk {
     reader: echo.Reader
     paragraph: Paragraph = Paragraph {}
     language: u64
+    style: ReadingStyle = default_style()
     last_ms: u64 = 0
     submit: bool = false
     focus_search: bool = false
@@ -78,12 +79,14 @@ priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
 priv enum Action {
     Idle
     Close
+    Settings
     Layout
     Projects
     Back
     Highlight { index: u64 }
     Open { index: u64 }
     Follow { target: echo.Ref }
+    Related
     Language
     Search { text: str }
     SearchAndOpen { text: str }
@@ -99,8 +102,9 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
     if action is .Idle { return }
     desk.message = ""
     match move action {
-        .Idle | .Close | .Layout | .Projects => (),
+        .Idle | .Close | .Settings | .Layout | .Projects => (),
         .Back => { let _ = desk.reader.back() },
+        .Related => { let _ = desk.reader.open_related() },
         .Submit => { desk.submit = true },
         .Focus => { desk.focus_search = true },
         .SearchAndOpen(text) => {

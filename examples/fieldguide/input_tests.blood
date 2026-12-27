@@ -1,6 +1,6 @@
 namespace fieldguide
 
-priv fn reading_fixture() -> Desk fails { std.Malformed } {
+priv fn reading_fixture(linked: bool = false) -> Desk fails { std.Malformed } {
     let reference = echo.Ref { id: "demo:map", kind: "demo:text", version: 1 }
     let other = echo.Ref { id: "demo:signal", kind: "demo:text", version: 1 }
     let draft = echo.Catalog.new()
@@ -13,12 +13,40 @@ priv fn reading_fixture() -> Desk fails { std.Malformed } {
         }
         chapters.push(echo.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
     }
+    if linked { chapters[0].links.push(other.clone()) }
     let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
         fail std.Malformed { at: 0 }
     }
     let art = Art { tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>() }
     let book = Book { locales: ["en_us"], shortcuts: [Shortcut { target: move other, label: "Open" }] }
     Desk { book: move book, art: move art, reader: move reader, language: 0 }
+}
+
+test "a related article opens and returns without replacing the filtered library" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = reading_fixture(true)?
+    desk.book.locales[0] = "es_es"
+    desk.reader.search("map")
+    assert desk.reader.enter(0)
+    provide { marrow.SimHost(sim) } {
+        for size in [292i32, 640i32] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.viewport_w = size
+                st.viewport_h = 300
+            })
+            marrow.sim_advance_frame(sim)
+            let _ = render(mut desk)
+            assert shown(sim, "related") && shown(sim, "language_note") && shown(sim, "projects")
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, "related")
+            let action = render(mut desk)
+            apply(mut desk, move action)
+            assert desk.reader.current() is .Some(next) && next.anchor.id == "demo:signal"
+            assert desk.reader.back() && desk.reader.current() is .Some(prior) && prior.anchor.id == "demo:map"
+        }
+        assert desk.reader.back() && desk.reader.query() == "map" && desk.reader.count() == 1
+    }
 }
 
 test "text and Enter in the same frame open the filtered result, not the old selection" {
@@ -41,35 +69,80 @@ test "text and Enter in the same frame open the filtered result, not the old sel
     assert app.desk.reader.back() && app.desk.reader.query() == "signal"
 }
 
+priv fn cursor_grabbed(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| { st.cursor_grabbed })
+}
+
+test "a replacement screen is not ours even if a later shortcut encounters our old id" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, "open_guide")
+        let id = marrow.Ui.gui_screen_id()
+        assert id != 0 && !cursor_grabbed(sim)
+        assert marrow.Ui.close_local_screen()
+        assert marrow.Ui.open_local_screen(17)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim) && marrow.Ui.gui_screen_id() == 17
+        assert marrow.Core.state_handle_get() == 0
+        assert marrow.Ui.close_local_screen()
+        assert marrow.Ui.open_local_screen(id.to_u16())
+        press_binding(sim, "edit_hud")
+        assert marrow.Core.state_handle_get() == 0 && !captured(sim)
+        draw_world()
+        on_shutdown()
+        assert marrow.Ui.gui_screen_id() == id && !cursor_grabbed(sim)
+    }
+}
+
+test "a vanilla menu takes precedence over a stale Marrow id even on shutdown" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, "edit_hud")
+        assert marrow.Ui.gui_screen_id() != 0
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.menu_info = .Some(marrow.menu_info_empty())
+        })
+        on_shutdown()
+        assert marrow.Ui.menu_info().is_some() && !cursor_grabbed(sim)
+        assert marrow.Core.state_handle_get() == 0
+    }
+}
+
 test "the guide stays closed when another screen has focus, then releases resources on escape" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.gui_screen_open = true })
-    marrow.sim_tap_key(sim, marrow.KEY_G)
     provide { marrow.SimHost(sim) } {
-        on_client_tick()
+        tap_binding(sim, "open_guide")
         assert marrow.Core.state_handle_get() == 0
     }
     marrow.sim_advance_frame(sim)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.gui_screen_open = false })
-    marrow.sim_tap_key(sim, marrow.KEY_G)
     provide { marrow.SimHost(sim) } {
-        on_client_tick()
+        tap_binding(sim, "open_guide")
         assert marrow.Core.state_handle_get() != 0
+        assert marrow.Ui.gui_screen_id() != 0 && !cursor_grabbed(sim)
     }
     marrow.sim_advance_frame(sim)
     marrow.sim_tap_key(sim, marrow.KEY_T)
     provide { marrow.SimHost(sim) } {
         on_input()
-        assert marrow.sim_event_cancelled(sim)
+        // In a native modal, cancelling ordinary input removes it from the UI queue.
+        assert !marrow.sim_event_cancelled(sim) && marrow.Ui.gui_screen_open()
         assert marrow.Core.state_handle_get() != 0
-        marrow.sim_set_event_cancelled(sim, false)
     }
     marrow.sim_advance_frame(sim)
     marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
     provide { marrow.SimHost(sim) } {
         on_client_tick()
         assert marrow.Core.state_handle_get() == 0
+        assert !marrow.Ui.gui_screen_open() && cursor_grabbed(sim)
         assert marrow.sim_event_cancelled(sim)
         marrow.sim_set_event_cancelled(sim, false)
         on_client_tick()
@@ -94,35 +167,31 @@ test "a title or summary never reaches the button row when a viewport is narrow"
 test "the guide never steals releases from buttons held by the game" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
-    marrow.sim_set_key(sim, marrow.KEY_W, true)
-    marrow.sim_tap_key(sim, marrow.KEY_G)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.raw_actions = 1u32 << marrow.ACTION_FORWARD })
     provide { marrow.SimHost(sim) } {
-        on_client_tick()
+        tap_binding(sim, "open_guide")
         assert marrow.Core.state_handle_get() == 0
         on_input()
         assert !marrow.sim_event_cancelled(sim)
     }
     marrow.sim_advance_frame(sim)
-    marrow.sim_set_key(sim, marrow.KEY_W, false)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.mouse_buttons = 1 })
-    marrow.sim_tap_key(sim, marrow.KEY_G)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.raw_actions = 1u32 << marrow.ACTION_ATTACK; st.mouse_buttons = 1 })
     provide { marrow.SimHost(sim) } {
-        on_client_tick()
+        tap_binding(sim, "open_guide")
         assert marrow.Core.state_handle_get() == 0
     }
 }
 
-test "physical input is only consumed while the guide owns focus" {
+test "the native modal owns clicks and text while the guide consumes only dismissal" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
-    marrow.sim_tap_key(sim, marrow.KEY_G)
-    provide { marrow.SimHost(sim) } { on_client_tick() }
+    provide { marrow.SimHost(sim) } { tap_binding(sim, "open_guide") }
     marrow.sim_advance_frame(sim)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.mouse_buttons = 1 })
     provide { marrow.SimHost(sim) } {
         on_input()
-        assert marrow.sim_event_cancelled(sim) && marrow.Core.state_handle_get() != 0
-        marrow.sim_set_event_cancelled(sim, false)
+        assert !marrow.sim_event_cancelled(sim) && marrow.Ui.gui_screen_id() != 0
+        assert !cursor_grabbed(sim) && marrow.Core.state_handle_get() != 0
     }
     marrow.sim_advance_frame(sim)
     marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)

@@ -107,6 +107,17 @@ pub fn Catalog.new() -> Catalog {
 // The offset table and the ID ordering are built and invalidated together.
 priv fn has_index(c: Catalog) -> bool { !c.child_starts.is_empty() }
 
+// Preserve the first stored group key; an additional child needs only a
+// vector append, not removal and reinsertion of the whole bucket.
+priv fn append_group<K: std.Eq + std.Hash + std.Clone, T>(mut groups: Map<K, Vec<T>>, parent: K, move row: T) {
+    if (try groups.index_of(parent)) is .Ok(slot) {
+        let buckets = groups.values_view_mut()
+        buckets[slot].push(move row)
+    } else {
+        groups.insert(parent.clone(), [move row])
+    }
+}
+
 /// Add an independent declaration. Targets need not exist yet.
 pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), Issue> {
     if !key.valid() { return .Err(.Invalid(key.id.clone())) }
@@ -120,9 +131,7 @@ pub fn Catalog.add(mut c: Catalog, key: Ref, target: Option<Ref>) -> Result<(), 
     // Index the complete target contract. A dangling link can become valid later,
     // but a same-name target of the wrong kind or version can never satisfy it.
     if target is .Some(parent) {
-        let links = c.incoming.remove(parent) ?? Vec.new<Ref>()
-        links.push(key.clone())
-        c.incoming.insert(parent.clone(), move links)
+        append_group(mut c.incoming, parent, key.clone())
     }
     c.entries.insert(key.id.clone(), Contribution { key: key.clone(), target: target.clone() })
     .Ok(())

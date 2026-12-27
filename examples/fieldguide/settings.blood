@@ -1,0 +1,152 @@
+namespace fieldguide
+
+@derive(Copy)
+priv enum SettingAction { Idle, Change, Reset, Apply, Cancel }
+
+priv struct SettingsEditor {
+    schema: content.CfgSchema
+    draft: echo.Settings
+    scope: SaveScope
+    selected: u64 = 0
+    pending: SettingAction = .Idle
+    error: str = ""
+    visible: bool = false
+}
+
+priv fn open_settings(mut app: App) needs { marrow.Core, marrow.Ui } {
+    marrow.Ui.set_focus(0)
+    app.desk.focus_search = false
+    app.desk.submit = false
+    if app.preferences is .Waiting { scope, .. } { app.view = .OpenSettings(scope.clone()); return }
+    if app.preferences is .Blocked { reason, .. } { app.view = .Notice(reason.clone()); return }
+    let schema = preferences_schema()
+    let .Ok(draft) = settings_draft(schema, app.desk.style) else { app.view = .Notice("Invalid guide settings."); return }
+    app.view = .Settings(SettingsEditor { schema: move schema, draft: move draft, scope: current_scope() })
+}
+
+priv fn settings_keys(mut app: App) needs { marrow.Input, marrow.Ui } {
+    let .Settings(editor) = std.mem.replace(mut app.view, View.Reading) else { return }
+    let (sw, sh) = marrow.Ui.viewport()
+    if editor.visible && bounds(sw, sh).is_some() && editor.pending is .Idle {
+        if marrow.Input.key_just_pressed(marrow.KEY_F8) { editor.pending = .Apply }
+        else if marrow.Input.key_just_pressed(marrow.KEY_F7) { editor.pending = .Reset }
+        else if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { editor.pending = .Change }
+        else if marrow.Input.key_just_pressed(marrow.KEY_TAB) { marrow.Ui.set_focus(std.hash.xxh64("mod:fieldguide/settings.search", 0)) }
+        else if marrow.Input.key_just_pressed(marrow.KEY_DOWN) && editor.selected + 1 < editor.draft.count() { editor.selected += 1 }
+        else if marrow.Input.key_just_pressed(marrow.KEY_UP) && editor.selected > 0 { editor.selected -= 1 }
+    }
+    app.view = .Settings(move editor)
+}
+
+priv fn cycle_value(schema: content.CfgSchema, row: echo.Setting) -> Option<str> {
+    let index = schema.find(row.key)?
+    let field = schema.fields[index.to_u64()]
+    if field.kind is .Bool { return .Some(if row.value == "true" { "false" } else { "true" }) }
+    for i in 0..field.choices.len() {
+        if field.choices[i] == row.value { return .Some(field.choices[(i + 1) % field.choices.len()].clone()) }
+    }
+    .None
+}
+
+priv fn settings_rows(mut editor: SettingsEditor, r: marrow.Rect) -> SettingAction needs { marrow.Ui } {
+    let x = r.x + 11.0f32
+    let w = r.w - 22.0f32
+    let right = x + w
+    let query = editor.draft.query().to_owned()
+    let input = marrow.Ui.text_edit("settings.search", query, "Find a setting...", 80, marrow.rect(x, r.y + 40.0f32, w - 25.0f32, 18.0f32), 0)
+    let action = std.mem.replace(mut editor.pending, SettingAction.Idle)
+    if button("settings.clear", "x", right - 20.0f32, r.y + 39.0f32, 20.0f32, false) || input.changed {
+        editor.draft.search(if input.changed { input.value } else { "" })
+        editor.selected = 0
+        // Never let a queued edit target the row that just replaced it.
+        action = .Idle
+    }
+    let count = editor.draft.count()
+    if count == 0 { label("settings.empty", "No matching settings", x, r.y + 80.0f32, MUTED) }
+    let step = std.f32.floor((r.h - 112.0f32) / 3.0f32)
+    for i in 0..count {
+        let .Some(row) = editor.draft.result(i) else { break }
+        let y = r.y + 65.0f32 + step * i.to_f32()
+        let selected = editor.selected == i
+        fill(x, y, w, step - 3.0f32, if selected { 0x284944FFu32 } else { 0x1D2B35FFu32 })
+        if selected { fill(x, y, 2.0f32, step - 3.0f32, MINT) }
+        clipped("label.${row.key}", row.label, x + 8.0f32, y + 5.0f32, w - 130.0f32, if selected { MINT } else { INK })
+        clipped("help.${row.key}", row.help, x + 8.0f32, y + 18.0f32, w - 130.0f32, MUTED)
+        let by = y + std.f32.floor((step - 23.0f32) / 2.0f32)
+        let value = if row.value == "true" { "On" } else if row.value == "false" { "Off" } else { row.value.clone() }
+        if row.mode is .ReadOnly {
+            clipped("locked.${row.key}", "Read only: $value", right - 114.0f32, by + 6.0f32, 108.0f32, MUTED)
+            continue
+        }
+        if button("option.${row.key}", value, right - 114.0f32, by, 57.0f32, row.value != row.default_value) {
+            editor.selected = i
+            action = .Change
+        }
+        if button("reset.${row.key}", "Reset", right - 52.0f32, by, 46.0f32, false) {
+            editor.selected = i
+            action = .Reset
+        }
+    }
+    let bottom = r.y + r.h - 29.0f32
+    let changed = editor.draft.changed()
+    let y = bottom - 14.0f32
+    if !editor.error.is_empty() {
+        clipped("settings.error", editor.error, x, y, w, GOLD)
+    } else if editor.draft.needs_restart() {
+        clipped("settings.restart", "Restart required after applying", x, y, w, GOLD)
+    } else {
+        let status = if changed == 0 { "No pending changes" } else if changed == 1 { "1 pending change" } else { "$changed pending changes" }
+        clipped("settings.status", status, x, y, w, if changed == 0 { MUTED } else { MINT })
+    }
+    if button("settings.cancel", "Cancel", x, bottom, 66.0f32, false) { return .Cancel }
+    if button("settings.apply", "Apply   F8", right - 74.0f32, bottom, 74.0f32, true) { return .Apply }
+    action
+}
+
+priv fn apply_options(mut app: App, mut draft: echo.Settings, schema: content.CfgSchema, write: (u64, str) -> bool) -> Result<echo.AppliedSettings, str> from { write } needs { marrow.Core } {
+    draft.apply({ changes =>
+        let style = proposed_style(schema, app.desk.style, changes)?
+        accept_style(app.preferences, style, write)?
+        app.desk.style = move style
+        .Ok(())
+    })
+}
+
+priv fn settings_frame(mut app: App, write: (u64, str) -> bool) -> bool from { write } needs { marrow.Ui, marrow.Core } {
+    let .Settings(editor) = std.mem.replace(mut app.view, View.Reading) else { return true }
+    let (sw, sh) = marrow.Ui.viewport()
+    let .Some(r) = bounds(sw, sh) else {
+        editor.visible = false
+        editor.pending = .Idle
+        marrow.Ui.set_focus(0)
+        if !small_window() { app.view = .Settings(move editor) }
+        return true
+    }
+    editor.visible = true
+    if window(r, "Settings", sw, sh) { marrow.Ui.set_focus(0); return true }
+    let scope = if app.preferences is .World(_) { "Local world" } else { "Guide only" }
+    label("settings.scope", scope, r.x + r.w - 40.0f32 - width(scope), r.y + 13.0f32, GOLD)
+    if sh >= r.h + 45.0f32 && app.desk.style.key_hints {
+        let hint = "Tab: Search   Arrows: Select   Enter: Change   F7: Reset   Esc: Cancel"
+        if width(hint) < sw { centered("keys", hint, r.x, r.y + r.h + 9.0f32, r.w, INK) }
+    }
+    let action = settings_rows(mut editor, r)
+    if action is .Cancel { marrow.Ui.set_focus(0); return true }
+    if action is .Apply {
+        let result = apply_options(mut app, mut editor.draft, editor.schema, write)
+        if result is .Err(reason) { editor.error = reason.clone() }
+        else { marrow.Ui.set_focus(0); return true }
+    } else if action is .Change || action is .Reset {
+        if editor.draft.result(editor.selected) is .Some(row) {
+            let key = row.key.clone()
+            let result: Result<(), echo.SettingError> = if action is .Reset {
+                editor.draft.reset(key)
+            } else if cycle_value(editor.schema, row) is .Some(value) {
+                editor.draft.set(key, value.clone())
+            } else { .Err(echo.SettingError.Unknown) }
+            editor.error = if result.is_ok() { "" } else { "This setting cannot be edited." }
+        }
+    }
+    app.view = .Settings(move editor)
+    true
+}

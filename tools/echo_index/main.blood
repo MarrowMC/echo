@@ -89,7 +89,16 @@ priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool)
     if include_guide {
         let manifest = echo.lesson_index_json(pages.keys())
         let book = echo.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us")
-        reader = .Some(book.map_err { move error => error.describe() }?)
+        let built = book.map_err { move error => error.describe() }?
+        for i in 0..built.count() {
+            let .Some(page) = built.result(i) else { continue }
+            for link in page.links {
+                if built.page(link).is_none() {
+                    problems.push("${page.anchor.id} links to unavailable page ${link.id} (${link.kind}@${link.version})")
+                }
+            }
+        }
+        reader = .Some(move built)
         guide = .Some(move manifest)
     }
     .Ok(Build { index: move index, guide: move guide, problems: move problems, reader: move reader, details: move details })

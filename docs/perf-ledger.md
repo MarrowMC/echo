@@ -1,5 +1,86 @@
 # Echo measurements
 
+## Interactive paths in the 0.4.0 preview
+
+Baseline `8dd6595` versus the linked reader at `f1ce50b`. Identical [workloads](../benchmarks) on both sides, Linux ARM64, Blood 0.0.22, pinned to one CPU. Median of three run medians in alternating order, 17 samples per run. This measures native operations, not Minecraft FPS.
+
+| Work per iteration | Before | After | Scope |
+| --- | ---: | ---: | --- |
+| Four typed prefixes, 1,000 pages, one result | 286.6 µs | 12.6 µs | 22.8× faster for this narrow search |
+| Same edits, one page | 391 ns | 387 ns | Small-input control |
+| Four edits, 64 settings | 4.13 µs | 1.49 µs | Replacing instead of extending: 4.23 vs 4.16 µs |
+| Prepare one inspection rule and 1,000 unrelated groups | 29.9 µs | 2.36 µs | 12.7× faster, no additional index |
+| Prepare that rule alone | 254 ns | 253 ns | Small-input control |
+| Read a long detail | 43 ns | 22 ns | Three heap allocations became zero |
+| Publish 1,000 children of a dynamically named parent | 321 µs | 286 µs | 10,044 allocations became 8,046 |
+
+[Search](../packages/echo/src/reader.blood) compacts earlier matches only when both the original and lowercase queries extend the earlier prefix. An unchanged query keeps selection. Replacements, deletion and topic changes can recover previously excluded rows. [Translated edits](../examples/reader/search_tests.blood) are checked against fresh full searches. Broad queries can still require a full scan.
+
+[Inspection](../packages/echo/src/inspection.blood) checks connectivity only after a contract matches. It still validates every matching provider on connected subjects. [Long notes, translations and properties](../examples/reader/inspection_tests.blood) went from 576 allocations to none across 192 emitted rows. Formatting for display is separate. The dense reader’s build traffic rose from 2,571,908 to 2,643,548 cumulative bytes with optional page links. This is not resident memory.
+
+[Text wrapping](../examples/fieldguide/ui.blood) reuses advances within a single wrap. For 64 KiB of repeated `the quick brown ` prose, simulator instrumentation counted 73,720 width calls before and 14 after. Across 100 draws of a three-row [tooltip](../examples/fieldguide/inspection.blood), the count stayed at 500 on a wide viewport and fell to 300 at 240 logical pixels. Simulated font changes and different scales exercised the saturation check. There is no reliable font revision for retaining widths across draws. The [hidden-client test](../examples/fieldguide/client_tests.blood) measured 128 heap allocations over 128 inactive world HUD draws before the fix and none afterward.
+
+Run `blood --json bench --samples 17 --warmup-ms 80 --min-ms 110 benchmarks` on each revision with identical fixtures. The simulator counts above are not part of that command. Full frame-time, network and post-unload budgets on representative packs remain open.
+
+## Player actions in the 0.3.0 preview
+
+Measured 25 December 2026, Blood 0.0.22, Linux ARM64, one core. Synthetic native workloads, 20 samples each. Times are medians per operation. Setup is outside the loop except in the build row. Allocation counts are per operation, not retained memory.
+
+| Operation | Small input | Larger input | Allocations on larger input |
+| --- | ---: | ---: | ---: |
+| [Follow one matching page and go back](../benchmarks/guide.blood) | 1 sibling: 116 ns | 1,000 siblings: 116 ns | 0 |
+| [Look up a present and absent HUD override](../benchmarks/hud.blood) | 3 entries: 18 ns | 64 entries: 27 ns | 0 |
+| [Type four successive queries](../benchmarks/edits.blood) | 64 pages: 18.1 µs | 1,000 pages: 286 µs | 4 |
+| Save a changed checkmark, four rows per pin | 1 pin: 0.37 µs | 32 pins: 7.40 µs | 68 |
+| Reject the same change and restore the draft | — | 32 pins: 7.53 µs | 68 |
+| Build a catalog and reader with 1,000 targets | 1 page: 0.219 ms | 1,000 pages: 0.490 ms | 10,065 |
+
+- The 0.3.0 [search](../packages/echo/src/reader.blood) checked every page on each changed query. Only the last page matches each of `z`, `zi`, `zin` and `zinc`. Four edits cost about 16 times as much with 1,000 pages as with 64. The input uses repeated short paragraphs, not real pack assets. The [0.4.0 comparison](#interactive-paths-in-the-040-preview) supersedes this search measurement.
+- [Saving](../packages/echo/src/projects.blood) copies and encodes a bounded notebook so a failed write cannot replace the accepted one. Changing one row at 32 pins allocated about 34 KiB cumulatively. This is an explicit edit, not work on every frame. The callback counts bytes without making a host call.
+- A single matching page is not a list of matches. Opening a 1,000-result chooser, checking the final hit and going back took 2.12 µs and nine allocations. The game still has to measure and draw visible text.
+
+Repeat with `taskset -c 16 blood --json bench --samples 20 --warmup-ms 100 --min-ms 150 benchmarks` on this Linux host. Choose an available core elsewhere. This run does not measure frame times, save I/O, peak game memory or server lag.
+
+## Reader and verification costs
+
+Baseline: `d16aa6e`. Linux ARM64, Blood 0.0.22, stable Marrow 0.3.6. The host was busy enough that the idle-only wall-time check refused to run. These are local observations, not portable latency guarantees. CPU seconds include work across cores. Do not add savings from overlapping stages.
+
+### COMPUTE WINS
+
+Ranked by practical impact here, then risk of a wrong result. Size is relative to the measured operation, not the entire game.
+
+- **1. Rechecking an existing pack** (high impact, medium risk, `8d4fd61`): five alternating pairs of the original recheck and [incremental verification](../README.md#versions-and-upgrades) on CPUs 15–19. Median CPU time fell from 15.59 to 1.43 seconds, median wall time from 10.82 to 1.35 seconds, and median maximum resident size of the largest process from 1,008 to 318 MiB. The initial fill took 13.92 seconds and the store used about 273 MiB of disk. The pack and both locks matched byte for byte on a separate incremental rebuild. Two simultaneous rechecks used different compiler databases and produced identical CLI bytes. These numbers are not for a full game launch.
+- **2. Reader binding** (medium impact, low risk, `d15dbef`): in the [1,000-page test](../packages/echo/src/guide_tests.blood), cumulative allocations between publication and a ready reader fell from 1,479,228 bytes at `cd28216` to 559,392 at `d15dbef`. This excludes inputs, the snapshot and subsequent navigation. It is not peak RAM. Single-locale pages still reject blank locales and multilingual pages still reject duplicates.
+- **3. Related pages** (low absolute impact, medium risk, `cd28216`): a profile of the old wide lookup spent about 89% of samples seeking, hashing and indexing strings. The reader now searches only page groups in each [breadth-first range](../packages/echo/src/snapshot.blood). It stores two 64-bit indexes per linked page plus vector capacity. Direct links and the nearest page on the parent path still take precedence. Building the dense guide, including its fixture and publication, used 2,571,908 cumulative bytes after both changes versus 3,458,968 before. No lower peak RSS was established for that workload.
+
+The table shows median CPU time per checked [Follow and Back](../benchmarks/guide.blood) pair. A fixed-work release consumer checked the exact page and result checksum, with no allocations in the warmed loop. Each row used 20 alternating process pairs on CPU 16. Process CPU includes setup divided across all repetitions.
+
+| Siblings | Repeats per process | Before | After |
+| ---: | ---: | ---: | ---: |
+| 1 | 350,000 | 128 ns | 102 ns |
+| 64 | 80,000 | 748 ns | 106 ns |
+| 1,000 | 40,000 | 10,176 ns | 119 ns |
+
+At 1,000 siblings the median retired instruction count fell from 228,392 to 2,347 per pair. The same binary against itself differed by less than 1% in median CPU time. The linked-page index added 72 bytes of setup traffic in the single-hit fixture before the separate allocation change. The gain is **about 10 microseconds** for this sparse lookup, not a frame or tick multiplier. The [seeded oracle](../examples/reader/traversal_tests.blood) compares links with an independent full walk; it detected a deliberately dropped choice.
+
+To repeat with Blood’s adaptive benchmark rather than fixed process counts, use the same benchmark files on both revisions. Compare direct links, the 1/64/1,000-child cases, missing links, dense choices and setup separately.
+
+```sh
+blood --json bench --samples 20 --warmup-ms 80 --min-ms 150 -k follow_ benchmarks
+blood --json bench --samples 20 --warmup-ms 80 --min-ms 150 -k guide_ benchmarks
+blood test --release -k "guide links agree" --seeds 64
+```
+
+### TOOL CALL WINS
+
+- **1. One verification matrix** (high impact when running both, low risk, `a8bf4cc`): [include Wayfinder explicitly](../tests/wayfinder/README.md) instead of starting a second verifier. In one cold preparation comparison, wall time was 65.83 versus 50.09 seconds and CPU time was 119.32 versus 86.53 seconds. This removes one CLI and one indexer build. Both consumers ran their tests and lint. All eight packs, both locks per pack, indexes and generated scenarios matched in that comparison. This did not launch Minecraft.
+- **2. Documented CLI examples** (medium impact, low risk, `5b5f51d`): 17 fresh Python launches became in-process runs of the same allowed entry points. Across ten alternating pairs, the test body took a median 1.040 versus 0.043 seconds. Including interpreter startup the focused test command took 1.163 versus 0.133 seconds. Peak process memory rose by about 0.5 MiB. This checks argument handling and diagnostics, not fresh-process import isolation.
+- **3. One command for several samples** (low absolute impact, low risk, `6532c01`): [preview several states](field-guide.md#make-a-block-card) with the same loaded catalog. For one redstone wire card with a `power` property, sixteen separate warm `blood run` calls took a median 134.55 ms versus 13.20 ms for a single call. The prebuilt native tool took 5.38 versus 0.44 ms. Each comparison used 20 alternating pairs and checked all 1,916 output bytes. Three log orientations saved less: 1.13 versus 0.40 ms with the native tool.
+
+### Server tick limits
+
+The [library](../packages/echo/marrow.blood) registers no tick hook. The [field guide](../examples/fieldguide/marrow.blood) is client-side. In separate disposable Minecraft 26.4.1 worlds, an identical 39-step scenario aimed at an oak log, switched its axis, opened its article and returned to play. Four non-overlapping 100-tick queries per build reported 2.2–2.7 ms per tick before and 1.9–2.7 ms after (range of window averages). The target was 20 ticks/s, or 50 ms per tick. These overlapping results do not show a server speedup. They do not measure a loaded multiplayer server, frame rates or network lag.
+
 ## HUD preferences and sampling
 
 The [lookup workload](../benchmarks/hud.blood) reads the last inserted widget and one absent contract per iteration. First implementation: linear scan of saved entries. Current implementation: exact-key map, scanning its dense keys for four or fewer entries. The [round-trip test](../examples/reader/hud_tests.blood) checks every remaining value after deleting an early key and inserting a replacement.
@@ -47,7 +128,7 @@ Each cell reports heap allocations / cumulative bytes per operation. The wide fi
 | Exact page, 1,000 children | 0 / 0 | 0 / 0 |
 | Build and publish 1,000 children | 4,049 / 711,861 | 4,041 / 710,436 |
 
-The reader used to clone every path ID and build a list of every descendant. It now stops on the nearest page or walks the subject’s descendants, creating a chooser list only on the second match. **Wide lookups still inspect the branch.** The [index](../ARCHITECTURE.md#publication-and-reload) stores one 64-bit child offset per declaration. When at least one root exists it also reserves one 64-bit queue slot per declaration. A [rootless catalog](../packages/echo/src/publication_tests.blood) retains no queue. The old implementation retained a reachability flag and discarded its queue. Reserving the queue once reduced cumulative build traffic, not necessarily resident memory.
+The reader used to clone every path ID and build a list of every descendant. It now stops on the nearest page or walks the subject’s descendants, creating a chooser list only on the second match. **At this revision, wide lookups still inspected the branch.** The [reader index above](#reader-and-verification-costs) supersedes that scan. The [index](../ARCHITECTURE.md#publication-and-reload) stores one 64-bit child offset per declaration. When at least one root exists it also reserves one 64-bit queue slot per declaration. A [rootless catalog](../packages/echo/src/publication_tests.blood) retains no queue. The old implementation retained a reachability flag and discarded its queue. Reserving the queue once reduced cumulative build traffic, not necessarily resident memory.
 
 Run `blood --json bench --samples 15 --warmup-ms 100 --min-ms 100 benchmarks` with the same benchmark files on both revisions. The [seeded oracle](../examples/reader/traversal_tests.blood) compares order, depth and leaf status to owned results. A deliberately truncated walk failed on seed 0. The [guide test](../packages/echo/src/guide_tests.blood) covers warmed opens, misses and Back. The paired timing control refused a busy machine, so these results support allocation claims only. Recheck latency on an idle machine before quoting a speedup.
 
@@ -93,4 +174,4 @@ blood test --release -k "published edges agree" --seeds 64
 
 Read `allocs_per_iter` and `heap_bytes_per_iter`. The [workloads](../benchmarks/catalog.blood) include the one-time build separately. See the [snapshot checks](../examples/reader/snapshot_tests.blood) for the read contract after a deep chain and after republishing. A separate run selected 10,000 permuted IDs and checked each returned reference.
 
-**Timing still open.** The paired timing tool declined the original-against-itself control because of other work on the machine. No speedup, tail-latency, resident-memory or FPS claim follows from these numbers. Retry elapsed-time comparisons on a quiet machine with matched workloads, including pack load and the actual consuming game path.
+**Named selection timing still open.** The paired timing tool declined the original-against-itself control because of other work on the machine. No speedup, tail-latency, resident-memory or FPS claim follows from these numbers. Retry elapsed-time comparisons on a quiet machine with matched workloads, including pack load and the actual consuming game path.

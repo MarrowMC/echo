@@ -63,25 +63,46 @@ priv struct Paragraph {
 }
 
 priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32) needs { marrow.Ui } {
-    paragraph.text = text.to_owned()
+    if paragraph.text != text { paragraph.text = text.to_owned() }
     paragraph.width_px = w
     paragraph.rows.clear()
+    // Widths belong to this font context only. ASCII has dedicated slots;
+    // other scalars share a bounded table, with collisions treated as misses.
+    let ascii: [f32; 128] = [-1.0f32; 128]
+    let keys: [u32; 128] = [0u32; 128]
+    let widths: [f32; 128] = [0.0f32; 128]
     let at: u64 = 0
     while at < text.len() {
         let start = at
         let boundary: u64 = start
         let px = 0.0f32
         while at < text.len() {
-            let ch = std.text.decode_char(text, at)
-            if ch.c == ' ' { boundary = at }
-            let advance = width(text[at..at + ch.len])
+            let byte = text.byte(at)
+            if byte == ' ' { boundary = at }
+            let len: u64 = 1
+            let advance = 0.0f32
+            if byte < 128 {
+                let slot = byte.to_u64()
+                if ascii[slot] < 0.0f32 { ascii[slot] = width(text[at..at + 1]) }
+                advance = ascii[slot]
+            } else {
+                let ch = std.text.decode_char(text, at)
+                len = ch.len
+                let key: u32 = ch.c
+                let slot = key.to_u64() % 128
+                if keys[slot] != key {
+                    keys[slot] = key
+                    widths[slot] = width(text[at..at + len])
+                }
+                advance = widths[slot]
+            }
             if px + advance > w && at > start {
                 if boundary > start { at = boundary }
                 break
             }
-            at += ch.len
+            at += len
             px += advance
-            if ch.c == '\n' { break }
+            if byte == '\n' { break }
         }
         paragraph.rows.push(text[start..at].trim())
         while at < text.len() && text.byte(at) == ' ' { at += 1 }

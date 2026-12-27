@@ -34,9 +34,7 @@ pub fn Catalog.add_recipe(mut c: Catalog, anchor: Ref, recipe: Recipe) -> Result
 priv fn register_recipe(mut c: Catalog, anchor: Ref, move recipe: Recipe) -> Result<(), Issue> {
     if !valid_recipe(recipe, false) { return .Err(.InvalidRecipe(recipe.key.id.clone())) }
     c.add(recipe.key, .Some(anchor.clone()))?
-    let group = c.recipes.remove(anchor) ?? Vec.new<Recipe>()
-    group.push(move recipe)
-    c.recipes.insert(anchor.clone(), move group)
+    append_group(mut c.recipes, anchor, move recipe)
     .Ok(())
 }
 

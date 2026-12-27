@@ -78,7 +78,7 @@ priv struct Dashboard {
     frame: u64 = 0
     clock: FrameClock = FrameClock {}
     started: Option<u64> = .None
-    refresh_plans: bool = true
+    plans_retry: HudRetry = .Now
     occupied: Vec<echo.Bounds> = []
     lens: Lens = Lens {}
 }
@@ -110,15 +110,15 @@ priv fn resolve_widgets(mut board: Dashboard) {
     }
 }
 
-priv fn material_progress(read: u64 -> Result<Option<str>, ReadFailure>) -> Option<Measurement> from { read } needs { marrow.Core } {
-    let .Ok(journal) = open_journal(false, read) else { return .None }
+priv fn material_progress(read: u64 -> Result<Option<str>, ReadFailure>) -> Result<Measurement, ReadFailure> from { read } needs { marrow.Core } {
+    let journal = read_journal(false, read)?
     let ready = 0u64
     let total = 0u64
     for plan in journal.book.entries() {
         ready += plan.ready_count()
         total += plan.row_count()
     }
-    .Some(.Materials { ready, total })
+    .Ok(.Materials { ready, total })
 }
 
 priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Result<Option<str>, ReadFailure>) from { read } needs { marrow.Core } {
@@ -136,10 +136,12 @@ priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Resul
                 } else { .None }
             },
             .Materials => {
-                if board.refresh_plans {
-                    board.refresh_plans = false
-                    material_progress(read)
-                } else { meter.shown }
+                if !hud_due(board.plans_retry, now) { meter.shown } else {
+                    match material_progress(read) {
+                        .Ok(value) => { board.plans_retry = .OnRequest; .Some(value) },
+                        .Err(reason) => { board.plans_retry = hud_retry(board.plans_retry, reason, now); .None },
+                    }
+                }
             },
         }
         update_meter(mut meter, board.frame, next)

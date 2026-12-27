@@ -52,7 +52,11 @@ Echo owns how players arrange, read and interact with information. Marrow owns g
 
 **Block inspection:** The [optional client adapter](examples/fieldguide/inspection.blood) reads Marrow’s crosshair and one loaded state. Echo turns the registry name into the same public subject used by the reader. [Inspection providers](packages/echo/src/inspection.blood) are additive: they reuse the validation behind a single typed binding, but deliver every compatible direct offer in ID order. The field guide owns the text and layout; it never treats what a client sees as proof for a quest. No second mod or input binding is required.
 
-**Planned:** schema-driven settings and replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
+**Input:** The [field guide](examples/fieldguide/controls.blood) declares the two opening actions. Marrow and Minecraft own key assignment, persistence and conflict display. The guide checks action edges, not raw G or H. The guide, settings, notebook and layout editor share one host screen across nested returns. The background HUD never opens a screen. The client checks its ownership before releasing that screen, never closing an unrelated menu. Ordinary input must reach focused widgets; the native screen isolates gameplay.
+
+**Settings:** The [draft](packages/echo/src/settings.blood) owns filtering, stable edit targets, reset and change tracking. The [field guide](examples/fieldguide/preferences.blood) supplies a Marrow schema, validates client scope and writes only on acceptance. Its [screen](examples/fieldguide/settings.blood) borrows the existing guide session. The library does not acquire a game or configuration service.
+
+**Planned:** replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
 ### Responsibilities inside one project
 
@@ -215,6 +219,8 @@ Proposed ownership of a milestone and the start of a claim. The interface can be
 
 A [block card](docs/library.md#block-cards) is an authoring shorthand, not a new reader or renderer. At build time Echo resolves explicit declarations before inferring any new block subjects. At runtime the approved index bounds that decision. One validated card supplies an ordinary article and/or an inspection contribution. The offline preview uses the same reader and inspection index as the field guide.
 
+[Optional wiki links](docs/library.md#link-pages) are not parent edges. A reader resolves exact installed pages after sorting them, adds both directions and removes duplicates. Only connected pages need a neighbor list. A missing optional page is an author warning, not a reason to lose the source page. Link choices reuse the existing result list and Back stack.
+
 The [importer](tools/echo_index) can produce a separate lesson index. Pages are anchored in the author’s namespace. Their declarations can target other publishers. The same reader validates the assembled pack offline and in the game. If a subject has several related pages and no direct match, the reader offers a choice rather than picking the first one loaded.
 
 | Experience | What it adds | What must remain optional |
@@ -246,6 +252,8 @@ The [importer](tools/echo_index) can produce a separate lesson index. Pages are 
 - **Version ownership:** Marrow resolves SDK compatibility. Echo pins the build inputs and checks the resulting instance before launch. [Instance locks](docs/library.md#instance-pins) are separate from the loader’s world metadata. Stable is the default. Nightly never advances an existing world. Latest gets features and fixes. A designated LTS gets fixes only.
 
 ## Marrow evidence
+
+The [current new-build target](versions.json) is Marrow 0.3.7. See [native screen and key input](docs/field-guide.md#native-input-check), [independent exports](README.md#native-provider-limit) and [server readings](docs/server-observations.md#current-pinned-host) for the current results. Public declarations can be shared; the manifest export test still does not establish a callable native provider.
 
 Source review at [Marrow `9fd808e`](https://github.com/MarrowMC/marrow/tree/9fd808efbe30e696f2ccc84730a8eae8a2171616). These links are evidence for design choices, **not** an Echo build, test run or guarantee that every internal package is distributed through the external SDK.
 

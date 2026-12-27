@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 from versions import ROOT, Runtime, arguments
@@ -47,7 +48,7 @@ def scenario(target: dict, mc: str) -> tuple[dict, list[str]]:
     def settle(frames: int) -> None:
         steps.append({"type": "wait", "frames": frames, "timeout_ms": 45000})
 
-    def probe(name: str, condition: str, event: str) -> None:
+    def probe(name: str, condition: str, expected: str) -> None:
         # The SDK input is only a fresh request number. Vanilla, not the test
         # client, evaluates both predicates bracketing the server callback.
         settle(45)
@@ -63,8 +64,16 @@ def scenario(target: dict, mc: str) -> tuple[dict, list[str]]:
             [
                 {"type": "tree"},
                 text_node(f"Station: Overworld / {lamp}"),
-                text_node(f"Request {serial}  /  Last chunk event: {event}"),
-                text_node("SDK mirror: loaded=false  block=0  override=0"),
+                {
+                    **text_node(f"Request {serial} / SDK: {expected}"),
+                    "id": "mod:station/sample",
+                },
+                {
+                    "type": "tree_has",
+                    "id": "mod:station/raw",
+                    "role": "Text",
+                    "nonzero_bounds": True,
+                },
                 text_node("Signal unsupported: zero may mean no reading"),
                 {
                     "type": "screenshot",
@@ -80,20 +89,20 @@ def scenario(target: dict, mc: str) -> tuple[dict, list[str]]:
     absent = f"unless loaded {lamp}"
     powered = f"if loaded {lamp} if block {lamp} minecraft:redstone_lamp[lit=true] if block {neighbor} minecraft:redstone_block"
     dark = f"if loaded {lamp} if block {lamp} minecraft:redstone_lamp[lit=false] if block {neighbor} minecraft:air"
-    probe("AWAY", absent, "none")
+    probe("AWAY", absent, "unavailable")
     command(f"forceload add {chunk}")
     settle(100)
     command(f"setblock {lamp} minecraft:redstone_lamp")
-    probe("DARK", dark, "load")
+    probe("DARK", dark, "zero")
     command(f"setblock {neighbor} minecraft:redstone_block")
-    probe("POWERED", powered, "load")
+    probe("POWERED", powered, "positive")
     command(f"forceload remove {chunk}")
     command("tick sprint 1200t")
     settle(100)
-    probe("GONE", absent, "unload")
+    probe("GONE", absent, "unavailable")
     command(f"forceload add {chunk}")
     settle(100)
-    probe("RETURN", powered, "load")
+    probe("RETURN", powered, "positive")
     # Repeat with the lamp on the player's screen, not just a remote chunk.
     command(
         f"fill {x - 4} {y - 2} {z - 6} {x + 4} {y - 2} {z + 4} minecraft:smooth_stone"
@@ -102,25 +111,52 @@ def scenario(target: dict, mc: str) -> tuple[dict, list[str]]:
     command(f"tp @p {x + 0.5} {y - 1} {z - 3.5} 0 0")
     settle(130)
     nearby = f"if entity @a[x={x},y={y - 1},z={z - 4},dx=0,dy=1,dz=0]"
-    probe("NEAR", f"{powered} {nearby}", "load")
+    probe("NEAR", f"{powered} {nearby}", "positive")
     command(f"setblock {neighbor} minecraft:air")
-    probe("OFF", f"{dark} {nearby}", "load")
-    steps.append(text_node("Clock: Core.tick diverged from ServerTick callbacks"))
+    probe("OFF", f"{dark} {nearby}", "zero")
+    steps.append(
+        {
+            "type": "tree_has",
+            "id": "mod:station/clock",
+            "role": "Text",
+            "nonzero_bounds": True,
+        }
+    )
     return result, markers
 
 
-def server_checks(log: str, expected: list[str]) -> list[str]:
-    # Ignore echoed chat on the render thread and commands printed as input.
-    actual = re.findall(
-        r"^.*?\[Server thread/INFO\]: (?:\[Not Secure\] )?\[Server\] (ECHO_CONTROL_[A-Z_]+)$",
-        log,
-        re.MULTILINE,
+def check_world(
+    runtime: Runtime, work: Path, pack: Path, path: Path, expected: list[str]
+) -> None:
+    """Separate missing vanilla evidence from a bad SDK sample or driver failure."""
+    with tempfile.TemporaryDirectory(prefix="echo-world-") as temp:
+        root = Path(temp)
+        failure = None
+        try:
+            drive(runtime, work, pack, path, game_root=root)
+        except subprocess.CalledProcessError as error:
+            failure = error
+        logs = list(root.glob("opencode/marrow-e2e-*/stdout.log"))
+        if len(logs) != 1:
+            if failure:
+                raise failure
+            raise ValueError("Expected exactly one vanilla server log")
+        # Never save chat, command input or the full game log as evidence.
+        actual = re.findall(
+            r"^.*?\[Server thread/INFO\]: (?:\[Not Secure\] )?\[Server\] (ECHO_CONTROL_[A-Z_]+)$",
+            logs[0].read_text(errors="replace"),
+            re.MULTILINE,
+        )
+    (work / "vanilla-checks.txt").write_text(
+        "".join(f"{marker}\n" for marker in actual)
     )
     if actual != expected:
-        raise RuntimeError(
+        raise ValueError(
             f"Vanilla did not confirm the full sequence: {actual!r}, expected {expected!r}"
-        )
-    return actual
+        ) from failure
+    print(f"Confirmed {len(actual)} vanilla controls. Quest credit remains disabled.")
+    if failure:
+        raise failure
 
 
 def verify(runtime: Runtime, work: Path, mode: str) -> None:
@@ -140,14 +176,7 @@ def verify(runtime: Runtime, work: Path, mode: str) -> None:
     path = prepare(runtime, work, steps)
     if mode != "live":
         return
-    with tempfile.TemporaryDirectory(prefix="echo-world-") as temp:
-        drive(runtime, work, pack, path, game_root=Path(temp))
-        (stdout,) = Path(temp).glob("opencode/marrow-e2e-*/stdout.log")
-        checks = server_checks(stdout.read_text(errors="replace"), expected)
-    (work / "vanilla-checks.txt").write_text("\n".join(checks) + "\n")
-    print(
-        f"Confirmed {len(checks)} vanilla controls. The SDK signal is not evidence on this build."
-    )
+    check_world(runtime, work, pack, path, expected)
 
 
 def main() -> None:

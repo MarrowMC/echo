@@ -1,0 +1,89 @@
+namespace reader
+
+priv fn options() -> Vec<echo.Setting> {
+    [
+        echo.Setting { key: "map.names", label: "Show names", help: "Label map pins", value: "on", default_value: "on" },
+        echo.Setting { key: "map.tiles", label: "Tile size", value: "32", default_value: "16", mode: .Restart },
+        echo.Setting { key: "server.names", label: "Public names", value: "off", default_value: "on", mode: .ReadOnly }
+    ]
+}
+
+test "settings accept an empty schema but not a blank label or an unusable key" {
+    let .Ok(empty) = echo.Settings.new([]) else { assert false; return }
+    empty.search("map")
+    assert empty.count() == 0 && empty.query() == "map" && empty.result(0).is_none()
+    assert empty.apply({ _ => assert false; .Ok(()) }) is .Ok(.Unchanged)
+    for key in ["  ", "line\nbreak"] {
+        let field = echo.Setting { key: key.clone(), label: "Setting", value: "", default_value: "" }
+        assert echo.Settings.new([move field]) is .Err(.Invalid(id)) && id == key
+    }
+    let blank = echo.Setting { key: "blank", label: " ", value: "", default_value: "" }
+    assert echo.Settings.new([move blank]) is .Err(.Invalid("blank"))
+}
+
+test "settings search never redirects edits or drops hidden changes" {
+    let .Ok(draft) = echo.Settings.new(options()) else { assert false; return }
+    assert draft.count() == 3 && draft.result(3).is_none()
+    assert draft.set("map.names", "off").is_ok()
+    draft.search(" TILE  map ")
+    assert draft.count() == 1 && draft.result(0) is .Some(row) && row.key == "map.tiles"
+    assert draft.reset("map.tiles").is_ok() && draft.needs_restart()
+    draft.search("no match")
+    assert draft.count() == 0 && draft.changed() == 2
+    let writes = 0u64
+    let rejected = draft.apply({ changes =>
+        writes += 1
+        assert changes.len() == 2
+        assert changes[0].key == "map.names" && changes[0].previous == "on" && changes[0].value == "off"
+        assert changes[1].key == "map.tiles" && changes[1].previous == "32" && changes[1].value == "16"
+        .Err("Read-only volume")
+    })
+    assert rejected is .Err("Read-only volume") && writes == 1
+    assert draft.changed() == 2 && draft.needs_restart()
+    draft.search("pins")
+    assert draft.result(0) is .Some(row) && row.value == "off"
+    assert draft.apply({ changes => writes += 1; assert changes.len() == 2; .Ok(()) }) is .Ok(.RestartNeeded)
+    assert writes == 2 && draft.changed() == 0 && !draft.needs_restart()
+    assert draft.apply({ _ => assert false; .Ok(()) }) is .Ok(.Unchanged)
+}
+
+test "settings edits preserve full-scan order and staged values through resets" {
+    let fields = options()
+    fields.push(echo.Setting { key: "map.port", label: "Señal 東京", help: "Map pins", value: "yes", default_value: "no" })
+    let .Ok(draft) = echo.Settings.new(fields.clone()) else { assert false; return }
+    assert draft.set("map.names", "off").is_ok()
+    for query in ["map", "map ", "map p", "map pin", "map pins", "map pins  東", "map pins  東京", "map pins  東京駅",
+                  "map pins  東京駅前", "map pins", "SEÑ", "SEÑAL", "   ", "names", "names\tshow", "server", "map", "", "off", ""] {
+        draft.search(query)
+        if query == "server" { assert draft.reset("map.names").is_ok() }
+        let words = std.text.split_whitespace(std.text.lower(query))
+        let count = 0u64
+        for field in fields {
+            let text = std.text.lower("${field.key} ${field.label} ${field.help}")
+            let matches = true
+            for word in words { if !text.contains(word) { matches = false } }
+            if !matches { continue }
+            assert draft.result(count) is .Some(row) && row.key == field.key
+            count += 1
+        }
+        assert draft.query() == query && draft.count() == count && draft.result(count).is_none()
+    }
+    assert draft.changed() == 0 && draft.result(0) is .Some(row) && row.value == "on"
+}
+
+test "settings guard immutable fields, unknown names and duplicate keys" {
+    let fields = options()
+    fields.push(echo.Setting { key: "map.tiles", label: "Other", value: "x", default_value: "x" })
+    assert echo.Settings.new(move fields) is .Err(.Duplicate("map.tiles"))
+    let .Ok(draft) = echo.Settings.new(options()) else { assert false; return }
+    assert draft.set("absent", "value") is .Err(.Unknown)
+    assert draft.reset("server.names") is .Err(.ReadOnly)
+    assert draft.set("server.names", "on") is .Err(.ReadOnly)
+    assert draft.changed() == 0
+    assert draft.set("map.tiles", "64").is_ok() && draft.needs_restart()
+    assert draft.set("map.tiles", "32").is_ok() && !draft.needs_restart()
+    assert draft.set("map.names", "off").is_ok()
+    assert draft.apply({ changes => assert changes.len() == 1; .Ok(()) }) is .Ok(.Applied)
+    assert draft.reset("map.names").is_ok() && draft.changed() == 1
+    assert draft.result(0) is .Some(row) && row.value == "on"
+}

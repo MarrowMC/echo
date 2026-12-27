@@ -24,9 +24,7 @@ test "guide reads reuse one bounded buffer and return only the current UTF-8 byt
     }
 }
 
-test "a card-only guide needs no sample shortcut list or diagram atlas" {
-    let sim = marrow.sim_new()
-    defer marrow.sim_close(move sim)
+priv fn install_card(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
     let target = echo.Ref { id: "demo:timber", kind: "minecraft:block", version: 1 }
     let index = echo.index_json([target], ["trees:logs.json"])
     let manifest = echo.lesson_index_json([])
@@ -38,6 +36,12 @@ test "a card-only guide needs no sample shortcut list or diagram atlas" {
         st.assets.insert(std.hash.xxh64("assets/fieldguide/lessons.json", 0), std.bytes.of_str(manifest))
         st.assets.insert(std.hash.xxh64("assets/trees/logs.json", 0), std.bytes.of_str(note))
     })
+}
+
+test "a card-only guide needs no sample shortcut list or diagram atlas" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    install_card(sim)
     provide { marrow.SimHost(sim) } {
         let .Ok(desk) = open_desk() else { assert false; return }
         assert desk.book.shortcuts.is_empty() && desk.art.diagrams.is_empty()

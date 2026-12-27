@@ -6,6 +6,7 @@ import subprocess
 
 from versions import ROOT, Runtime, arguments
 from verify_pack import (
+    Binding,
     check_consumer,
     copy_sources,
     drive,
@@ -21,6 +22,8 @@ from verify_pack import (
 
 
 EMPTY_PROJECTS = "Open a page and press F6 to pin it."
+# Two in-world bindings, with two labels and one category in each language.
+GUIDE_TABLES = {"mcnt": 2, "mloc2": 6}
 
 
 class Run:
@@ -111,6 +114,9 @@ def session_projects(run: Run, extended: bool) -> None:
     run.expect(f"Recipe: {name}", "Kept until guide closes")
     run.key("Escape")
     run.key("G", until="search")
+    run.text("search", "tide")
+    run.expect("1 result", "Article")  # Closing a session drops the guide preferences.
+    run.click("clear")
     run.click("projects")
     run.expect(EMPTY_PROJECTS)
     run.click("return")
@@ -144,6 +150,35 @@ def layout(run: Run, progress: str | None = None) -> None:
     run.shot("hud")
 
 
+def reader_settings(run: Run, persistent: bool) -> None:
+    run.text("search", "tide")
+    run.expect("1 result", "Channel crossing", "Article")
+    run.click("settings")
+    run.expect("Settings", "Local world" if persistent else "Guide only")
+    run.expect("Page IDs", "Result details", "Key hints", "No pending changes")
+    run.shot("settings")
+    run.text("settings.search", "details")
+    run.steps.append(
+        {"type": "tree_absent", "id_prefix": "mod:fieldguide/option.page_ids"}
+    )
+    run.click("option.details")
+    run.expect("1 pending change")
+    run.shot("settings-filter")
+    run.click("settings.clear")
+    run.click("option.page_ids")
+    run.expect("2 pending changes")
+    run.click("reset.page_ids")
+    run.expect("1 pending change")
+    run.click("settings.apply")
+    run.expect("1 result", "Channel crossing", "voyage:channel#jetty")
+    run.shot("settings-result")
+    run.key(297, until="settings.apply")  # F8 edits preferences from the library.
+    run.click("reset.details")
+    run.key("Escape", until="search")
+    run.expect("1 result", "voyage:channel#jetty")
+    run.click("clear")
+
+
 def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -> None:
     note = "Keep the east pier lit"
     first.click("projects")
@@ -152,6 +187,21 @@ def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -
     first.click("shortcut.1")
     first.click("next")
     first.expect("Step 2 / 3")
+    if extended:
+        # Neither link was authored in Harbor. Open a backlink, then a direct link.
+        first.click("related")
+        first.expect("Related pages", "2 results", "Lamp wiring", "Mark the jetty")
+        first.shot("backlinks")
+        first.click("result.0")
+        first.expect("keeper:circuit")
+        first.click("related")
+        first.expect("harbor:signal#test", "Step 1 / 3")
+        first.click("back")
+        first.expect("keeper:circuit")
+        first.click("back")
+        first.click("topic_back")
+        first.expect("harbor:signal#test", "Step 2 / 3", "Play")
+        first.shot("link-return")
     first.click("projects")
     first.expect("Harbor signal  /  power")
     first.text("note", note)
@@ -184,6 +234,15 @@ def projects(first: Run, again: Run, extended: bool, *, inspect: bool = False) -
         again.expect("Block info", "125%", "Hide")
         again.click("hud_cancel")
     again.key("G", until="search")
+    again.text("search", "tide")
+    again.expect("1 result", "voyage:channel#jetty")
+    again.click("settings")
+    again.expect("No pending changes")
+    again.shot("settings-restored")
+    again.click("reset.details")
+    again.key(297, until="search")
+    again.expect("1 result", "Article")
+    again.click("clear")
     again.key(295, until="note")  # F6
     again.expect(
         "Harbor signal  /  power",
@@ -417,6 +476,7 @@ def scenario(
     if inspect:
         inspection(first, extended, persistent)
     first.key("G", until="search")
+    reader_settings(first, persistent)
     game = {
         "version": 1,
         "id": "echo_projects" if persistent else "echo_fieldguide",
@@ -460,35 +520,15 @@ def scenario(
     return game
 
 
-def stage_guide(
-    mods: Path, persistent: bool, *, inspect: bool = False, samples: bool = True
-) -> Path:
-    """Select one Blood entry point. The default has no world or save access."""
-    copy_sources(ROOT / "packages/echo", mods / "echo")
-    client = copy_sources(
-        ROOT / "examples/fieldguide", mods / "fieldguide", include_assets=samples
-    )
-    (client / "assets/fieldguide").mkdir(parents=True, exist_ok=True)
-    if persistent or inspect:
-        if inspect:
-            entry = "inspect_saved_entry" if persistent else "inspection_entry"
-        else:
-            entry = "world_entry"
-        grants = [".Hud", ".Input"]
-        if persistent:
-            grants.append(".Save")
-        if inspect:
-            grants.append(".WorldRead")
-        for name, before, after in (
-            ("package.blood", f"/{entry}.blood", "/session_entry.blood"),
-            ("marrow.blood", ".Hud, .Input]", ", ".join(grants) + "]"),
-        ):
-            path = client / name
-            text = path.read_text(encoding="utf-8")
-            if text.count(before) != 1:
-                raise ValueError(f"Unexpected guide binding in {name}")
-            path.write_text(text.replace(before, after), encoding="utf-8")
-    return client
+def guide_binding(persistent: bool, *, inspect: bool = False) -> Binding:
+    """The default guide has no world or save access."""
+    entry, extra = {
+        (False, False): (None, ()),
+        (True, False): ("world_entry", ("Save",)),
+        (False, True): ("inspection_entry", ("WorldRead",)),
+        (True, True): ("inspect_saved_entry", ("Save", "WorldRead")),
+    }[persistent, inspect]
+    return Binding("fieldguide", ("Assets", "Hud", "Input"), entry, extra)
 
 
 def checked_content(source: Path, work: Path) -> Path:
@@ -522,7 +562,14 @@ def verify(
         content = checked_content(content, work)
     work.mkdir(parents=True, exist_ok=False)
     samples = content is None
-    client = stage_guide(work / "mods", persistent, inspect=inspect, samples=samples)
+    binding = guide_binding(persistent, inspect=inspect)
+    client = binding.stage(work / "mods", include_assets=samples)
+    if not samples:
+        # Keep the client’s Key Binds translations without the demo book or art.
+        copy_sources(
+            ROOT / "examples/fieldguide/assets/fieldguide/lang",
+            client / "assets/fieldguide/lang",
+        )
     if content is None:
         subjects = ROOT / "examples/subjects.json"
         content = ROOT / "examples/content"
@@ -558,19 +605,21 @@ def verify(
     # Report invalid cards before installing and testing a consumer SDK.
     check_consumer(runtime, client)
     # Custom builds have no demo shortcuts or diagram atlas.
-    expected_assets = (4 if samples else 2) + stage_indexes(
+    expected_assets = (6 if samples else 4) + stage_indexes(
         content,
         client / "assets",
         "fieldguide",
         index.read_bytes(),
         lessons=lessons.read_bytes(),
     )
-    caps = {"Input", "Hud", "Assets"}
-    if persistent:
-        caps.add("Save")
-    if inspect:
-        caps.add("WorldRead")
-    pack = fuse(runtime, work, "guide", expected_assets, grants={"fieldguide": caps})
+    pack = fuse(
+        runtime,
+        work,
+        "guide",
+        expected_assets,
+        grants=binding.grants,
+        tables=GUIDE_TABLES,
+    )
     if mode != "pack":
         path = prepare(
             runtime, work, scenario(extended, persistent, runtime.mc, inspect=inspect)

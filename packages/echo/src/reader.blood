@@ -29,6 +29,7 @@ pub struct Reader {
     priv snapshot: Snapshot
     priv pages: Map<str, Page>
     priv linked: Vec<LinkedPage>
+    priv related: Map<u64, Vec<u64>>
     priv results: Results
     priv history: Vec<Location>
     priv playback: Option<Playback> = .None
@@ -50,8 +51,9 @@ pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: st
         pages.insert(page.anchor.id.clone(), move page)
     }
     linked.sort_by { a, b => if a.group == b.group { a.page.cmp(b.page) } else { a.group.cmp(b.group) } }
+    let related = page_connections(pages)
     .Ok(Reader {
-        snapshot: move snapshot, pages: move pages, linked: move linked,
+        snapshot: move snapshot, pages: move pages, linked: move linked, related: move related,
         history: Vec.new<Location>(), results: Results { query: .Some(""), hits: move hits }
     })
 }
@@ -84,24 +86,44 @@ pub fn Reader.result(r: Reader, index: u64) -> Option<view Page> from { r } {
     .Some(page[r.results.hits[index]])
 }
 
+priv fn matches_words(searchable: str, words: [str]) -> bool {
+    for word in words { if !searchable.contains(word) { return false } }
+    true
+}
+
+// A prefix after lowercasing can only extend the last word or add words.
+// Check the transformed text too: Unicode casing may depend on surrounding letters.
+@inline
+priv fn filter_hits(mut hits: Vec<u64>, size: u64, previous: str, query: str, matches: (u64, [str]) -> bool) from { matches } {
+    let lower = std.text.lower(query)
+    let words = std.text.split_whitespace(lower)
+    let narrow = hits.len() < size && !previous.is_empty() && query.len() > previous.len()
+        && query.starts_with(previous) && lower.starts_with(std.text.lower(previous))
+    // Compact in order: kept never overtakes the index being read.
+    let count = if narrow { hits.len() } else { hits.clear(); size }
+    let kept = 0u64
+    for i in 0..count {
+        let index = if narrow { hits[i] } else { i }
+        if !matches(index, words.view_of()) { continue }
+        if narrow { hits[kept] = index } else { hits.push(index) }
+        kept += 1
+    }
+    if narrow { hits.truncate(kept) }
+}
+
 /// Match every word in the selected translation. Search only when the query changes.
 pub fn Reader.search(mut r: Reader, query: str) {
-    if r.results.query is .Some(previous) {
-        if previous == query { return }
-    }
+    let previous = if r.results.query is .Some(text) {
+        if text == query { return }
+        text
+    } else { "" } // A chooser is never a search prefix, even for an empty query.
     r.playback = .None
     r.history.clear()
-    let words = std.text.split_whitespace(std.text.lower(query))
-    r.results.query = .Some(query.clone())
-    r.results.hits.clear()
     r.results.selected = 0
     let pages = r.pages.values_view()
-    for i in 0..pages.len() {
-        let matched = for word in words {
-            if !pages[i].searchable.contains(word) { break false }
-        } else { true }
-        if matched { r.results.hits.push(i) }
-    }
+
+    filter_hits(mut r.results.hits, pages.len(), previous, query, { i, words => matches_words(pages[i].searchable, words) })
+    r.results.query = .Some(query.clone())
 }
 
 priv fn remember(mut r: Reader, move results: Option<Results>) {
@@ -127,14 +149,32 @@ pub fn Reader.enter(mut r: Reader, index: u64) -> bool {
     true
 }
 
-priv fn exact_index(r: Reader, anchor: Ref) -> Option<u64> {
-    let .Ok(i) = try r.pages.index_of_str(anchor.id) else { return .None }
-    if r.pages.values_view()[i].anchor == anchor { .Some(i) } else { .None }
+priv fn exact_page(pages: Map<str, Page>, anchor: Ref) -> Option<u64> {
+    let .Ok(i) = try pages.index_of_str(anchor.id) else { return .None }
+    if pages.values_view()[i].anchor == anchor { .Some(i) } else { .None }
+}
+
+// Navigation is not a dependency. Build both directions only for exact,
+// installed pages. Page slots are already sorted by public ID.
+priv fn page_connections(pages: Map<str, Page>) -> Map<u64, Vec<u64>> {
+    let related = Map.new<u64, Vec<u64>>()
+    let all = pages.values_view()
+    for i in 0..all.len() {
+        for link in all[i].links {
+            let .Some(j) = exact_page(pages, link) else { continue }
+            if i == j { continue }
+            append_group(mut related, i, j)
+            append_group(mut related, j, i)
+        }
+    }
+    let groups = related.values_view_mut()
+    for group in mut groups { group.sort(); group.dedup() }
+    move related
 }
 
 /// Look up one exact edition without changing the search or opening a page.
 pub fn Reader.page(r: Reader, anchor: Ref) -> Option<view Page> from { r } {
-    let .Some(i) = exact_index(r, anchor) else { return .None }
+    let .Some(i) = exact_page(r.pages, anchor) else { return .None }
     let pages = r.pages.values_view()
     .Some(pages[i])
 }
@@ -142,7 +182,7 @@ pub fn Reader.page(r: Reader, anchor: Ref) -> Option<view Page> from { r } {
 /// Open a durable bookmark, never a related page. An unavailable page,
 /// incompatible contract or missing frame leaves even running playback intact.
 pub fn Reader.open_exact(mut r: Reader, anchor: Ref, frame_id: Option<str> = .None) -> bool {
-    let .Some(index) = exact_index(r, anchor) else { return false }
+    let .Some(index) = exact_page(r.pages, anchor) else { return false }
     let page = r.pages.values_view()[index]
     let position = if frame_id is .Some(id) {
         for i in 0..page.frames.len() {
@@ -172,7 +212,7 @@ pub fn Reader.resume(mut r: Reader, plan: Plan) -> bool {
 // The nearest page on the path wins. Only when there isn't one do we
 // offer descendants, in the snapshot's stable order.
 priv fn visit_matches(r: Reader, target: Ref, visit: u64 -> Visit) -> Result<(), Issue> from { visit } {
-    if exact_index(r, target) is .Some(i) {
+    if exact_page(r.pages, target) is .Some(i) {
         let _ = visit(i)
         return .Ok(())
     }
@@ -229,9 +269,35 @@ pub fn Reader.follow(mut r: Reader, target: Ref) -> Result<Destination, Issue> {
         open_page(mut r, index)
         return .Ok(.Opened)
     }
+    show_choices(mut r, move hits)
+    .Ok(.Choices)
+}
+
+priv fn show_choices(mut r: Reader, move hits: Vec<u64>) {
     let previous = std.mem.replace(mut r.results, Results { query: .None, hits: move hits })
     remember(mut r, .Some(move previous))
-    .Ok(.Choices)
+}
+
+/// Number of distinct installed links and backlinks for the current page.
+pub fn Reader.related_count(r: Reader) -> u64 {
+    let .Some(active) = r.playback else { return 0 }
+    let .Some(rows) = r.related.get_view(active.page) else { return 0 }
+    rows.len()
+}
+
+/// Follow a single connection directly, or open the existing chooser.
+/// Back restores the paused frame, then the original result list.
+pub fn Reader.open_related(mut r: Reader) -> Destination {
+    let .Some(active) = r.playback else { return .NoMatch }
+    let .Some(rows) = r.related.get_view(active.page) else { return .NoMatch }
+    if rows.len() == 1 {
+        let to = rows[0]
+        open_page(mut r, to)
+        return .Opened
+    }
+    let choices = rows.to_owned()
+    show_choices(mut r, move choices)
+    .Choices
 }
 
 /// True when Back can return from a page or subject chooser.

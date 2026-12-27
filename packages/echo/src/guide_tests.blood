@@ -444,3 +444,40 @@ test "indirect links open and return without copying unrelated contributions" {
     assert cost == 0
     assert reader.query() == "signal" && reader.count() == 1
 }
+
+test "page links and backlinks use exact contracts and return to the paused step and search" {
+    let source = lesson()
+    let other = article()
+    let extra = Lesson { anchor: hint(), links: [step()], ..article() }
+    // Reciprocal references are one connection, not a required dependency cycle.
+    source.links = [route(), route()]
+    other.links = [step(), Ref { version: 2, ..hint() }]
+    let .Ok(reader) = Reader.new(catalog(), [move other, move extra, move source], "es_es") else { assert false; return }
+    reader.search("señal")
+    assert reader.related_count() == 0 && reader.open_related() is .NoMatch
+    assert reader.count() == 1 && reader.enter(0) && reader.next() && reader.play()
+    let before = std.perf.heap_allocs()
+    for _ in 0..100 { assert reader.related_count() == 2 }
+    assert std.perf.heap_allocs() == before
+    assert reader.open_related() is .Choices && reader.count() == 2
+    assert reader.result(0) is .Some(a) && a.anchor == hint()
+    assert reader.result(1) is .Some(b) && b.anchor == route()
+    assert reader.enter(1) && reader.related_count() == 1
+    assert reader.open_related() is .Opened && reader.current() is .Some(page) && page.anchor == step()
+    assert reader.back() && reader.current() is .Some(again) && again.anchor == route()
+    assert reader.back() && reader.selected() == 1
+    assert reader.back() && reader.position() == 1 && !reader.playing()
+    assert reader.back() && reader.query() == "señal" && reader.count() == 1
+}
+
+test "a missing page never redirects a wiki link to a nearby page or another version" {
+    let page = article()
+    page.links = [Ref { version: 2, ..step() }, lamp(), hint()]
+    let .Ok(reader) = Reader.new(catalog(), [move page, lesson()], "en_us") else { assert false; return }
+    assert reader.open_exact(route()) && reader.related_count() == 0
+    assert reader.open_related() is .NoMatch && reader.current() is .Some(existing) && existing.anchor == route()
+    assert reader.back() && !reader.can_back()
+    let bad = article()
+    bad.links = [Ref { version: 0, ..step() }]
+    assert Reader.new(catalog(), [move bad], "en_us") is .Err(.Invalid { .. })
+}

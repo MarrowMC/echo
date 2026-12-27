@@ -5,6 +5,10 @@
     "version": 1
   },
   "frames": [],
+  "links": [
+    {"id":"harbor:signal#test", "kind":"guide:step", "version":1},
+    {"id":"voyage:channel#jetty", "kind":"voyage:waypoint", "version":1}
+  ],
   "editions": [
     {
       "locale": "en_us",

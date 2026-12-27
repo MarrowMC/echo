@@ -1,0 +1,403 @@
+namespace fieldguide
+
+test "startup retries unavailable preferences on the HUD clock and stops at a definitive read" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        let scope = current_scope()
+        let style = ReadingStyle { page_ids: false, details: "ID", key_hints: false }
+        let saved = std.json.encode(SavedStyle { format: 1, profile: scope.profile.clone(), style: style.clone() })
+        for result in ["saved", "missing", "broken", "invalid option"] {
+            let app = App { desk: reading_fixture()? }
+            let now = 0u64
+            let reads = 0u64
+            for delay in [1u64, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1000, 1000] {
+                marrow.sim_set_monotonic_ns(sim, now)
+                bind_preferences(mut app, { _ => reads += 1; .Err(.Unavailable) })
+                now += delay * 1000000
+                marrow.sim_set_monotonic_ns(sim, now - 1)
+                bind_preferences(mut app, { _ => assert false; .Ok(.None) })
+            }
+            assert reads == 12
+            assert accept_style(app.preferences, style, { _, _ => assert false; true }).is_err()
+            marrow.sim_set_monotonic_ns(sim, now)
+            bind_preferences(mut app, { _ =>
+                if result == "missing" { return .Ok(.None) }
+                if result == "broken" { return .Ok(.Some("bad")) }
+                if result == "invalid option" {
+                    let invalid = default_style()
+                    invalid.details = "Unknown"
+                    return .Ok(.Some(std.json.encode(SavedStyle { format: 1, profile: scope.profile.clone(), style: move invalid })))
+                }
+                .Ok(.Some(saved.clone()))
+            })
+            marrow.sim_set_monotonic_ns(sim, now + 2000000000)
+            bind_preferences(mut app, { _ => assert false; .Ok(.None) })
+            if result == "saved" { assert app.preferences is .World(_) && app.desk.style == style }
+            else if result == "missing" { assert app.preferences is .World(_) && app.desk.style == default_style() }
+            else { assert app.preferences is .Blocked { .. } && app.desk.style == default_style() }
+        }
+    }
+}
+
+test "early F8 waits for the saved owner and never reopens after cancel or a switch" {
+    for action in ["wait", "cancel", "switch"] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        let app = App { desk: reading_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            let scope = current_scope()
+            let style = ReadingStyle { page_ids: false, details: "Hidden", key_hints: false }
+            assert accept_style(.World(scope.clone()), style, write_world).is_ok()
+            marrow.sim_tap_key(sim, marrow.KEY_F8)
+            handle_keys(mut app)
+            bind_preferences(mut app, { _ => .Err(.Unavailable) })
+            assert world_frame(mut app) && app.view is .OpenSettings(_) && !shown(sim, "settings.apply")
+            marrow.sim_advance_frame(sim)
+            if action == "cancel" {
+                marrow.sim_click(sim, "settings.cancel")
+                assert world_frame(mut app) && app.view is .Reading
+                marrow.sim_advance_frame(sim)
+            }
+            if action == "switch" {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                    st.config.insert("fieldguide.profile", "guest")
+                })
+            } else { marrow.sim_set_monotonic_ns(sim, 1000000u64) }
+            assert world_frame(mut app)
+            if action == "wait" {
+                assert app.view is .Settings(editor) && editor.draft.result(1) is .Some(row) && row.value == "Hidden"
+            } else { assert app.view is .Reading }
+            if action == "switch" { assert app.preferences is .World(owner) && owner != scope && app.desk.style == default_style() }
+            else { assert app.desk.style == style }
+            assert load_style(scope, read_world) is .Ok(original) && original == style
+        }
+    }
+}
+
+test "a tick under another owner retires settings before a return to the original world" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        let key = preferences_key(current_scope())
+        assert world_frame(mut app)
+        open_settings(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "option.page_ids")
+        assert world_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        bind_world(sim, "other")
+        marrow.sim_tap_key(sim, marrow.KEY_F8)
+        handle_keys(mut app)
+        bind_world(sim, "pier")
+        assert world_frame(mut app)
+        assert read_world(key) is .Ok(.None) && app.view is .Reading
+    }
+}
+
+test "a rejected preference write leaves the live settings and draft ready for retry" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        let scope = current_scope()
+        let key = preferences_key(scope)
+        bind_preferences(mut app, read_world)
+        let schema = preferences_schema()
+        let .Ok(draft) = settings_draft(schema, app.desk.style) else { assert false; return }
+        assert draft.set("page_ids", "false").is_ok()
+        assert draft.set("details", "ID").is_ok()
+        let writes = 0u64
+        let rejected = apply_options(mut app, mut draft, schema, { k, _ => assert k == key; writes += 1; false })
+        assert rejected is .Err("Save rejected. Retry or cancel.") && writes == 1
+        assert app.desk.style == default_style() && draft.changed() == 2
+        assert read_world(key) is .Ok(.None)
+        assert apply_options(mut app, mut draft, schema, write_world) is .Ok(.Applied)
+        assert !app.desk.style.page_ids && app.desk.style.details == "ID"
+        assert load_style(scope, read_world) is .Ok(saved) && saved == app.desk.style
+        assert apply_options(mut app, mut draft, schema, { _, _ => assert false; false }) is .Ok(.Unchanged)
+        assert draft.reset("page_ids").is_ok()
+        bind_world(sim, "elsewhere")
+        let stale = apply_options(mut app, mut draft, schema, { _, _ => assert false; false })
+        assert stale is .Err("World or profile changed.")
+        assert !app.desk.style.page_ids
+    }
+}
+
+test "settings never overwrite a damaged save or inherit another profile" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        let scope = current_scope()
+        let key = preferences_key(scope)
+        let foreign = SavedStyle { format: 1, profile: "another", style: default_style() }
+        assert load_style(scope, { _ => .Ok(.Some(std.json.encode(foreign))) }) is .Err(.Invalid("Incompatible settings. Original kept."))
+        assert load_style(scope, { _ => .Err(.Unavailable) }) is .Err(.Unavailable)
+        assert write_world(key, "bad")
+        assert world_frame(mut app) && shown(sim, "search")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "settings")
+        assert world_frame(mut app)
+        assert app.view is .Notice("Unreadable settings. Original kept.")
+        marrow.sim_advance_frame(sim)
+        assert world_frame(mut app)
+        let title = std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| {
+            for node in st.tree { if node.id == "title" { return node.label.clone() } }
+            ""
+        })
+        assert title == "Field guide"
+        assert read_world(key) is .Ok(.Some("bad"))
+        assert accept_style(app.preferences, default_style(), { _, _ => assert false; true }) is .Err(_)
+    }
+}
+
+test "a hidden frame cannot defer Apply and a profile change discards the draft" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        let key = preferences_key(current_scope())
+        assert world_frame(mut app)
+        open_settings(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "option.page_ids")
+        assert world_frame(mut app)
+        marrow.sim_tap_key(sim, marrow.KEY_F8)
+        handle_keys(mut app)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 140 })
+        assert world_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        bind_world(sim, "pier")
+        assert world_frame(mut app)
+        assert app.view is .Settings(editor) && editor.draft.changed() == 1
+        assert read_world(key) is .Ok(.None)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "settings.apply")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.config.insert("fieldguide.profile", "guest")
+        })
+        assert world_frame(mut app) && app.view is .Reading
+        assert app.desk.style == default_style()
+        assert read_world(key) is .Ok(.None) && read_world(preferences_key(current_scope())) is .Ok(.None)
+    }
+}
+
+test "filtering cannot redirect a queued edit and restart hints reflect staged changes" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        open_settings(mut app)
+        let .Settings(editor) = std.mem.replace(mut app.view, View.Reading) else { assert false; return }
+        let extra = echo.Setting { key: "readonly", label: "Server", value: "false", default_value: "false", mode: .ReadOnly }
+        let live = echo.Setting { key: "page_ids", label: "Page IDs", value: "true", default_value: "true", mode: .Restart }
+        let .Ok(draft) = echo.Settings.new([move extra, move live]) else { assert false; return }
+        editor.draft = move draft
+        let .Some(r) = bounds(292.0f32, 228.0f32) else { assert false; return }
+        assert settings_rows(mut editor, r) is .Idle
+        assert shown(sim, "label.readonly") && !shown(sim, "option.readonly") && !shown(sim, "reset.readonly")
+        marrow.sim_advance_frame(sim)
+        editor.pending = .Change
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert("settings.search", "ids")
+        })
+        assert settings_rows(mut editor, r) is .Idle && editor.draft.changed() == 0
+        assert editor.draft.set("page_ids", "false").is_ok()
+        marrow.sim_advance_frame(sim)
+        assert settings_rows(mut editor, r) is .Idle && shown(sim, "settings.restart")
+        assert editor.draft.reset("page_ids").is_ok()
+        marrow.sim_advance_frame(sim)
+        assert settings_rows(mut editor, r) is .Idle && !shown(sim, "settings.restart")
+    }
+}
+
+test "F8 before the first world draw opens saved settings only for the requesting owner" {
+    for change in ["none", "profile", "world", "escape"] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        install_card(sim)
+        provide { marrow.SimHost(sim) } {
+            let scope = current_scope()
+            let style = ReadingStyle { page_ids: false, details: "Hidden", key_hints: false }
+            assert accept_style(.World(scope.clone()), style, write_world).is_ok()
+            tap_binding(sim, "open_guide")
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, marrow.KEY_F8)
+            on_client_tick()
+            marrow.sim_advance_frame(sim)
+            if change == "profile" {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                    st.config.insert("fieldguide.profile", "guest")
+                })
+            } else if change == "world" { bind_world(sim, "elsewhere") }
+            else if change == "escape" {
+                marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+                on_input()
+                on_client_tick()
+            }
+            draw_world()
+            if change == "none" {
+                assert shown(sim, "settings.apply")
+                with_client(false, |mut client: Client| {
+                    let .Guide(app) = client.screen else { assert false; return }
+                    let .Settings(editor) = app.view else { assert false; return }
+                    assert app.desk.style == style && editor.scope == scope && editor.draft.changed() == 0
+                    assert editor.draft.result(1) is .Some(row) && row.value == "Hidden"
+                })
+                marrow.sim_advance_frame(sim)
+                marrow.sim_click(sim, "settings.cancel")
+                draw_world()
+                marrow.sim_advance_frame(sim)
+                draw_world()
+                assert shown(sim, "search") && !shown(sim, "settings.apply")
+                assert load_style(scope, read_world) is .Ok(saved) && saved == style
+            } else {
+                assert !shown(sim, "settings.apply")
+                if change == "escape" { assert shown(sim, "search") }
+            }
+            on_shutdown()
+        }
+    }
+}
+
+test "settings escape returns to the same guide without applying or closing it twice" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    desk.reader.search("signal")
+    provide { marrow.SimHost(sim) } {
+        with_client(true, |mut client: Client| { client.screen = .Guide(App { desk: desk.clone() }) })
+        press(sim, marrow.KEY_F8)
+        assert shown(sim, "settings.apply")
+        press(sim, marrow.KEY_ENTER)
+        with_client(false, |mut client: Client| {
+            assert client.screen is .Guide(app) && app.view is .Settings(editor) && editor.draft.changed() == 1
+        })
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        on_input()
+        on_client_tick()
+        draw_session()
+        assert shown(sim, "search") && !shown(sim, "settings.apply")
+        with_client(false, |mut client: Client| {
+            assert client.screen is .Guide(app) && app.desk.reader.query() == "signal" && app.desk.style.page_ids
+        })
+        assert read_world(preferences_key(current_scope())) is .Ok(.None)
+        on_shutdown()
+    }
+}
+
+test "stale preference edits cannot silently replace a newer choice" {
+    let schema = preferences_schema()
+    let style = default_style()
+    let .Ok(draft) = settings_draft(schema, style) else { assert false; return }
+    assert draft.set("details", "Hidden").is_ok()
+    style.details = "ID"
+    let result = draft.apply({ changes =>
+        let _ = proposed_style(schema, style, changes)?
+        .Ok(())
+    })
+    assert result is .Err("Result details changed. Reopen settings.")
+    assert draft.changed() == 1 && style.details == "ID"
+}
+
+test "typed settings reject invalid values and server options before saving any preference" {
+    let schema = preferences_schema()
+    let style = default_style()
+    let .Ok(draft) = settings_draft(schema, style) else { assert false; return }
+    assert draft.set("page_ids", "false").is_ok()
+    assert draft.set("details", "missing").is_ok()
+    let result = draft.apply({ changes =>
+        let _ = proposed_style(schema, style, changes)?
+        .Ok(())
+    })
+    assert result is .Err("Invalid value for Result details")
+    assert draft.changed() == 2 && style.page_ids
+    schema.fields[0].scope = .Server
+    let .Ok(remote) = settings_draft(schema, style) else { assert false; return }
+    assert remote.set("page_ids", "false") is .Err(.ReadOnly)
+    assert draft.reset("details").is_ok()
+    let denied = draft.apply({ changes =>
+        let _ = proposed_style(schema, style, changes)?
+        .Ok(())
+    })
+    assert denied is .Err("Not a client option: Page IDs")
+}
+
+test "the minimum supported guide has a settings button and reachable reset and apply controls" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    desk.book.locales.push("es_es")
+    let app = App { desk: move desk }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app) && shown(sim, "settings") && shown(sim, "projects") && shown(sim, "language")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "settings")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app)
+        assert shown(sim, "reset.key_hints") && shown(sim, "settings.apply")
+        let fits = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+            for node in st.tree {
+                if node.role != marrow.UiRole.Button { continue }
+                let r = node.bounds
+                if r.x < 6.0f32 || r.y < 5.0f32 || r.x + r.w > 286.0f32 || r.y + r.h > 223.0f32 { return false }
+            }
+            true
+        })
+        assert fits
+    }
+}
+
+test "settings edit a reader preference without losing the guide query" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    desk.reader.search("signal")
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app) && shown(sim, "settings")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "settings")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && shown(sim, "settings.search") && !shown(sim, "search")
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert("settings.search", "Page IDs")
+        })
+        assert session_frame(mut app) && shown(sim, "option.page_ids") && !shown(sim, "option.key_hints")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "option.page_ids")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "settings.apply")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && shown(sim, "search")
+        assert app.desk.reader.query() == "signal" && app.desk.reader.count() == 1
+        assert app.desk.reader.enter(0)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && shown(sim, "heading") && !shown(sim, "anchor")
+    }
+}

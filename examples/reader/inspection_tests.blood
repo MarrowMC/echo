@@ -1,5 +1,38 @@
 namespace reader
 
+test "inspection borrows long notes, raw properties and translations without copying any text" {
+    let c = echo.Catalog.new()
+    let label = "The current working mode of this machine"
+    let raw = "continuous_rotation_at_low_speed"
+    let translation = "Slow continuous rotation while powered"
+    let text = "Use a belt to drive the machinery next door."
+    let names = Map.new<str, str>()
+    names.insert(raw.clone(), translation.clone())
+    let rules = [
+        echo.BlockDetail { label: label.clone(), text: .Some(text.clone()) },
+        echo.BlockDetail { label: label.clone(), property: .Some("mode") },
+        echo.BlockDetail { label: label.clone(), property: .Some("mode"), values: .Some(move names) },
+    ]
+    for i in 0..rules.len() {
+        assert c.add_block_card("mill:info_$i", echo.BlockCard { block: "mill:drive", detail: .Some(rules[i].clone()) }).is_ok()
+    }
+    let .Ok(index) = echo.Catalog.publish(move c).block_details() else { assert false; return }
+    let .Some(block) = echo.BlockState.parse("mill:drive[mode=$raw]") else { assert false; return }
+    let expected = [text, raw, translation]
+    let count = 0u64
+    let before = std.perf.heap_allocs()
+    for _ in 0..64 {
+        index.visit(block, { _, name, value =>
+            assert name == label && value == expected[count % 3]
+            count += 1
+            .Continue
+        })
+    }
+    assert count == 192
+    let allocations = std.perf.heap_allocs() - before
+    assert allocations == 0
+}
+
 test "inspection composes independent providers once in stable order without picking a winner" {
     let kiln = kiln_target()
     let high = kiln_key("warnings:hot")
@@ -33,6 +66,16 @@ test "inspection composes independent providers once in stable order without pic
         .Stop
     })
     assert calls == 257
+
+    // A custom UI may borrow the checked definition without sampling the kiln.
+    let before_rules = std.perf.heap_allocs()
+    inspection.visit_definitions(kiln, { key, rule =>
+        assert key == low && rule.limit == 500 && rule.lamp == 3
+        calls += 1
+        .Stop
+    })
+    inspection.visit_definitions(unrelated, { _, _ => assert false; .Continue })
+    assert calls == 258 && std.perf.heap_allocs() == before_rules
 }
 
 test "inspection rejects a broken matching provider before displaying a partial list" {
@@ -55,11 +98,15 @@ test "block details are a shared data contract and unmapped properties never gue
     assert c.add(block.subject(), .None).is_ok()
     let rule = echo.BlockDetail { label: "State", property: .Some("mode"), values: .Some(move labels) }
     assert c.add_payload(key, block.subject(), rule).is_ok()
-    let .Ok(details) = echo.Catalog.publish(move c).block_details() else { assert false; return }
+    let snapshot = echo.Catalog.publish(move c)
+    let .Ok(binding) = snapshot.bind<echo.BlockDetail, echo.BlockState, Option<str>, Option<echo.BlockLine>>(block.subject()) else { assert false; return }
+    assert binding.present(binding.evaluate(block)).is_none()
+    let .Ok(details) = snapshot.block_details() else { assert false; return }
     let calls = 0u64
     details.visit(block, { _, _, _ => calls += 1; .Continue })
     assert calls == 0
     let .Some(active) = echo.BlockState.parse("works:wheel[mode=turning]") else { assert false; return }
+    assert binding.present(binding.evaluate(active)) is .Some(line) && line.label == "State" && line.value == "Generating"
     details.visit(active, { source, label, value =>
         assert source == key && label == "State" && value == "Generating"
         calls += 1

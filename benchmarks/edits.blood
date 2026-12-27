@@ -1,0 +1,82 @@
+namespace benchmarks
+
+// Only the final page contains z. Every prefix has exactly one result, so
+// increasing the page count measures work on unrelated text, not output size.
+priv fn type_query(mut b: std.perf.Bencher, size: u64) -> u64 {
+    let summary = ""
+    for _ in 0..8 { summary.push("The beacon marks a turn toward the harbor. Put the lamp on top. ") }
+    let lessons = Vec.with_capacity<echo.Lesson>(size)
+    for i in 1u64..=size {
+        let lesson = page(note(100000 + i))
+        lesson.editions[0].summary = summary.clone()
+        if i == size { lesson.editions[0].keywords.push("zinc") }
+        lessons.push(move lesson)
+    }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(catalog(size)), move lessons, "en_us") else { assert false; return 0 }
+    let expected = note(100000 + size)
+    let queries = ["z", "zi", "zin", "zinc"]
+    let total = 0u64
+    while b.step() {
+        for query in queries {
+            reader.search(query)
+            assert reader.count() == 1 && reader.result(0) is .Some(hit) && hit.anchor == expected
+            total += reader.count()
+        }
+    }
+    total
+}
+
+pub fn bench_type_query_1(mut b: std.perf.Bencher) -> u64 { type_query(mut b, 1) }
+pub fn bench_type_query_64(mut b: std.perf.Bencher) -> u64 { type_query(mut b, 64) }
+pub fn bench_type_query_1000(mut b: std.perf.Bencher) -> u64 { type_query(mut b, 1000) }
+
+// Short fields: a shrinking list versus replacements that must scan every row.
+priv fn settings_query(mut b: std.perf.Bencher, typing: bool) -> u64 {
+    let fields = Vec.new<echo.Setting>()
+    for i in 0u64..64u64 {
+        let label = if i % 2 == 0 { "Map labels" } else { "Compass" }
+        fields.push(echo.Setting { key: "option.$i", label, value: "on", default_value: "off" })
+    }
+    let .Ok(draft) = echo.Settings.new(move fields) else { assert false; return 0 }
+    let queries = if typing { ["map", "map 1", "map 10", "map 100"] } else { ["map", "compass 1", "map 10", "compass 100"] }
+    let expected = if typing { [32u64, 5, 1, 0] } else { [32u64, 11, 1, 0] }
+    let total = 0u64
+    while b.step() {
+        for i in 0..queries.len() {
+            draft.search(queries[i])
+            assert draft.count() == expected[i]
+            total += draft.count()
+        }
+    }
+    total
+}
+
+pub fn bench_settings_query_type_64(mut b: std.perf.Bencher) -> u64 { settings_query(mut b, true) }
+pub fn bench_settings_query_replace_64(mut b: std.perf.Bencher) -> u64 { settings_query(mut b, false) }
+
+// Include validation, rollback protection and encoding, but no disk or host I/O.
+priv fn save_checkmark(mut b: std.perf.Bencher, pins: u64, accept: bool) -> u64 {
+    let .Ok(book) = echo.Projects.open("pilot", .None) else { assert false; return 0 }
+    let row = echo.Material { name: "Oak log", quantity: 8 }
+    let draft = echo.Plan { anchor: note(1), materials: Vec.filled<echo.Material>(4, move row) }
+    for i in 1u64..=pins {
+        draft.anchor = note(i)
+        assert book.put(draft, { _ => true }).is_ok()
+    }
+    let total = 0u64
+    while b.step() {
+        assert draft.toggle(0)
+        let result = book.put(draft, { bytes => total += bytes.len(); accept })
+        if accept { assert result.is_ok() }
+        else {
+            assert result is .Err(.Rejected)
+            assert draft.toggle(0) // Restore the draft so the next retry still changes a row.
+        }
+        assert book.entries()[pins - 1].ready_count() == draft.ready_count()
+    }
+    total
+}
+
+pub fn bench_save_checkmark_1(mut b: std.perf.Bencher) -> u64 { save_checkmark(mut b, 1, true) }
+pub fn bench_save_checkmark_32(mut b: std.perf.Bencher) -> u64 { save_checkmark(mut b, 32, true) }
+pub fn bench_save_checkmark_rejected_32(mut b: std.perf.Bencher) -> u64 { save_checkmark(mut b, 32, false) }

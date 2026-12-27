@@ -2,6 +2,12 @@
 
 Run the examples from the repository root. [Game setup](../README.md#run-the-minecraft-proof) is only needed for the client and host probes.
 
+## Upgrading to the 0.4.0 preview
+
+New builds use [Marrow 0.3.7](../versions.json) on the same Minecraft version. Build a separate instance. Existing packs and worlds keep their original sources, compiler, mod versions and locks. The [package manifest](../packages/echo/package.blood) excludes the Marrow declaration via `unloaded`, not a custom source root. Keep the workspace path `packages/echo` or adjust that one workspace-relative exclusion when embedding elsewhere.
+
+The library requires no new capabilities. The example guide now registers its two in-world actions in Minecraft. Optional [page references](#link-pages) default to an empty list, so older articles and lessons remain valid. No notebook migration or client configuration rewrite is required.
+
 ## Upgrading from 0.2.x
 
 Version 0.3.0 consolidates the catalog, guide and projects into one [Blood package](../packages/echo) and one Marrow library ID, `echo`. This is a source change, not a world migration.
@@ -126,7 +132,7 @@ The [Blood importer](../tools/echo_index) starts with the [external subjects](..
 
 The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. The pack verifier preserves validated index bytes. Only deliberate test variants change the source list, and they must still fit the byte limit. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
 
-Keep logical IDs such as `harbor:guide/signal.json` in the index. For a Marrow asset read, [`echo.marrow_asset_hash(name)`](../packages/echo/src/pack.blood) returns the key for [the packed path](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/cli/cmd_fuse_inspect.blood#L64-L80) (`assets/harbor/guide/signal.json`) or `.None` for an invalid name. The verifier rejects symlinks in indexed source paths before copying the batch.
+Keep logical IDs such as `harbor:guide/signal.json` in the index. For a Marrow asset read, [`echo.marrow_asset_hash(name)`](../packages/echo/src/pack.blood) returns the key for [the packed path](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/cli/cmd_fuse_inspect.blood#L64-L80) (`assets/harbor/guide/signal.json`) or `.None` for an invalid name. The verifier rejects symlinks in indexed source paths before copying the batch.
 
 A malformed or unreadable listed file prevents publication. A missing or incompatible relationship instead leaves unrelated content usable. The importer reports the publishing asset, zero-based entry, expected and observed contracts, and a possible repair. For example, requesting an unsupported cue version yields:
 
@@ -152,12 +158,25 @@ assert guide.follow(log.subject()) is .Ok(.Opened)
 assert guide.current() is .Some(page) && page.title == "Roof beams"
 ```
 
-- `page` requires `title` and `text`. `locale` defaults to `en_us`, `keywords` to an empty list. `detail` is an ordinary [inspection definition](#add-block-information). Supply at least one. Invalid data or a collision rejects the whole edit.
-- Direct Blood articles and decoded JSON pages share one `ASSET_LIMIT` (64 KiB) budget for the UTF-8 bytes of title, text, locale and keywords, plus one separator byte per keyword. Only `page.text` accepts line breaks (LF or CRLF). Other control characters are rejected. JSON source files must also fit the separate 64 KiB file limit.
+- `page` requires `title` and `text`. `locale` defaults to `en_us`; `keywords` and [optional `links`](#link-pages) default to empty lists. `detail` is an ordinary [inspection definition](#add-block-information). Supply at least one. Invalid data or a collision rejects the whole edit.
+- Direct Blood articles and decoded JSON pages share one `ASSET_LIMIT` (64 KiB) budget for the UTF-8 bytes of title, text, locale, keywords and link IDs and kinds, plus one separator byte per keyword. Only `page.text` accepts line breaks (LF or CRLF). Other control characters are rejected. JSON source files must also fit the separate 64 KiB file limit.
 - `workshop/logs.json` gives the page ID `workshop:logs#page` (`echo:article` v1) and the line ID `workshop:logs#detail` (`echo:block_detail` v1). The base name is free for the block itself. Adding the other part later does not rename either. Multiple authors on one subject remain separate choices.
 - Check `reader.can_follow(block.subject())` before offering a link. This does not change the search, history or selection. A line without a matching page does not imply a guide link.
 - The pack builder calls `echo.index_content(subjects, assets)` to produce the canonical index and validated catalog together. It records new external block names in the index, not in the author’s namespace. It refuses to repair an unrelated dangling reference implicitly; list that shared block explicitly in the subjects file. This describes a block, not evidence it is installed.
 - `Catalog.load` accepts only blocks already approved by the index or an exact declaration. A changed asset cannot invent a root at runtime. `Reader.new` and `Reader.from_pack` combine the inline pages with regular lessons. Existing declaration arrays and guide sidecars keep their original meaning.
+
+## Link pages
+
+Use `links` alongside `frames` in a lesson, or inside `page` in a block card. List exact **page anchors**, not translated titles, raw block IDs or screen positions. For example, [Keeper](../tests/addons/keeper/guide/marker.json) adds a link to a public step owned by Harbor:
+
+```json
+{"links": [{"id":"harbor:signal#test", "kind":"guide:step", "version":1}]}
+```
+
+`Reader.new` resolves these links once. The destination gains a backlink without editing its file. Reciprocal links and duplicate references share one connection, ordered by public ID. Self-links are ignored. The catalog’s required parent links are separate: reading in a circle is allowed, circular dependencies are not.
+
+- `reader.related_count()` returns the current page’s installed connections without allocating. `reader.open_related()` returns `.Opened` for one, `.Choices` for several, or `.NoMatch` without changing state. Use `enter` and `back` as for any other chooser.
+- `page.links` preserves the outgoing references as written. The author tool warns about missing pages and incompatible versions, but keeps the source article usable. A malformed reference rejects the page. There is no fallback to a nearby page or to another version.
 
 ## Define an extension
 
@@ -256,6 +275,8 @@ assert rows == 1
 - **On target change:** resolve the complete registry name with Marrow and parse it with `BlockState.parse`. Use `subject()` for the guide and `property(name)` for raw readings. A numeric state ID is a local cache key, never a bookmark. The [client](../examples/fieldguide/inspection.blood) rechecks the aimed cell and drops the card on a miss or unknown state.
 - **Other kinds of information:** `snapshot.inspectors<T, I, D, V>()` uses the same [extension contract](#define-an-extension) as `bind`. Instead of choosing one winner, `visit(subject, current_input, emit)` evaluates all exact providers in public-ID order, stopping at `.Stop`. See the [two independent kiln providers](../examples/reader/inspection_tests.blood). A machine display should pass a fresh sample when its readings change, even if the block stays the same. The sample guide reads block states only. Data does not install code, grant permissions or expose another mod’s private state.
 
+For authoring tools, `inspectors.visit_definitions(target, emit)` visits each validated provider’s key and borrowed definition in the same order without asking for a measurement. The [external kiln consumer](../examples/reader/inspection_tests.blood) exercises this path. For an owned block result use `snapshot.bind<echo.BlockDetail, echo.BlockState, Option<str>, Option<echo.BlockLine>>`, then evaluate and present it. For rendering, prefer `details.visit`: it borrows the label and value, including long strings and translations, only for the callback.
+
 ## Place a panel
 
 Use [`Panel.place`](../packages/echo/src/layout.blood) with a logical viewport, not framebuffer pixels. For example, center a status panel above a reserved 48-pixel strip. The caller supplies the reservation; Echo does not assume a particular hotbar or GUI scale.
@@ -304,6 +325,51 @@ assert widget.place(400.0f32, 240.0f32, size) is .Some(r) && r.x == 300.0f32
 - **Host:** pass `.None` only for a confirmed missing document. Keep the active profile while editing a clone. Adopt the draft only after the save callback accepts the complete replacement. The owner label detects a mismatch; it does not authenticate the user. Keep world and profile selection outside the library.
 - **Placement:** widgets default to hidden, top left and 100%. Scale applies to the preferred size and readability floor, not insets. Supply earlier rectangles as the final argument to `Widget.place` to avoid overlap. A widget shifts vertically within its column, or returns `.None` if hidden, outside 75–200%, or unable to fit. The host scales the contents and chooses priority. See the [dashboard](../examples/fieldguide/dashboard.blood) and [edge cases](../examples/reader/hud_tests.blood).
 
+## Edit settings
+
+Use [`echo.Settings`](../packages/echo/src/settings.blood) to edit options your mod already owns. No game services are required. Each field has a unique, nonblank key of up to 1,024 UTF-8 bytes, a label, the current value and a default. The mod chooses the value format and decides which fields are editable.
+
+```blood
+let field = echo.Setting {
+    key: "map.tiles", label: "Tile size", value: "32", default_value: "16", mode: .Restart
+}
+let .Ok(draft) = echo.Settings.new([move field]) else { assert false; return }
+draft.search("tile")
+assert draft.count() == 1 && draft.reset("map.tiles").is_ok()
+let size = "32"
+let result = draft.apply({ changes =>
+    if changes[0].previous != size { return .Err("Map settings changed") }
+    size = changes[0].value.clone()
+    .Ok(())
+})
+assert result is .Ok(.RestartNeeded) && size == "16"
+```
+
+- Search matches all words across the key, label and help text. Use `result(index)` for the current list and `set(key, value)` or `reset(key)` for edits. A hidden edit still counts. Dropping the draft cancels it.
+- `.Live` is the default. `.ReadOnly` refuses both edits and resets. `needs_restart()` describes pending changes. After acceptance, `.RestartNeeded` tells the caller to show a notice, not to restart the game. Echo does not decide when an option takes effect.
+- `apply` calls the writer once with changed keys in declaration order, including their previous and proposed values. No changes means no call. The writer must validate every value, recheck ownership and accept or reject the entire batch. An error preserves the draft; Echo cannot roll back external writes.
+
+The [field guide](../examples/fieldguide/preferences.blood) uses Marrow’s `content.CfgSchema` and `CfgStore` for booleans and choices. It accepts only `.Client` changes, then replaces one local preference document when world saves are enabled. It does not edit other mods’ files or enumerate installed mods. The [standalone consumer](../examples/reader/settings_tests.blood) also exercises read-only fields, rejected writes and restart reporting.
+
+### Settings in a second mod
+
+The [reference inspector](../examples/inspector/settings.blood) uses the same draft API as the guide, without loading the guide, opening a menu or binding a key. It is a separate example of **using a linked library**, not of calling another running mod.
+
+1. Define stable keys and defaults in `display_draft`. Here `row_height` is live, and `startup` is a catalog name for the next launch. These policies belong to the mod, not Echo.
+2. The [opt-in entry](../examples/inspector/settings_entry.blood) receives one JSON object of string values through the host’s `inspector.edit` configuration key. For example: `{"row_height":"17","startup":"tides"}`. A form could submit the same edits. This example uses the configuration hook, not a player-facing settings browser.
+3. Stage the submitted fields by key. In the writer, check the height (11–18 here) and prepare the proposed catalog and its queries before writing anything. A missing catalog rejects the height too. The caller discards a rejected request; a screen can instead keep its draft for correction.
+4. Save both choices in one versioned `display` entry via Marrow’s [mod-scoped configuration](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/sdk/services_v2.blood#L3969-L3995). Read it back before changing the live report. Spacing changes immediately; the running catalog remains unchanged. The next process selects the stored catalog when the inspector opens.
+
+Only the settings variant requests `.Save`, not `.WorldWrite`. Unlike the guide’s world notebook, this preference belongs to the game installation. Readback tests acceptance in memory; it does **not** prove crash durability. Do not reuse the inspector’s ID for a published mod.
+
+To try the [scenario](../scripts/verify_pack.py), use the [pinned setup](../README.md#versions-and-upgrades) and a fresh output directory:
+
+```sh
+python3 scripts/verify_pack.py --case settings --prepare --out dist/inspector-demo
+```
+
+Use `dist/inspector-demo/settings/mods` as the buildable source example. Remove `--prepare` and choose a new output path to [run Minecraft](field-guide.md#live-prerequisites). The live check rejected an unknown catalog and an out-of-range height. The accepted edit kept six paths at height 17. On relaunch, without a new edit, the extra Tides path appeared and the height remained 17 (91/91 checks on Minecraft 26.4.1).
+
 ## Use rules without Minecraft
 
 ```sh
@@ -350,11 +416,11 @@ An observation is **not** a credential. Only the host adapter decides whether it
 
 ## Instance pins
 
-[Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
+[Echo’s verification tools](../scripts/versions.py) read [versions.json](../versions.json). The [Marrow policy](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/site/docs/specs/VERSIONING.md) separates stable and opt-in development builds from Minecraft support tracks. Echo does not poll for upgrades.
 
 - **Compatibility is not selection.** The SDK range in each `marrow.blood` is checked by Marrow’s resolver. Minecraft targets are exact. The manifests identify the version of the library and client, independently from the save schema and content contract versions.
 - **Build once per directory.** Set `MARROW_SDK` to the intended clean Git source checkout. The scripts compile a temporary CLI and record the exact Git revision. The compiler emits `marrow.lock` with each mod’s source digest. Echo adds a create-only `marrow.lock.json` with those exact IDs, versions and digests, the verified pack digest, channel and runtime pins. Empty `layers` describe a local build, not a registry download. Keep both files next to the `.clot`. Live runs rebuild the CLI, native library and Java host together from a temporary copy of the same Git revision. Ignored output from earlier checkouts is not part of the build.
-- **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. After updating the build default to 0.3.6, we rechecked a 0.3.3 guide pack with its original SDK and lockfiles. Make a separate build if you intentionally change the target.
+- **Recheck without upgrading.** Use the original Marrow checkout, Blood compiler, channel and track. For old packs the saved Minecraft, runtime and mod versions take precedence over new release defaults. Even if `latest` advances, the old pack still means exactly the version it was built for. `scripts/versions.py` checks the toolchain, compiled metadata and both locks. It never fetches releases, installs software, converts a save or rewrites a mismatch. After updating the build default to 0.3.7, we rechecked a 0.3.6 guide with its original SDK. The pack and both lockfiles stayed byte-identical. Make a separate build if you intentionally change the target.
 - **World check.** `--world` reads an existing `.marrow/pack.lock.json` under the supplied world directory. It compares schema, Minecraft version and code, world data version, Marrow version, host and mod ABI, and required pack hash. Missing metadata or differences fail the check in either direction. The host’s required pack hash does not cover every client-only change. This is a local compatibility check, not authenticity verification, backup creation or a launcher-wide policy.
 
 ## Save local projects

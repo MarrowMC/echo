@@ -1,0 +1,58 @@
+namespace fieldguide
+
+// SimHost supplies logical action edges separately from raw keyboard events.
+priv fn tap_binding(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, action: str) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        marrow.sim_tap_keybind(mut st, content.id_hash("fieldguide", action))
+    })
+    on_client_tick()
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.keybinds.just_pressed.clear() })
+}
+
+test "unbound defaults cannot open a screen and remapped actions do not need their old keys" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    install_card(sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        for key in [marrow.KEY_G, marrow.KEY_H] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, key)
+            on_client_tick()
+            assert !marrow.Ui.gui_screen_open() && marrow.Core.state_handle_get() == 0
+        }
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            marrow.sim_tap_keybind(mut st, content.id_hash("fieldguide", "open_guide"))
+        })
+        tap_binding(sim, "edit_hud")
+        assert !marrow.Ui.gui_screen_open()
+        for action in ["open_guide", "edit_hud"] {
+            marrow.sim_advance_frame(sim)
+            tap_binding(sim, action)
+            draw_session()
+            assert marrow.Ui.gui_screen_open()
+            assert shown(sim, "search") == (action == "open_guide")
+            assert shown(sim, "hud_apply") == (action == "edit_hud")
+            press(sim, marrow.KEY_ESCAPE)
+            assert !marrow.Ui.gui_screen_open()
+        }
+    }
+}
+
+priv fn press_binding(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, action: str) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    marrow.sim_advance_frame(sim)
+    tap_binding(sim, action)
+    draw_session()
+}
+
+test "packed guide actions have distinct stable identities and in-game defaults" {
+    let pack = content.ContentPackBuilder.new()
+    register_content(mut pack)
+    let .Ok(raw) = content.ContentPackBuilder.finish_checked(move pack) else { assert false; return }
+    let .Some(guide) = content.find_keybind(raw.view_of(), content.id_hash("fieldguide", "open_guide")) else { assert false; return }
+    let .Some(hud) = content.find_keybind(raw.view_of(), content.id_hash("fieldguide", "edit_hud")) else { assert false; return }
+    assert guide.default_key.to_u32() == marrow.KEY_G && hud.default_key.to_u32() == marrow.KEY_H
+    assert guide.context == content.KEYCTX_INGAME && hud.context == content.KEYCTX_INGAME
+    assert guide.mod_mask == 0 && hud.mod_mask == 0 && guide.category_len > 0 && hud.category_len > 0
+}

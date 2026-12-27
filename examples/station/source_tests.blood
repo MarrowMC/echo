@@ -1,7 +1,6 @@
 namespace station
 
-// Independent SDK controls: a literal false/zero implementation would pass
-// the current game fixture but must fail here. This is not vanilla evidence.
+// Independent SDK controls exercise the reader, not live vanilla simulation.
 test "the probe reads real SDK fields at the exact block and signed chunk" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
@@ -21,6 +20,15 @@ test "the probe reads real SDK fields at the exact block and signed chunk" {
     }
 }
 
+test "the mirror distinguishes positive, zero, unavailable and inconsistent samples without fixed block IDs" {
+    assert mirror_state(Mirror { loaded: true, block: 404, signal: 13 }) == "positive"
+    assert mirror_state(Mirror { loaded: true, block: 9, signal: 0 }) == "zero"
+    assert mirror_state(Mirror { loaded: false, block: 0, signal: 0 }) == "unavailable"
+    assert mirror_state(Mirror { loaded: false, block: 9, signal: 15 }) == "inconsistent"
+    assert mirror_state(Mirror { loaded: true, block: 0, signal: 0 }) == "inconsistent"
+    assert mirror_state(Mirror { loaded: true, block: 9, signal: 16 }) == "inconsistent"
+}
+
 test "a server refresh delivers the sampled values to the diagnostic view but not to timed progression" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
@@ -37,6 +45,7 @@ test "a server refresh delivers the sampled values to the diagnostic view but no
         let .Some(probe) = open_probe() else { assert false; return }
         server_step(mut probe)
         assert probe.report is .Some(a) && a.raw == "SDK mirror: loaded=true  block=404  override=13"
+        assert probe.report is .Some(result) && result.sample == "Request 0 / SDK: positive"
         assert probe.meter.latest() is .Some(.Unsupported(_))
         probe.pending = .Some(9)
         server_step(mut probe)

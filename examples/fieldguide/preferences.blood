@@ -1,0 +1,133 @@
+namespace fieldguide
+
+// Only these presentation choices belong to the guide. Marrow owns the field
+// types and normalization; Echo owns the searchable, cancelable draft.
+@derive(std.Json, Eq)
+priv struct ReadingStyle {
+    page_ids: bool
+    details: str
+    key_hints: bool
+}
+
+priv fn default_style() -> ReadingStyle {
+    ReadingStyle { page_ids: true, details: "Type", key_hints: true }
+}
+
+priv fn style_value(style: ReadingStyle, key: str) -> str {
+    if key == "details" { return style.details.clone() }
+    if key != "page_ids" && key != "key_hints" { return "" }
+    let enabled = if key == "page_ids" { style.page_ids } else { style.key_hints }
+    if enabled { "true" } else { "false" }
+}
+
+priv fn preferences_schema() -> content.CfgSchema {
+    let schema = content.CfgSchema.new()
+    let defaults = default_style()
+    for (key, label, comment) in [
+        ("page_ids", "Page IDs", "Show the source ID on open pages."),
+        ("details", "Result details", "What appears under each search result."),
+        ("key_hints", "Key hints", "Show shortcuts below the guide.")
+    ] {
+        let choices: Vec<str> = if key == "details" { ["Type", "ID", "Hidden"] } else { [] }
+        schema.add(content.CfgField {
+            key: key.clone(), label: label.clone(), comment: comment.clone(), scope: .Client,
+            kind: if choices.is_empty() { .Bool } else { .Enum },
+            min_i: 0, max_i: 0, min_f: 0.0f64, max_f: 0.0f64,
+            def_str: style_value(defaults, key), choices: move choices
+        })
+    }
+    move schema
+}
+
+priv fn settings_draft(schema: content.CfgSchema, style: ReadingStyle) -> Result<echo.Settings, echo.SettingError> {
+    let fields = Vec.new<echo.Setting>()
+    for field in schema.fields {
+        fields.push(echo.Setting {
+            key: field.key.clone(), label: field.label.clone(), help: field.comment.clone(),
+            value: style_value(style, field.key), default_value: field.def_str.clone(),
+            mode: if field.scope is .Client { .Live } else { .ReadOnly }
+        })
+    }
+    echo.Settings.new(move fields)
+}
+
+priv fn proposed_style(schema: content.CfgSchema, style: ReadingStyle, changes: [echo.SettingChange]) -> Result<ReadingStyle, str> {
+    let next = content.CfgStore.from_schema(schema)
+    for field in schema.fields {
+        if !next.set_str(schema, field.key, style_value(style, field.key)) { return .Err("Invalid saved settings") }
+    }
+    for change in changes {
+        let .Some(i) = schema.find(change.key) else { return .Err("Unknown setting") }
+        let field = schema.fields[i.to_u64()]
+        if !(field.scope is .Client) { return .Err("Not a client option: ${field.label}") }
+        if next.values[i.to_u64()] != change.previous { return .Err("${field.label} changed. Reopen settings.") }
+        if !next.set_str(schema, change.key, change.value) { return .Err("Invalid value for ${field.label}") }
+    }
+    let .Some(page_ids) = next.get_bool(schema, "page_ids") else { return .Err("Invalid page ID option") }
+    let .Some(details) = next.get_str(schema, "details") else { return .Err("Invalid result details") }
+    let .Some(key_hints) = next.get_bool(schema, "key_hints") else { return .Err("Invalid key hints") }
+    .Ok(ReadingStyle { page_ids, details: move details, key_hints })
+}
+
+priv enum PreferenceBinding {
+    Session
+    World { scope: SaveScope }
+    Waiting { scope: SaveScope, retry: HudRetry }
+    Blocked { scope: SaveScope, reason: str }
+}
+
+@derive(std.Json)
+priv struct SavedStyle { format: u32, profile: str, style: ReadingStyle }
+
+priv fn preferences_key(scope: SaveScope) -> u64 {
+    std.hash.xxh64("fieldguide:reader/${scope.profile}", 0)
+}
+
+priv fn load_style(scope: SaveScope, read: u64 -> Result<Option<str>, ReadFailure>) -> Result<ReadingStyle, ReadFailure> from { read } {
+    if scope.world.is_empty() { return .Err(.Invalid("Open a local world to change settings.")) }
+    let .Some(raw) = read(preferences_key(scope))? else { return .Ok(default_style()) }
+    let .Ok(saved) = try std.json.decode<SavedStyle>(raw) else { return .Err(.Invalid("Unreadable settings. Original kept.")) }
+    if saved.format != 1 || saved.profile != scope.profile { return .Err(.Invalid("Incompatible settings. Original kept.")) }
+    proposed_style(preferences_schema(), saved.style, []).map_err { move reason => ReadFailure.Invalid(move reason) }
+}
+
+// Only a transient failure can retry in place. Keep reading with defaults,
+// but never create an editable draft until this owner has a definitive read.
+priv fn bind_preferences(mut app: App, read: u64 -> Result<Option<str>, ReadFailure>) from { read } needs { marrow.Core, marrow.Ui } {
+    let current = current_scope()
+    if app.preferences is .World(scope) && current == scope { return }
+    if app.preferences is .Blocked { scope, .. } && current == scope { return }
+    let previous = HudRetry.Now
+    if app.preferences is .Waiting { scope, retry } && current == scope {
+        if !hud_due(retry, marrow.Core.monotonic_ns()) { return }
+        previous = retry
+    }
+    if app.view is .Settings(_) {
+        marrow.Ui.set_focus(0)
+        app.view = .Reading
+        app.pending = .Idle
+    }
+    match load_style(current, read) {
+        .Ok(style) => {
+            app.desk.style = move style
+            app.preferences = .World(move current)
+        },
+        .Err(failure) => {
+            if previous is .Now { app.desk.style = default_style() }
+            let retry = hud_retry(previous, failure, marrow.Core.monotonic_ns())
+            app.preferences = match move failure {
+                .Unavailable => .Waiting { scope: move current, retry },
+                .Invalid(reason) => .Blocked { scope: move current, reason: move reason },
+            }
+        },
+    }
+}
+
+priv fn accept_style(binding: PreferenceBinding, style: ReadingStyle, write: (u64, str) -> bool) -> Result<(), str> from { write } needs { marrow.Core } {
+    if binding is .Session { return .Ok(()) }
+    let .World(scope) = binding else { return .Err("Settings unavailable. Reopen the guide.") }
+    if scope != current_scope() { return .Err("World or profile changed.") }
+    let raw = std.json.encode(SavedStyle { format: 1, profile: scope.profile.clone(), style: style.clone() })
+    if raw.len() > echo.SAVE_LIMIT || !write(preferences_key(scope), raw) { return .Err("Save rejected. Retry or cancel.") }
+    .Ok(())
+}

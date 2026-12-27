@@ -1,0 +1,42 @@
+namespace benchmarks
+
+// Hold the matching provider fixed as unrelated targets grow. Setup and
+// repeated observations are separate: consumers pay each on a different path.
+priv fn blocks(unrelated: u64) -> echo.Snapshot {
+    let draft = echo.Catalog.new()
+    for i in 0..unrelated {
+        let root = note(100000 + i)
+        assert draft.add(root, .None).is_ok()
+        assert draft.add(note(200000 + i), .Some(move root)).is_ok()
+    }
+    let rule = echo.BlockDetail { label: "Maximum continuous drive speed", property: .Some("drive") }
+    assert draft.add_block_card("mill:drive", echo.BlockCard { block: "mill:press", detail: .Some(move rule) }).is_ok()
+    echo.Catalog.publish(move draft)
+}
+
+priv fn index_details(mut b: std.perf.Bencher, unrelated: u64) -> u64 {
+    let snapshot = blocks(unrelated)
+    let seen = 0u64
+    while b.step() {
+        let .Ok(index) = snapshot.block_details() else { assert false; return 0 }
+        index.visit_rules({ target, _, _ => assert target.id == "mill:press"; seen += 1; .Continue })
+    }
+    seen
+}
+
+pub fn bench_detail_index_0(mut b: std.perf.Bencher) -> u64 { index_details(mut b, 0) }
+pub fn bench_detail_index_1000(mut b: std.perf.Bencher) -> u64 { index_details(mut b, 1000) }
+
+pub fn bench_detail_read(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(index) = blocks(0).block_details() else { assert false; return 0 }
+    let .Some(block) = echo.BlockState.parse("mill:press[drive=continuous_rotation_at_low_speed]") else { assert false; return 0 }
+    let size = 0u64
+    while b.step() {
+        index.visit(block, { _, label, value =>
+            assert value == "continuous_rotation_at_low_speed"
+            size += label.len() + value.len()
+            .Continue
+        })
+    }
+    size
+}

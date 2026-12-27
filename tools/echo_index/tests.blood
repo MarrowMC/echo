@@ -227,3 +227,16 @@ test "preflight protects authored JSON before either output can change" {
         assert read_file("guide.json") is .Ok(doc) && doc == echo.lesson_index_json([])
     }
 }
+
+test "preview names the source and missing optional page without hiding the working article" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("starter/grove")?
+        std.sys.Fs.write_atomic("starter/grove/oak.json", """
+        {"block":"grove:oak","page":{"title":"Oak","text":"Plant it.",
+          "links":[{"id":"keeper:garden","kind":"keeper:note","version":2}]}}
+        """)?
+        let .Ok(text) = preview("starter", []) else { assert false; return }
+        assert text.contains("Warning: grove:oak#page links to unavailable page keeper:garden (keeper:note@2)")
+        assert text.contains("Oak  [grove:oak#page]")
+    }
+}

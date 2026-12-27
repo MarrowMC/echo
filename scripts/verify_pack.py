@@ -2,10 +2,12 @@
 
 import argparse
 from copy import deepcopy
+from dataclasses import dataclass
 import json
 import os
 import platform
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,8 +23,6 @@ CASES = (
     "mismatch",
     "reload",
 )
-# Stress fixtures run only by explicit request. Never add them to the default matrix.
-INTERNAL_CASES = ("wayfinder",)
 
 
 def replace_label(scenario: dict, prefix: str, expected: str) -> None:
@@ -61,6 +61,11 @@ def copy_sources(source: Path, target: Path, *, include_assets: bool = True) -> 
     return shutil.copytree(source, target, ignore=skip)
 
 
+def consumer_path(name: str) -> Path:
+    # Manifest exclusions use workspace-relative paths, even for staged sources.
+    return Path("tests" if name in POLICY["test_mods"] else "examples") / name
+
+
 def check_consumer(runtime: Runtime, source: Path) -> None:
     """Build and test an out-of-tree consumer against the distributed SDK."""
     with tempfile.TemporaryDirectory(prefix="echo-sdk-") as directory:
@@ -69,9 +74,7 @@ def check_consumer(runtime: Runtime, source: Path) -> None:
             [runtime.cli, "sdk", "install", "--from", runtime.sdk, "--dest", root],
             check=True,
         )
-        # Manifest exclusions use workspace-relative paths, even for staged sources.
-        folder = "tests" if source.name in INTERNAL_CASES else "examples"
-        client = Path(folder) / source.name
+        client = consumer_path(source.name)
         copy_sources(source, root / client)
         copy_sources(ROOT / "packages/echo", root / "packages/echo")
         members = sorted(
@@ -150,7 +153,6 @@ def reload_indexes(index: dict) -> dict[str, bytes]:
     files = {"invalid.json": b"["}
     original = index["sources"]
     for name, sources in [
-        ("tides", [*original, "tides:call.json"]),
         ("broken", [*original, "inspector:invalid.json"]),
         ("incomplete", [s for s in original if s != "voyage:channel.json"]),
         ("quiet", [s for s in original if s != "bells:cue.json"]),
@@ -195,18 +197,71 @@ def reload_steps(scenario: dict) -> None:
     # The scenario's original assertions run after the final restoration.
 
 
-def consumer_source(case: str) -> Path:
-    if case in INTERNAL_CASES:
-        return ROOT / "tests" / case
-    return ROOT / "examples/inspector"
+@dataclass(frozen=True)
+class Binding:
+    """The requested hook and grants, independent of the built artifact."""
+
+    name: str
+    base: tuple[str, ...]
+    entry: str | None = None
+    extra: tuple[str, ...] = ()
+
+    @property
+    def grants(self) -> dict[str, set[str]]:
+        return {self.name: {*self.base, *self.extra}}
+
+    def stage(self, mods: Path, *, include_assets: bool = True) -> Path:
+        copy_sources(ROOT / "packages/echo", mods / "echo")
+        source = consumer_path(self.name)
+        client = copy_sources(
+            ROOT / source, mods / self.name, include_assets=include_assets
+        )
+        if self.entry is None:
+            return client
+
+        package = client / "package.blood"
+        manifest = client / "marrow.blood"
+        sources = package.read_text(encoding="utf-8")
+        text = manifest.read_text(encoding="utf-8")
+        # Match the workspace path in unloaded, not a suffix in an unrelated field.
+        (unloaded,) = re.findall(r"(?m)^[ \t]*unloaded:\s*\[[^]]*\]", sources)
+        (caps,) = re.findall(r"(?m)^[ \t]*caps:\s*\[[^]]*\]", text)
+        selected = f'"{source.as_posix()}/{self.entry}.blood"'
+        session = f'"{source.as_posix()}/session_entry.blood"'
+        declared = [cap.strip() for cap in caps.split("[", 1)[1][:-1].split(",")]
+        if (
+            unloaded.count(selected) != 1
+            or session in unloaded
+            or not (client / f"{self.entry}.blood").is_file()
+            or not (client / "session_entry.blood").is_file()
+            or sorted(declared) != sorted(f".{cap}" for cap in self.base)
+        ):
+            raise ValueError(f"Unexpected {self.name} binding for {self.entry}")
+        updated = unloaded.replace(selected, session)
+        package.write_text(sources.replace(unloaded, updated), encoding="utf-8")
+        grants = caps[:-1] + "".join(f", .{cap}" for cap in self.extra) + "]"
+        manifest.write_text(text.replace(caps, grants), encoding="utf-8")
+        return client
 
 
-def stage(work: Path, case: str, indexer: Path) -> None:
-    mods = work / "mods"
-    copy_sources(ROOT / "packages/echo", mods / "echo")
-    source = consumer_source(case)
-    owner = source.name
-    client = copy_sources(source, mods / owner)
+INSPECTOR = Binding("inspector", ("Hud", "Assets"))
+# Optional bindings never enter the default matrix.
+OPTIONAL_CASES = {
+    "wayfinder": Binding("wayfinder", ("Hud", "Assets", "WorldRead")),
+    "settings": Binding("inspector", INSPECTOR.base, "settings_entry", ("Save",)),
+}
+
+
+def case_binding(case: str) -> Binding:
+    if case in CASES:
+        return INSPECTOR
+    if case not in OPTIONAL_CASES:
+        raise ValueError(f"Unknown verification case: {case}")
+    return OPTIONAL_CASES[case]
+
+
+def stage_content(work: Path, case: str, indexer: Path, client: Path) -> None:
+    owner = client.name
     assets = client / "assets"
     content = work / "content"
     if case == "wayfinder":
@@ -320,11 +375,58 @@ def wayfinder_scenario(mc: str) -> dict:
     }
 
 
+def settings_scenario(base: dict) -> dict:
+    """A real second process must pick up the saved catalog without another edit."""
+    expanded = deepcopy(base)
+    with_tides(expanded)
+
+    def observe(steps, expected, status, shot):
+        steps.extend([{"type": "wait", "frames": 25}, {"type": "tree"}])
+        steps.extend(expected["assertions"])
+        steps.append(text_node(status))
+        steps.append(
+            {
+                "type": "screenshot",
+                "stage": "final",
+                "save": f"{shot}.png",
+                "non_blank": True,
+            }
+        )
+
+    steps = world_ready()
+    observe(steps, base, "Active: catalog  /  Row height: 13", "initial")
+    for height, startup, status, shot in [
+        ("17", "absent", "Not applied: cannot read inspector:absent.json", "unknown"),
+        ("99", "tides", "Not applied: Use a row height from 11 to 18", "range"),
+        (
+            "17",
+            "tides",
+            "Active: catalog  /  Row height: 17  /  Next launch: tides",
+            "pending",
+        ),
+    ]:
+        request = json.dumps({"row_height": height, "startup": startup})
+        steps.append({"type": "config", "key": "inspector.edit", "value": request})
+        observe(steps, base, status, shot)
+    replay = world_ready()
+    observe(replay, expanded, "Active: tides  /  Row height: 17", "restarted")
+    return {
+        **base,
+        "id": "echo_settings",
+        "steps": steps,
+        "assertions": health(),
+        "relaunch": {"reuse_game_dir": True},
+        "reload_steps": replay,
+    }
+
+
 def scenario_for(case: str, mc: str) -> dict:
     if case == "wayfinder":
         return wayfinder_scenario(mc)
     scenario = json.loads((ROOT / "tests/harbor.json").read_text())
     scenario["mc_versions"] = [mc]
+    if case == "settings":
+        return settings_scenario(scenario)
     if case == "missing":
         without_bell(scenario)
     elif case == "extended":
@@ -350,6 +452,30 @@ def scenario_for(case: str, mc: str) -> dict:
     return scenario
 
 
+def indexed_source(root: Path, name: str, owner: str) -> tuple[Path, Path]:
+    """Map one canonical publisher:path to a regular, unlinked source."""
+    publisher, sep, path = name.partition(":")
+    parts = (publisher, *path.split("/"))
+    if (
+        not sep
+        or ":" in path
+        or "/" in publisher
+        or "\\" in name
+        or any(part in ("", ".", "..") for part in parts)
+    ):
+        raise ValueError(f"Invalid source {name}")
+    if Path(publisher) == Path(owner):
+        raise ValueError(f"Source {name} conflicts with {owner} assets")
+    source = root
+    for part in parts:
+        source /= part
+        if is_link(source):
+            raise ValueError(f"Cannot stage a linked source: {name}")
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    return Path(*parts), source
+
+
 def stage_indexes(
     content: Path,
     assets: Path,
@@ -370,6 +496,17 @@ def stage_indexes(
         files["catalog.json"] = with_sources(index, index["sources"][::-1])
     elif case == "reload":
         files.update(reload_indexes(index))
+    if is_link(content):
+        raise ValueError(f"Cannot stage linked content: {content}")
+    if content.is_file():
+        if sources != [f"{content.parent.name}:{content.name}"]:
+            raise ValueError(f"Index does not match the selected file: {content}")
+        content = content.parent.parent
+    inputs = [(content, name) for name in sources]
+    if case in ("settings", "reload"):
+        addon = "tides:call.json"
+        files["tides.json"] = with_sources(index, [*index["sources"], addon])
+        inputs.append((ROOT / "tests/addons", addon))
 
     # Check the entire batch before staging any assets.
     for filename in files:
@@ -377,39 +514,13 @@ def stage_indexes(
         if os.path.lexists(path):
             raise FileExistsError(path)
 
-    if is_link(content):
-        raise ValueError(f"Cannot stage linked content: {content}")
-    if content.is_file():
-        if sources != [f"{content.parent.name}:{content.name}"]:
-            raise ValueError(f"Index does not match the selected file: {content}")
-        content = content.parent.parent
     copies = {}
-    for name in sources:
-        namespace, source = name.split(":")
-        relative = Path(namespace) / source
-        if (
-            relative.is_absolute()
-            or ".." in relative.parts
-            or not relative.parts
-            or relative.parts[0] != namespace
-        ):
-            raise ValueError(f"Invalid source {name}")
+    for root, name in inputs:
+        relative, source = indexed_source(root, name, owner)
         destination = assets / relative
-        if namespace == owner or destination in copies or os.path.lexists(destination):
-            raise ValueError(f"Source {name} conflicts with {owner} assets")
-        # Direct staging bypasses copy_sources. Reject links in every component,
-        # including the publisher directory, before creating any output.
-        path = content
-        for part in relative.parts:
-            path /= part
-            if is_link(path):
-                raise ValueError(f"Cannot stage a linked source: {name}")
-        if not path.is_file():
-            raise FileNotFoundError(path)
-        copies[destination] = path
-
-    if case == "reload":
-        copy_sources(ROOT / "tests/addons/tides", assets / "tides")
+        if destination in copies or os.path.lexists(destination):
+            raise ValueError(f"Source {name} conflicts with staged assets")
+        copies[destination] = source
     for destination, source in copies.items():
         destination.parent.mkdir(parents=True, exist_ok=True)
         with source.open("rb") as src, destination.open("xb") as dest:
@@ -461,22 +572,36 @@ def prepare(runtime: Runtime, work: Path, scenario: dict) -> Path:
     return path
 
 
-def verify(runtime: Runtime, work: Path, case: str, mode: str, indexer: Path) -> None:
+def verify(
+    runtime: Runtime,
+    work: Path,
+    case: str,
+    mode: str,
+    indexer: Path,
+    checked: set[Binding],
+) -> None:
+    binding = case_binding(case)
     print(f"{case}: {work}", flush=True)
     work.mkdir(parents=True, exist_ok=False)
-    stage(work, case, indexer)
-    expected_assets = {"missing": 7, "extended": 9, "reload": 14, "wayfinder": 4}.get(
-        case, 8
-    )
-    caps = {"Hud", "Assets"}
-    if case == "wayfinder":
-        caps.add("WorldRead")
+    client = binding.stage(work / "mods")
+    if binding not in checked:
+        check_consumer(runtime, client)
+        checked.add(binding)
+    stage_content(work, case, indexer, client)
+    expected_assets = {
+        "missing": 7,
+        "extended": 9,
+        "reload": 14,
+        "settings": 10,
+        "wayfinder": 4,
+    }.get(case, 8)
+
     pack = fuse(
         runtime,
         work,
         "wayfinder" if case == "wayfinder" else "harbor",
         expected_assets,
-        grants={consumer_source(case).name: caps},
+        grants=binding.grants,
     )
     if mode != "pack":
         path = prepare(runtime, work, scenario_for(case, runtime.mc))
@@ -491,6 +616,7 @@ def fuse(
     expected_assets: int,
     *,
     grants: dict[str, set[str]],
+    tables: dict[str, int] | None = None,
 ) -> Path:
     pack = work / f"{name}.clot"
     lock = work / "marrow.lock.json"
@@ -517,13 +643,17 @@ def fuse(
     # Only an explicitly tested consumer can bring its fixture pin into a new pack.
     fixtures = {k: v for k, v in POLICY["test_mods"].items() if k in grants}
     pins = runtime.lock(pack, metadata, mod_versions=POLICY["mods"] | fixtures)
-    check_contents(pack, metadata, expected_assets, grants)
+    check_contents(pack, metadata, expected_assets, grants, tables)
     write_lock(lock, pins)
     return pack
 
 
 def check_contents(
-    pack: Path, metadata: dict, expected_assets: int, grants: dict[str, set[str]]
+    pack: Path,
+    metadata: dict,
+    expected_assets: int,
+    grants: dict[str, set[str]],
+    tables: dict[str, int] | None = None,
 ) -> None:
     expected_mods = {
         p.parent.name for p in (pack.parent / "mods").glob("*/marrow.blood")
@@ -534,6 +664,11 @@ def check_contents(
         or metadata["assets"] != expected_assets
     ):
         raise RuntimeError(f"Unexpected contents in {pack}")
+    for table, count in (tables or {}).items():
+        if metadata.get(table) != count:
+            raise RuntimeError(
+                f"Missing or unexpected {table} entries: expected {count}, found {metadata.get(table)}"
+            )
     # Only the consuming mod may register hooks or request capabilities.
     for mod in metadata["mods"]:
         mod_id = mod["id"]
@@ -607,7 +742,7 @@ def fresh_output(path: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--case", choices=CASES + INTERNAL_CASES)
+    selection.add_argument("--case", choices=(*CASES, *OPTIONAL_CASES))
     selection.add_argument(
         "--include-wayfinder",
         action="store_true",
@@ -625,8 +760,7 @@ def main() -> None:
         cases = (args.case,) if args.case else CASES
         if args.include_wayfinder:
             cases += ("wayfinder",)
-        for source in sorted({consumer_source(case) for case in cases}):
-            check_consumer(runtime, source)
+
         indexer = Path(tmp) / "echo-index"
         subprocess.run(
             [
@@ -641,8 +775,9 @@ def main() -> None:
             cwd=ROOT,
             check=True,
         )
+        checked: set[Binding] = set()
         for case in cases:
-            verify(runtime, out / case, case, args.mode, indexer)
+            verify(runtime, out / case, case, args.mode, indexer, checked)
         if not args.case:
             expected = (out / "baseline/index.json").read_bytes()
             for case in ("reordered", "restored", "mismatch"):

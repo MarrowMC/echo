@@ -116,8 +116,7 @@ test "inspection is opt-in and uses the same passive HUD and player visibility c
         inspecting_frame()
         assert !shown(sim, "inspect.title")
         point_at(sim, marrow.TARGET_BLOCK)
-        marrow.sim_tap_key(sim, marrow.KEY_H)
-        on_client_tick()
+        tap_binding(sim, "edit_hud")
         inspecting_frame()
         assert shown(sim, "widget.2") && !shown(sim, "inspect.title")
         for id in ["widget.2", "hud_toggle", "hud_apply"] {
@@ -169,6 +168,33 @@ test "a changed world retires the captured guide link before clicks are dispatch
     }
 }
 
+test "a clamped inspection still draws all rows and widens again at the current scale" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let card = BlockTooltip {
+        state: 1, subject: echo.Ref { id: "demo:wheel", kind: "minecraft:block", version: 1 }, title: "Wheel",
+        rows: [DetailLine { id: "detail.a", text: "Drive: Flowing water above the wheel" },
+               DetailLine { id: "detail.b", text: "Hint: Place the drive shaft against the axle" }]
+    }
+    let occupied = Vec.new<echo.Bounds>()
+    provide { marrow.SimHost(sim) } {
+        for scale in [100u32, 150] {
+            let widget = echo.Widget { visible: true, scale }
+            let safe = echo.Insets { left: 0.5f32, right: 458.5f32 }
+            assert draw_card(card, widget, safe, mut occupied)
+            assert occupied[0].w == 180.0f32 && shown(sim, "detail.b")
+            marrow.sim_advance_frame(sim)
+            occupied.clear()
+            assert draw_card(card, widget, echo.Insets {}, mut occupied)
+            let full = width(card.rows[1].text) + 20.0f32
+            assert occupied[0].w == std.f32.ceil(full * (scale.to_f32() / 100.0f32))
+            marrow.sim_advance_frame(sim)
+            occupied.clear()
+        }
+    }
+}
+
 test "an undersized viewport drops rows before the block identity and never links an invisible card" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
@@ -186,6 +212,31 @@ test "an undersized viewport drops rows before the block identity and never link
         occupied.clear()
         assert !draw_card(card, widget, echo.Insets {}, mut occupied)
         assert !shown(sim, "inspect.title") && occupied.is_empty()
+    }
+}
+
+test "a reused state number resolves anew after shutdown or a world switch" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_set_chunk_loaded(sim, 0, -2, 2, true)
+        marrow.WorldWrite.set_block(0, -17, 80, 32, 81)
+        point_at(sim, marrow.TARGET_BLOCK)
+        for id in ["demo:mill", "demo:press", "demo:wheel"] {
+            if id == "demo:press" { on_shutdown() }
+            if id == "demo:wheel" { bind_world(sim, "coast") }
+            marrow.sim_register_block_state(sim, 81, id, true, 0, 1.0f32, [])
+            inspecting_frame()
+            let resolved = false
+            with_client(false, |mut client: Client| {
+                resolved = client.hud is .Some(h) && h.data is .Ok(board) && board.lens.displayed &&
+                    board.lens.card is .Some(card) && card.subject.id == id
+            })
+            assert resolved && shown(sim, "inspect.title")
+            marrow.sim_advance_frame(sim)
+        }
+        on_shutdown()
     }
 }
 

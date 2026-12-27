@@ -55,3 +55,32 @@ test "an entirely disconnected snapshot retains no traversal queue" {
     assert snapshot.order.cap() == 0
     assert snapshot.visit_path(node(17), { _ => assert false; .Stop }) is .Err(.Cycle("graph:point_17"))
 }
+
+priv fn register_cost(parent: Ref) -> u64 {
+    let catalog = Catalog.new()
+    assert catalog.add(parent, .None).is_ok()
+    // Build all fixtures before the measurement. Every edge owns a target,
+    // while only one key per group belongs to each index.
+    let rows = Vec.new<Recipe>()
+    for i in 0..128 {
+        rows.push(Recipe { key: node(i), name: "Slabs", materials: [Material { name: "Wood", quantity: 1, item: .Some(node(200)) }] })
+    }
+    let before = std.perf.heap_allocs()
+    for row in rows { assert catalog.add_recipe(parent, row).is_ok() }
+    let spent = std.perf.heap_allocs() - before
+    let published = Catalog.publish(move catalog)
+    assert published.discover_view(parent) is .Ok(children) && children.len() == rows.len()
+    assert published.recipes(parent) is .Ok(recipes) && recipes.len() == rows.len()
+    spent
+}
+
+test "long shared subjects are not recloned for every append to either catalog index" {
+    let short = register_cost(node(500))
+    let id = "workshop:"
+    id.push("the_long_shared_target_name")
+    let long = register_cost(Ref { id: move id, kind: "test:point", version: 1 })
+    let extra = long - short
+    // One root ID in the map and one in the entry, two group keys, and the
+    // owned input plus stored target for each of 128 declarations.
+    assert extra <= 4 + 2 * 128
+}

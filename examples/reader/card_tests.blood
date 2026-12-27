@@ -150,6 +150,23 @@ test "card errors pinpoint a missing field, a duplicate mapping and a second ide
     assert card_failure(spoofed).contains("Unknown field id")
 }
 
+test "nested page links validate the author path and share the direct article budget" {
+    let raw = """
+    {"block":"grove:log","page":{"title":"Log","text":"Read","links":[
+      {"id":"pier:beam","kind":"book:step","version":1},
+      {"id":"pier:post","kind":"book:step","vesrion":1}]}}
+    """
+    assert card_failure(raw).contains("page.links[1].vesrion")
+    assert card_failure(raw.replace("vesrion", "version\":1,\"version")).contains("Duplicate field page.links[1].version")
+    let target = echo.Ref { id: "pier:beam", kind: "book:step", version: 1 }
+    let page = echo.Article { title: "A", text: std.text.repeat("x", echo.ASSET_LIMIT - 6), links: [target] }
+    let c = echo.Catalog.new()
+    let result = c.add_block_card("grove:beam", echo.BlockCard { block: "grove:log", page: .Some(move page) })
+    assert result is .Err(.InvalidExtension { reason, .. }) && reason.contains("page.links.id")
+    let .Some(block) = echo.BlockState.parse("grove:log") else { assert false; return }
+    assert !echo.Catalog.publish(move c).has_path(block.subject())
+}
+
 test "a detail-only card does not promise a guide and checking a link never changes the search" {
     let catalog = echo.Catalog.new()
     let tip = echo.BlockDetail { label: "Hint", text: .Some("Sneak to open") }
@@ -263,4 +280,24 @@ test "one card feeds inspection, search and a resumable project without a separa
     let .Some(plan) = reader.draft(plans) else { assert false; return }
     assert reader.back() && reader.resume(plan)
     assert reader.current() is .Some(again) && again.anchor == plan.anchor
+}
+
+test "a card can link to another publisher without changing block discovery or creating a hard dependency" {
+    let card = """
+    {"block":"port:post","page":{"title":"Jetty","text":"Set out the posts.",
+      "links":[{"id":"grove:logs#page","kind":"echo:article","version":1}]}}
+    """
+    for installed in [false, true] {
+        let assets = Map.new<str, str>()
+        assets.insert("port:jetty.json", card.clone())
+        if installed { assets.insert("grove:logs.json", card_asset("grove:logs.json") ?? "") }
+        let .Ok((_, draft)) = echo.index_content([], assets) else { assert false; return }
+        let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), [], "en_us") else { assert false; return }
+        let .Some(post) = echo.BlockState.parse("port:post") else { assert false; return }
+        assert reader.follow(post.subject()) is .Ok(.Opened)
+        if installed {
+            assert reader.open_related() is .Opened && reader.current() is .Some(page) && page.anchor.id == "grove:logs#page"
+            assert reader.open_related() is .Opened && reader.current() is .Some(back) && back.anchor.id == "port:jetty#page"
+        } else { assert reader.open_related() is .NoMatch }
+    }
 }

@@ -66,16 +66,20 @@ priv fn load_plans() -> Result<Journal, str> needs { marrow.Core, marrow.Save } 
 }
 
 priv fn open_journal(temporary: bool, read: u64 -> Result<Option<str>, ReadFailure>) -> Result<Journal, str> from { read } needs { marrow.Core } {
+    read_journal(temporary, read).map_err(read_message)
+}
+
+priv fn read_journal(temporary: bool, read: u64 -> Result<Option<str>, ReadFailure>) -> Result<Journal, ReadFailure> from { read } needs { marrow.Core } {
     let scope = current_scope()
-    if !temporary && scope.world.is_empty() { return .Err("Open a local world to use projects") }
+    if !temporary && scope.world.is_empty() { return .Err(.Invalid("Open a local world to use projects")) }
     let key = std.hash.xxh64("fieldguide:projects/${scope.profile}", 0)
-    let raw = read(key).map_err(read_message)?
+    let raw = read(key)?
     let book = echo.Projects.open(scope.profile, raw).map_err { move reason =>
-        match reason {
+        ReadFailure.Invalid(match reason {
             .Unsupported => "Unknown project format. Original kept.",
             .WrongOwner => "Wrong project profile. Original kept.",
             _ => "Unreadable projects. Original kept.",
-        }
+        })
     }?
     .Ok(Journal { scope: move scope, key, book: move book, temporary })
 }

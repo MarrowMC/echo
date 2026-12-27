@@ -2,6 +2,8 @@ namespace fieldguide
 
 priv enum View {
     Reading
+    OpenSettings { scope: SaveScope }
+    Settings { editor: SettingsEditor }
     Layout
     Opening
     Editing { editor: Editor }
@@ -14,33 +16,47 @@ priv struct App {
     pending: Edit = .Idle
     editor_visible: bool = false
     session: Option<SessionSave> = .None
+    preferences: PreferenceBinding = .Session
 }
 
 // A client tick and its HUD pass may see different world or profile settings.
 priv fn retire_stale(mut app: App) -> bool needs { marrow.Core, marrow.Ui } {
-    if app.view is .Editing(e) {
-        if e.journal.scope != current_scope() {
-            app.view = .Reading
-            app.pending = .Idle
-            marrow.Ui.set_focus(0)
-            return true
-        }
+    let stale = match app.view {
+        .Editing(e) => e.journal.scope != current_scope(),
+        .Settings(e) => e.scope != current_scope(),
+        .OpenSettings(scope) => scope != current_scope(),
+        _ => false,
     }
-    false
+    if !stale { return false }
+    app.view = .Reading
+    app.pending = .Idle
+    marrow.Ui.set_focus(0)
+    true
 }
 
 priv fn handle_keys(mut app: App) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
     if app.view is .Reading {
-        if marrow.Input.key_just_pressed(marrow.KEY_F6) {
+        if marrow.Input.key_just_pressed(marrow.KEY_F8) && app.desk.reader.current().is_none() && !app.desk.reader.can_back() {
+            // The first world draw may not have loaded this owner's style yet.
+            app.view = .OpenSettings(current_scope())
+        } else if marrow.Input.key_just_pressed(marrow.KEY_F6) {
             app.view = .Opening
         } else {
             guide_keys(mut app.desk)
         }
         return
     }
+    if retire_stale(mut app) { return }
+    if app.view is .OpenSettings(_) {
+        if marrow.Input.key_just_pressed(marrow.KEY_F6) { app.view = .Reading }
+        return
+    }
+    if app.view is .Settings(_) {
+        settings_keys(mut app)
+        return
+    }
     // Only a visible editor owns commands. A second tick before the HUD
     // reads the text fields must not overwrite an already requested save.
-    if retire_stale(mut app) { return }
     let (sw, sh) = marrow.Ui.viewport()
     if bounds(sw, sh).is_none() || (app.view is .Editing(_) && !app.editor_visible) {
         app.pending = .Idle
@@ -63,8 +79,10 @@ priv fn handle_keys(mut app: App) needs { marrow.Core, marrow.Input, marrow.Asse
 
 // Both entry points drive this state machine. Only the storage callbacks differ.
 priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) -> bool) -> bool from { load, write } needs { marrow.Core, marrow.Ui, marrow.Assets } {
-    if app.view is .Reading { return read_frame(mut app) }
     if retire_stale(mut app) { return true }
+    if app.view is .OpenSettings(_) && !(app.preferences is .Waiting { .. }) { open_settings(mut app) }
+    if app.view is .Reading { return read_frame(mut app) }
+    if app.view is .Settings(_) { return settings_frame(mut app, write) }
     app.editor_visible = false
     let action = std.mem.replace(mut app.pending, Edit.Idle)
     let (sw, sh) = marrow.Ui.viewport()
@@ -81,7 +99,17 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
             .Err(reason) => .Notice(move reason),
         }
     }
-    if window(r, "Projects", sw, sh) { return false }
+    if app.view is .OpenSettings(_) {
+        marrow.Ui.set_focus(0)
+        if window(r, "Settings", sw, sh) || button("settings.cancel", "Cancel", r.x + 11.0f32, r.y + r.h - 29.0f32, 66.0f32, false) {
+            app.view = .Reading
+        } else {
+            clipped("settings.wait", "Waiting for world settings...", r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, GOLD)
+        }
+        return true
+    }
+    let heading = if app.view is .Notice(_) { "Field guide" } else { "Projects" }
+    if window(r, heading, sw, sh) { return false }
     let view = std.mem.replace(mut app.view, View.Reading)
     match move view {
         .Editing(editor) => {
@@ -97,10 +125,10 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
                 app.view = .Notice(move text)
             }
         },
-        .Reading | .Layout | .Opening => (),
+        .Reading | .OpenSettings(_) | .Settings(_) | .Layout | .Opening => (),
     }
     if app.view is .Reading { marrow.Ui.set_focus(0) }
-    if sh >= r.h + 45.0f32 {
+    if app.desk.style.key_hints && sh >= r.h + 45.0f32 {
         let hint = if app.view is .Editing(e) && e.picker.is_some() {
             "Left / Right: Recipe    Enter: Use    F6: Cancel"
         } else if app.view is .Editing(e) && can_manage_recipes(e.draft, app.desk.reader.snapshot()) {
@@ -114,6 +142,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
 }
 
 priv fn world_frame(mut app: App) -> bool needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Save } {
+    bind_preferences(mut app, read_world)
     frame(mut app, load_plans, write_world)
 }
 

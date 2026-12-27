@@ -162,11 +162,19 @@ priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mu
     let .Some(space) = widget.place(sw, sh, room, safe) else { return false }
     let extra = std.num.max(0.0f32, space.h / scale - room.min_height)
     let count = std.num.min(card.rows.len(), std.f32.floor(extra / 13.0f32).to_u64())
-    let w = std.num.max(width(card.title), width(card.subject.id))
     let rows = card.rows.view_of()[0..count]
-    for row in rows { w = std.num.max(w, width(row.text)) }
+    // Font advances can change between frames. Stop measuring only when the
+    // panel already fills the available width; placement rounds insets inward.
+    let limit = sw - safe.right - safe.left
+    let w = room.width
+    if w * scale < limit { w = std.num.max(w, width(card.subject.id) + 20.0f32) }
+    if w * scale < limit { w = std.num.max(w, width(card.title) + 20.0f32) }
+    for row in rows {
+        if w * scale >= limit { break }
+        w = std.num.max(w, width(row.text) + 20.0f32)
+    }
     let panel = echo.Panel {
-        width: std.num.max(room.width, w + 20.0f32), height: room.min_height + count.to_f32() * 13.0f32,
+        width: w, height: room.min_height + count.to_f32() * 13.0f32,
         ..room
     }
     let .Some(r) = widget.place(sw, sh, panel, safe, occupied.view_of()) else { return false }

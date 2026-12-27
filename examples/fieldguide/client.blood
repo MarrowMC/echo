@@ -4,8 +4,25 @@ namespace fieldguide
 // reads with backoff, but never poll an invalid document or replace it with defaults.
 @derive(Copy)
 priv enum HudRetry {
+    Now
     OnRequest
     After { started_ns: u64, delay_ns: u64 }
+}
+
+priv fn hud_due(retry: HudRetry, now: u64) -> bool {
+    match retry {
+        .Now => true,
+        .OnRequest => false,
+        .After { started_ns, delay_ns } => now.wrapping_sub(started_ns) >= delay_ns,
+    }
+}
+
+priv fn hud_retry(previous: HudRetry, reason: ReadFailure, now: u64) -> HudRetry {
+    if !(reason is .Unavailable) { return .OnRequest }
+    let delay_ns = if previous is .After { delay_ns: last, started_ns: _ } {
+        std.num.min(last * 2, 1000000000u64)
+    } else { 1000000u64 }
+    .After { started_ns: now, delay_ns }
 }
 
 priv struct HudBinding {
@@ -73,12 +90,11 @@ priv fn take_dashboard(
     mut client: Client, scope: SaveScope, persistent: bool,
     read: u64 -> Result<Option<str>, ReadFailure>
 ) -> Option<Dashboard> from { read } needs { marrow.Core } {
-    let retry_ns = 1000000u64
+    let previous = HudRetry.Now
     if client.hud is .Some(prior) && prior.data is .Err(retry) {
         if !(client.screen is .OpenLayout(_)) {
-            let .After { started_ns, delay_ns } = retry else { return .None }
-            if marrow.Core.monotonic_ns().wrapping_sub(started_ns) < delay_ns { return .None }
-            retry_ns = std.num.min(delay_ns * 2, 1000000000u64)
+            if !hud_due(retry, marrow.Core.monotonic_ns()) { return .None }
+            previous = retry
         }
         client.hud = .None
     }
@@ -89,9 +105,7 @@ priv fn take_dashboard(
         .Ok(board) => .Some(move board),
         .Err(reason) => {
             if persistent {
-                let retry: HudRetry = if reason is .Unavailable {
-                    .After { started_ns: marrow.Core.monotonic_ns(), delay_ns: retry_ns }
-                } else { .OnRequest }
+                let retry = hud_retry(previous, reason, marrow.Core.monotonic_ns())
                 client.hud = .Some(HudBinding { scope: scope.clone(), data: .Err(retry) })
             }
             if client.screen is .OpenLayout(_) { client.screen = .Invalid(read_message(move reason)) }
@@ -125,7 +139,7 @@ priv fn draw_dashboard(
     if client.paused {
         board.clock = FrameClock {}
         board.lens.card = .None
-        board.refresh_plans = true
+        board.plans_retry = .Now
         client.paused = false
     }
     if inspection { inspect(mut board, client.screen is .Closed) }
@@ -135,8 +149,14 @@ priv fn draw_dashboard(
     }
 }
 
-priv fn hidden() -> bool needs { marrow.Core, marrow.Ui } {
-    if marrow.Ui.gui_screen_open() { return true }
+priv fn hidden(client: Client) -> bool needs { marrow.Core, marrow.Ui } {
+    if modal(client) {
+        if !owns_screen(client) { return true }
+    } else if marrow.Ui.gui_screen_open() { return true }
+    hud_hidden()
+}
+
+priv fn hud_hidden() -> bool needs { marrow.Core } {
     let flag = marrow.Core.cfg_get_str("hud.hidden", "false")
     flag == "true" || flag == "1"
 }
@@ -188,7 +208,7 @@ priv fn draw_client(
     inspection: bool, inspect: (mut Dashboard, bool) -> ()
 ) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
     with_client(persistent || inspection, |mut client: Client| {
-        if hidden() { close_all(mut client); return }
+        if hidden(client) { close_all(mut client); return }
         // Restore on the next draw so the same Escape cannot close both layers.
         if client.screen is .Closed && client.return_to.is_some() {
             if std.mem.replace(mut client.return_to, .None) is .Some(app) { client.screen = .Guide(move app) }

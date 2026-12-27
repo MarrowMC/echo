@@ -15,10 +15,11 @@ pub fn Snapshot.inspectors<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapsho
     let offers = s.data.incoming.values_view()
     for i in 0..targets.len() {
         let target = targets[i]
-        if !s.has_path(target) { continue }
         let bindings = Vec.new<Binding<T, I, D, V>>()
         for key in offers[i] {
             if key.kind != kind || key.version != version { continue }
+            // Only a matching group needs a path lookup. Never decode an orphan.
+            if bindings.is_empty() && !s.has_path(target) { break }
             bindings.push(bind_definition<T, I, D, V>(s, target, key)?)
         }
         if !bindings.is_empty() { groups.insert(target.clone(), move bindings) }
@@ -26,17 +27,24 @@ pub fn Snapshot.inspectors<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapsho
     .Ok(Inspectors { groups: move groups })
 }
 
-/// Supply the current reading, not a cached result from the previous subject.
-/// The renderer decides when it has enough detail; Stop skips remaining work.
-pub fn Inspectors.visit<T: Extension<I, D, V>, I, D, V>(
-    index: Inspectors<T, I, D, V>, target: Ref, input: I, emit: (Ref, V) -> Visit
+priv fn binding_definition<T, I, D, V>(binding: Binding<T, I, D, V>) -> view T { binding.definition }
+
+/// Visit a target's validated definitions in public ID order, without taking
+/// a sample or constructing an owned view model. Stop skips remaining offers.
+pub fn Inspectors.visit_definitions<T, I, D, V>(
+    index: Inspectors<T, I, D, V>, target: Ref, emit: (Ref, T) -> Visit
 ) from { emit } {
     let .Some(bindings) = index.groups.get_view(target) else { return }
     for binding in bindings.view_of() {
-        let decision = binding.evaluate(input)
-        let view_model = binding.present(decision)
-        if emit(binding.key(), view_model) is .Stop { return }
+        if emit(binding.key(), binding_definition(binding)) is .Stop { return }
     }
+}
+
+/// Supply the current reading, not a cached result from the previous subject.
+pub fn Inspectors.visit<T: Extension<I, D, V>, I, D, V>(
+    index: Inspectors<T, I, D, V>, target: Ref, input: I, emit: (Ref, V) -> Visit
+) from { emit } {
+    index.visit_definitions(target, { key, rule => emit(key, rule.present(rule.evaluate(input))) })
 }
 
 /// A canonical registry name and the properties of this observation. Numeric
@@ -120,9 +128,24 @@ pub struct BlockDetail {
 
 priv fn valid_line(text: str) -> bool { text_ok(text, 128) && !text.trim().is_empty() }
 
-priv struct Line { label: str, value: str }
+// Send the relevant text straight from the owned rule or sampled state.
+// Unknown properties and translations produce no line, never a guessed value.
+priv fn visit_block_value(rule: BlockDetail, state: BlockState, emit: str -> Visit) -> Visit from { emit } {
+    if rule.text is .Some(text) { return emit(text) }
+    let .Some(name) = rule.property else { return .Continue }
+    let .Ok(i) = try state.properties.index_of_str(name) else { return .Continue }
+    let raw = state.properties.values_view()[i]
+    if rule.values is .Some(labels) {
+        let .Ok(j) = try labels.index_of_str(raw) else { return .Continue }
+        return emit(labels.values_view()[j])
+    }
+    emit(raw)
+}
 
-impl Extension<BlockState, Option<str>, Option<Line>> for BlockDetail {
+/// Owned presentation for a single bound detail. Use BlockDetails.visit to borrow text.
+pub struct BlockLine { pub label: str, pub value: str }
+
+impl Extension<BlockState, Option<str>, Option<BlockLine>> for BlockDetail {
     fn contract() -> (str, u32) { ("echo:block_detail", 1) }
 
     fn validate(rule: BlockDetail, target: Ref) -> Result<(), str> {
@@ -146,26 +169,25 @@ impl Extension<BlockState, Option<str>, Option<Line>> for BlockDetail {
     }
 
     fn evaluate(rule: BlockDetail, state: BlockState) -> Option<str> {
-        let .Some(name) = rule.property else { return rule.text.clone() }
-        let raw = state.property(name)?
-        if rule.values is .Some(labels) { return labels.lookup(raw) }
-        .Some(raw.to_owned())
+        let result: Option<str> = .None
+        let _ = visit_block_value(rule, state, { value => result = .Some(value.clone()); .Stop })
+        move result
     }
 
-    fn present(rule: BlockDetail, value: Option<str>) -> Option<Line> {
+    fn present(rule: BlockDetail, value: Option<str>) -> Option<BlockLine> {
         let .Some(text) = value else { return .None }
-        .Some(Line { label: rule.label.clone(), value: text.clone() })
+        .Some(BlockLine { label: rule.label.clone(), value: text.clone() })
     }
 }
 
 /// An owned index of all compatible block details in a published catalog.
 pub struct BlockDetails {
-    priv index: Inspectors<BlockDetail, BlockState, Option<str>, Option<Line>>
+    priv index: Inspectors<BlockDetail, BlockState, Option<str>, Option<BlockLine>>
 }
 
 /// Decode and validate once, before the first target is displayed.
 pub fn Snapshot.block_details(s: Snapshot) -> Result<BlockDetails, Issue> {
-    let index = s.inspectors<BlockDetail, BlockState, Option<str>, Option<Line>>()?
+    let index = s.inspectors<BlockDetail, BlockState, Option<str>, Option<BlockLine>>()?
     .Ok(BlockDetails { index: move index })
 }
 
@@ -181,7 +203,7 @@ pub fn BlockDetails.visit_rules(details: BlockDetails, emit: (Ref, Ref, BlockDet
 
 /// Emit only known facts. The renderer controls formatting, layout and row count.
 pub fn BlockDetails.visit(details: BlockDetails, block: BlockState, emit: (Ref, str, str) -> Visit) from { emit } {
-    details.index.visit(block.subject(), block, { source, row =>
-        if row is .Some(line) { emit(source, line.label, line.value) } else { .Continue }
+    details.index.visit_definitions(block.subject(), { source, rule =>
+        visit_block_value(rule, block, { value => emit(source, rule.label, value) })
     })
 }

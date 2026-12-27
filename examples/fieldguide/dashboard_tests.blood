@@ -58,10 +58,16 @@ test "steady HUD sampling performs no heap work and rereads plans only after inv
         }
         assert std.perf.heap_allocs() == before
         assert reads == 1
-        board.refresh_plans = true
+        board.plans_retry = .Now
         sample_dashboard(mut board, false, { _ => reads += 1; .Err(.Unavailable) })
         assert reads == 2 && board.meters[2].text == "Unavailable"
         overlay(mut board)
         assert !shown(sim, "hud.materials") && shown(sim, "hud.timer")
+        board.meters[2].widget.visible = false
+        marrow.sim_set_monotonic_ns(sim, 1000000u64)
+        sample_dashboard(mut board, false, { _ => assert false; .Ok(.None) })
+        board.meters[2].widget.visible = true
+        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        assert reads == 3 && board.meters[2].text == "0 / 0 ready"
     }
 }

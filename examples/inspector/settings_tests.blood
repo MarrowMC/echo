@@ -1,0 +1,54 @@
+namespace inspector
+
+priv fn load_catalog(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, name: str) {
+    let index = echo.index_json([], [])
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/inspector/$name.json", 0), std.bytes.of_str(index))
+        st.assets.insert(std.hash.xxh64("assets/inspector/queries.json", 0), std.bytes.of_str("[]"))
+    })
+}
+
+test "a rejected inspector batch cannot change either the saved startup catalog or the live spacing" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    load_catalog(sim, "harbor")
+    provide { marrow.SimHost(sim) } {
+        let .Active { session, .. } = start_configured() else { assert false; return }
+        for bad in [
+            "{\"row_height\":\"42\",\"startup\":\"harbor\"}",
+            "{\"row_height\":\"17\",\"startup\":\"../bad\"}",
+            "{\"row_height\":\"17\",\"startup\":\"absent\"}",
+            "{\"row_height\":\"18\",\"unknown\":\"harbor\"}",
+            "{\"row_height\":\"one\"}", "not JSON"
+        ] {
+            assert edit_display(mut session, bad) is .Err(_)
+            assert session.state().row_height == 13 && session.state().name == "catalog"
+            assert marrow.Save.cfg_get("display", "missing") == "missing"
+        }
+        assert edit_display(mut session, "{\"row_height\":\"17\",\"startup\":\"harbor\"}") is .Ok(.RestartNeeded)
+        assert session.state().row_height == 17 && session.state().name == "catalog"
+        assert session.state().status.contains("Next launch: harbor")
+        assert edit_display(mut session, "{\"row_height\":\"15\"}") is .Ok(.Applied)
+        assert session.state().name == "catalog" && session.state().status.contains("Next launch: harbor")
+        assert edit_display(mut session, "{\"row_height\":\"15\"}") is .Ok(.Unchanged)
+        let .Active { session: fresh, .. } = start_configured() else { assert false; return }
+        assert fresh.state().name == "harbor" && fresh.state().row_height == 15
+        assert !fresh.state().status.contains("Next launch:")
+    }
+}
+
+test "an unreadable or foreign display version is never a blank configuration" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    provide { marrow.SimHost(sim) } {
+        let .Active { session, .. } = start_configured() else { assert false; return }
+        for bad in ["broken", "{\"format\":2,\"startup\":\"catalog\",\"row_height\":13}"] {
+            marrow.Save.cfg_set("display", bad)
+            assert start_configured() is .Unavailable(_)
+            assert edit_display(mut session, "{\"row_height\":\"17\"}") is .Err(_)
+            assert marrow.Save.cfg_get("display", "") == bad && session.state().row_height == 13
+        }
+    }
+}

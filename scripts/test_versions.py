@@ -23,6 +23,12 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "versions.json").read_text())
 
 
+def next_patch(version: str) -> str:
+    """Keep the incompatible fixture distinct when a real release catches up."""
+    prefix, patch_number = version.rsplit(".", 1)
+    return f"{prefix}.{int(patch_number) + 1}"
+
+
 class SourceChecks(unittest.TestCase):
     def test_every_manifest_has_one_version_pin(self):
         seen = []
@@ -55,36 +61,45 @@ class SourceChecks(unittest.TestCase):
             ["echo"],
         )
         source = ROOT / "examples/fieldguide"
-        with tempfile.TemporaryDirectory() as tmp:
-            for inspect in (False, True):
-                for save in (False, True):
-                    with self.subTest(inspect=inspect, save=save):
-                        root = Path(tmp) / f"{inspect}-{save}"
-                        mod = verify_guide.stage_guide(root, save, inspect=inspect)
-                        self.assertEqual(
-                            sorted(p.name for p in root.iterdir()),
-                            ["echo", "fieldguide"],
-                        )
-                        manifest = (mod / "marrow.blood").read_text()
-                        self.assertIn('deps: ["echo"]', manifest)
-                        self.assertNotIn(".WorldWrite", manifest)
-                        self.assertEqual(".WorldRead" in manifest, inspect)
-                        self.assertEqual(".Save" in manifest, save)
-                        package = (mod / "package.blood").read_text()
-                        active = [
-                            p
-                            for p in mod.glob("*_entry.blood")
-                            if f'/{p.name}"' not in package
-                        ]
-                        self.assertEqual(len(active), 1)
-                        hook = active[0].read_text()
-                        self.assertEqual("marrow.WorldRead" in hook, inspect)
-                        self.assertEqual("marrow.Save" in hook, save)
-                        for path in source.glob("*.blood"):
-                            if path.name not in ("package.blood", "marrow.blood"):
-                                self.assertEqual(
-                                    (mod / path.name).read_bytes(), path.read_bytes()
-                                )
+        inputs = {
+            path.name: path.read_bytes()
+            for path in source.glob("*.blood")
+            if path.name not in ("package.blood", "marrow.blood")
+        }
+        for save, inspect, entry in [
+            (False, False, "session_entry"),
+            (True, False, "world_entry"),
+            (False, True, "inspection_entry"),
+            (True, True, "inspect_saved_entry"),
+        ]:
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                binding = verify_guide.guide_binding(save, inspect=inspect)
+                mod = binding.stage(root)
+                expected = {"Assets", "Hud", "Input"}
+                if inspect:
+                    expected.add("WorldRead")
+                if save:
+                    expected.add("Save")
+                self.assertEqual(binding.grants, {"fieldguide": expected})
+                self.assertCountEqual(
+                    [p.name for p in root.iterdir()], ["echo", "fieldguide"]
+                )
+                manifest = (mod / "marrow.blood").read_text()
+                self.assertIn('deps: ["echo"]', manifest)
+                self.assertNotIn(".WorldWrite", manifest)
+                self.assertEqual(".WorldRead" in manifest, inspect)
+                self.assertEqual(".Save" in manifest, save)
+                package = (mod / "package.blood").read_text()
+                active = [
+                    p for p in mod.glob("*_entry.blood") if f'/{p.name}"' not in package
+                ]
+                self.assertEqual(active, [mod / f"{entry}.blood"])
+                hook = active[0].read_text()
+                self.assertEqual("marrow.WorldRead" in hook, inspect)
+                self.assertEqual("marrow.Save" in hook, save)
+                for name, data in inputs.items():
+                    self.assertEqual((mod / name).read_bytes(), data, name)
 
     def test_staging_does_not_copy_inputs_into_themselves(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -125,7 +140,9 @@ class SourceChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "revision"):
             versions.select("latest", "stable", stable["marrow"], head)
         with self.assertRaisesRegex(ValueError, "Marrow"):
-            versions.select("latest", "stable", "0.3.99", stable["revision"])
+            versions.select(
+                "latest", "stable", next_patch(stable["marrow"]), stable["revision"]
+            )
         nightly = versions.select("latest", "nightly", stable["marrow"], head)
         self.assertEqual(nightly["revision"], head)
         self.assertEqual(nightly["mc"], stable["mc"])
@@ -202,7 +219,7 @@ class InstanceChecks(unittest.TestCase):
         self.assertEqual(current["mods"][0]["blake3"], "2" * 64)
         for key, bad in (
             ("mc", "27.1"),
-            ("marrow_version", "0.3.99"),
+            ("marrow_version", next_patch(self.pin["marrow"])),
             ("bmod_abi", self.pin["bmod_abi"] + 1),
             ("sdk_schema_hash", None),
             ("digest_ok", False),
@@ -267,7 +284,7 @@ class InstanceChecks(unittest.TestCase):
                 ("mc", "26.1.2"),
                 ("mc", "27.1"),
                 ("mc_code", 270100),
-                ("marrow_version", "0.4.0"),
+                ("marrow_version", next_patch(self.pin["marrow"])),
                 ("world_data_version", 0),
                 ("host_abi", self.pin["host_abi"] + 1),
                 ("bmod_abi", self.pin["bmod_abi"] - 1),
@@ -346,7 +363,9 @@ class InstanceChecks(unittest.TestCase):
                     versions, "clean_revision", return_value=self.pin["revision"]
                 ),
                 patch.object(versions.Runtime, "inspect", return_value=self.info),
-                patch.dict(versions.POLICY["mods"], echo="0.4.0"),
+                patch.dict(
+                    versions.POLICY["mods"], echo=next_patch(POLICY["mods"]["echo"])
+                ),
             ):
                 runtime.verify(pack)
                 # Existing pins do not authorize building a new stale version.
@@ -367,7 +386,7 @@ class InstanceChecks(unittest.TestCase):
                 **POLICY["latest"],
                 "mc": "27.1",
                 "revision": "a" * 40,
-                "marrow": "0.4.0",
+                "marrow": next_patch(self.pin["marrow"]),
                 "blood": "0.1.0",
             }
             with (
@@ -584,6 +603,14 @@ class ToolchainChecks(unittest.TestCase):
                     self.assertEqual(build.call_args.kwargs["cwd"], sdk)
 
 
+def documentation():
+    return [
+        *ROOT.glob("*.md"),
+        *(ROOT / "docs").glob("*.md"),
+        ROOT / "tests/wayfinder/README.md",
+    ]
+
+
 class DocumentationChecks(unittest.TestCase):
     def test_quick_start_follows_the_release_policy(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -650,7 +677,7 @@ class DocumentationChecks(unittest.TestCase):
             "probe_exports.py",
         }
         seen = set()
-        for doc in [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]:
+        for doc in documentation():
             for command in re.findall(
                 r"python3 scripts/([^`\n]+)", doc.read_text(encoding="utf-8")
             ):
@@ -662,9 +689,16 @@ class DocumentationChecks(unittest.TestCase):
         self.assertEqual(seen, scripts)
 
     def test_local_markdown_targets_resolve(self):
-        docs = [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]
-        for doc in docs:
-            for link in re.findall(r"\]\(([^ )]+)\)", doc.read_text(encoding="utf-8")):
+        docs = {p.resolve(): p.read_text(encoding="utf-8") for p in documentation()}
+        anchors = {
+            p: {
+                re.sub(r"[^a-z0-9 _-]", "", heading.lower()).replace(" ", "-")
+                for heading in re.findall(r"^#+ (.*)$", text, re.MULTILINE)
+            }
+            for p, text in docs.items()
+        }
+        for doc, text in docs.items():
+            for link in re.findall(r"\]\(([^ )]+)\)", text):
                 if "://" in link:
                     continue
                 path, _, fragment = link.partition("#")
@@ -672,15 +706,4 @@ class DocumentationChecks(unittest.TestCase):
                 with self.subTest(doc=doc.name, link=link):
                     self.assertTrue(target.exists(), link)
                     if fragment:
-                        headings = re.findall(
-                            r"^#+ (.*)$",
-                            target.read_text(encoding="utf-8"),
-                            re.MULTILINE,
-                        )
-                        self.assertIn(
-                            fragment,
-                            [
-                                re.sub(r"[^a-z0-9 _-]", "", h.lower()).replace(" ", "-")
-                                for h in headings
-                            ],
-                        )
+                        self.assertIn(fragment, anchors[target.resolve()])
