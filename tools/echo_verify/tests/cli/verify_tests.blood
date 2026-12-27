@@ -30,14 +30,18 @@ test "overlapping and preexisting outputs fail before installing an SDK" {
 }
 
 test "workspace cleanup refuses a replacement and cannot hide either failure" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/work")?
-        let temp = std.r#test.TempDir.new_in("/work", "verify")?
+    // TempDir compares resolved paths using the host separator, which MemFs
+    // normalizes to '/' on Windows; run inside a disposable host temp directory.
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let root = std.r#test.TempDir.with_prefix("echo-cleanup")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let work = root.path()
+        let temp = std.r#test.TempDir.new_in(work, "verify")?
         let path = temp.path()
         assert finish_workspace(move temp, .Err("failed build")) is .Err("failed build")
         assert !std.sys.Fs.exists(path)?
         for failed in [true, false] {
-            let scratch = std.r#test.TempDir.new_in("/work", "verify")?
+            let scratch = std.r#test.TempDir.new_in(work, "verify")?
             let original = scratch.path()
             let removed = try std.sys.Fs.remove(original)
             let replaced = try std.sys.Fs.write_atomic(original, "other owner")

@@ -200,9 +200,11 @@ test "live uses a detached checkout, private builds, and an inherited environmen
         std.sys.Fs.write_atomic("$SDK_DIR/host/build/old.jar", "old")?
         assert start_fixture(opts, "/missing") is .Err(e) && e.contains("requires MARROW_MC264_CP")
         std.sync.Shared.with_mutex(tools) { mut t => t.calls.clear() }
-        std.sys.Fs.make_dir_all("/bin")?
-        std.sys.Fs.write_atomic("/bin/blood", "compiler")?
-        std.sys.Env.Test.set("PATH", "/bin")
+        let (bin, blood) = if std.os.target() is .Windows { ("C:\\bin", "C:\\bin\\blood.exe") } else { ("/bin", "/bin/blood") }
+        std.sys.Fs.make_dir_all(bin)?
+        std.sys.Fs.write_atomic(blood, "compiler")?
+        std.sys.Env.Test.set("PATH", bin)
+        if std.os.target() is .Windows { std.sys.Env.Test.set("PATHEXT", ".EXE") }
         std.sys.Env.Test.set("MARROW_MC264_CP", "host jar")
         std.sys.Env.Test.set("MARROW_BLOOD", "old")
         std.sys.Env.Test.set("MARROW_SDK", SDK_DIR)
@@ -227,11 +229,11 @@ test "live uses a detached checkout, private builds, and an inherited environmen
             let .Some(build) = calls[i].env else { assert false; return }
             assert build.contains("BLOOD_TOOLCHAIN=0.0.22") && build.contains("BLOOD_TOOLCHAIN_AUTO=0")
             assert !build.contains("BLOOD_TOOLCHAIN=0.0.19") && !build.contains("BLOOD_TOOLCHAIN_AUTO=1")
-            assert build.contains("PATH=/bin")
+            assert build.contains("PATH=$bin")
         }
         let .Some(env) = calls[10].env else { assert false; return }
-        assert env.contains("MARROW_MC264_CP=host jar") && env.contains("PATH=/bin")
-        assert env.contains("MARROW_SDK=/temp/source") && env.contains("MARROW_BLOOD=/bin/blood")
+        assert env.contains("MARROW_MC264_CP=host jar") && env.contains("PATH=$bin")
+        assert env.contains("MARROW_SDK=/temp/source") && env.contains("MARROW_BLOOD=$blood")
         assert !env.contains("MARROW_BLOOD=old") && !env.contains("MARROW_SDK=$SDK_DIR")
     }
 }

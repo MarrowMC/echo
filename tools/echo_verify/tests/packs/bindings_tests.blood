@@ -292,7 +292,8 @@ test "export variants edit one active field in the authored provider, never its 
             let original = "// $field\n$source"
             let .Ok(variants) = manifest_variants(original) else { assert false; return }
             assert variants.len() == 3 && variants.get("exported")? == original
-            let expected = original.replace("\n    $field\n", "\n    $changed\n")
+            let eol = if source.contains("\r\n") { "\r\n" } else { "\n" }
+            let expected = original.replace("\n    $field$eol", "\n    $changed$eol")
             assert expected != original && variants.get(variant)? == expected
             for bad in ["", "// $field", "$field\n    $field", field.replace("]", ", other]"), "$field extra"] {
                 assert manifest_variants(source.replace(field, bad)) is .Err(msg) && msg.contains(key)

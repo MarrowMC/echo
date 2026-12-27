@@ -98,11 +98,13 @@ test "a fused pack is pinned only after checking grants and the compiler overrid
     defer std.sync.Shared.release_mutex(move tools)
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
         let v = pack_fixture()?
-        std.sys.Env.Test.set("PATH", "/bin")
+        let (bin, blood) = if std.os.target() is .Windows { ("C:\\bin", "C:\\bin\\blood.exe") } else { ("/bin", "/bin/blood") }
+        std.sys.Env.Test.set("PATH", bin)
+        if std.os.target() is .Windows { std.sys.Env.Test.set("PATHEXT", ".EXE") }
         std.sys.Env.Test.set("BLOOD_BIN", "/old/blood")
         std.sys.Env.Test.set("MARROW_BLOOD", "/nightly/blood")
-        std.sys.Fs.make_dir_all("/bin")?
-        std.sys.Fs.write_atomic("/bin/blood", "compiler")?
+        std.sys.Fs.make_dir_all(bin)?
+        std.sys.Fs.write_atomic(blood, "compiler")?
         assert fuse(v, "/work", "demo", Binding { name: "echo", caps: ["Hud"] }, 0) is .Err(reason) && reason.contains("grants")
         assert !std.sys.Fs.exists("/work/marrow.lock.json")?
         let binding = Binding { name: "echo", caps: [] }
@@ -114,6 +116,6 @@ test "a fused pack is pinned only after checking grants and the compiler overrid
         assert calls.len() == 8 && calls[0].cwd == "/work" && calls[0].program == "/cli"
         assert calls[0].args == ["fuse", "--compile", "/work/mods", "--sdk", "/sdk", "--mc", "26.4.1", "--no-vessel-patches", "-o", "/work/demo.clot"]
         let .Some(env) = calls[0].env else { assert false; return }
-        assert env.contains("MARROW_BLOOD=/bin/blood") && !env.contains("BLOOD_BIN=/old/blood")
+        assert env.contains("MARROW_BLOOD=$blood") && !env.contains("BLOOD_BIN=/old/blood")
     }
 }

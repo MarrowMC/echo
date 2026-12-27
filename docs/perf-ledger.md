@@ -93,7 +93,7 @@ Measured 25 December 2026, Blood 0.0.22, Linux ARM64, one core. Synthetic native
 | [Look up a present and absent HUD override](../benchmarks/src/hud.blood) | 3 entries: 18 ns | 64 entries: 27 ns | 0 |
 | [Type four successive queries](../benchmarks/src/edits.blood) | 64 pages: 18.1 µs | 1,000 pages: 286 µs | 4 |
 | Save a changed checkmark, four rows per pin | 1 pin: 0.37 µs | 32 pins: 7.40 µs | 68 |
-| Reject the same change and restore the draft | — | 32 pins: 7.53 µs | 68 |
+| Reject the same change and restore the draft | - | 32 pins: 7.53 µs | 68 |
 | Build a catalog and reader with 1,000 targets | 1 page: 0.219 ms | 1,000 pages: 0.490 ms | 10,065 |
 
 - The 0.3.0 [search](../packages/echo/src/features/guide/reader.blood) checked every page on each changed query. Only the last page matches each of `z`, `zi`, `zin` and `zinc`. Four edits cost about 16 times as much with 1,000 pages as with 64. The input uses repeated short paragraphs, not real pack assets. The [0.4.0 comparison](#interactive-paths-in-the-040-preview) supersedes this search measurement.
