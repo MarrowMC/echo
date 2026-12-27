@@ -4,7 +4,7 @@
     "mc_code": 260401,
     "marrow": "0.3.7",
     "host": "26.4.1+1",
-    "blood": "0.0.24",
+    "blood": "0.0.25",
     "host_abi": 1,
     "bmod_abi": 4,
     "sdk_schema_hash": "0x0fdf12ab58b9dc26",
@@ -12,7 +12,7 @@
     "revision": "fba2848a94b8a32784a39b9974ced362a9e5dcd9"
   },
   "lts": null,
-  "nightly_blood": "0.0.24",
+  "nightly_blood": "0.0.25",
   "mods": {
     "echo": "0.4.0",
     "fieldguide": "0.4.0",

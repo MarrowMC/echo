@@ -25,7 +25,7 @@ jobs:
     env:
       BLOOD_TOOLCHAIN_AUTO: '0'
       BLOOD_NO_VERDICT_CACHE: '1'
-      BLOOD_SHA256: e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
+      BLOOD_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
