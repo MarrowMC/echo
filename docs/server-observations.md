@@ -7,10 +7,10 @@
 Build and validate the current probe with the [pinned source checkout](../README.md#versions-and-upgrades). Omit `--prepare` only with a compatible live driver, a provisioned game and a disposable test world.
 
 ```sh
-python3 scripts/verify_station.py --prepare --out dist/station-test
+blood run echo_verify.main -- station --prepare --out dist/station-test
 ```
 
-The [station driver](../scripts/verify_station.py) builds the probe and runs its SDK controls. `--prepare` validates the scenario without starting Minecraft. Live mode pairs each numbered SDK sample with the matching vanilla checks before and after it. The expected sequence is unavailable, zero, positive, unavailable, positive, positive, zero. The [diagnostic](../examples/station/report.blood) labels contradictory fields inconsistent and never treats a block number or chunk event as proof of power.
+The [station driver](../tools/echo_verify/verify.blood) builds the probe and runs its SDK controls. `--prepare` validates the scenario without starting Minecraft. Live mode pairs each numbered SDK sample with the matching vanilla checks before and after it. The expected sequence is unavailable, zero, positive, unavailable, positive, positive, zero. The [diagnostic](../examples/station/report.blood) labels contradictory fields inconsistent and never treats a block number or chunk event as proof of power.
 
 Check `vanilla-checks.txt` for the ordered server markers and `results/report.json` for the individual SDK comparisons. When the driver exits nonzero but produced a server log, the verifier keeps the markers before propagating the failure. A missing or reordered control invalidates the comparison. Render-thread chat is ignored. No full game log is copied.
 
@@ -52,7 +52,7 @@ The [probe](../examples/station/source.blood) explicitly disables credit. Its â€
 
 Minecraft 26.1.2, JDK 25, Linux ARM64 and Blood 0.0.19. The mismatch was observed with [Marrow 63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68) and [8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293). These revisions are not current runtime pins.
 
-The driver builds a vanilla lamp at Overworld **520 80 520**, chunk **32 32**, with the power source at **521 80 520**. Only the test driver issues commands. The [Blood mod](../examples/station/marrow.blood) has world-read, asset and HUD capabilities, not administrator or world-write access. A config change carries only a request number. The next [server tick](../examples/station/source.blood) reads the SDK fields. The integrated client's HUD displays the resulting diagnostic report; it never supplies a measurement.
+The driver builds a vanilla lamp at Overworld **520 80 520**, chunk **32 32**, with the power source at **521 80 520**. Only the test driver issues commands. The [Blood mod](../examples/station/marrow.blood) has world-read, asset and HUD capabilities, not administrator or world-write access. A config change carries only a request number. The next [server tick](../examples/station/lib.blood) reads the SDK fields. The integrated client's HUD displays the resulting diagnostic report; it never supplies a measurement.
 
 For each request the driver uses vanilla commands to check the condition before and after the probe. Only the matching **server thread** markers count, in order. A client chat echo, successful command submission or screenshot is not proof of the condition. The final two phases additionally require a player standing on the viewing platform.
 

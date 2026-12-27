@@ -1,0 +1,193 @@
+namespace echo_verify
+
+priv fn guide_field(row: std.json.Value, key: str) -> str {
+    let .Some(field) = row.get_view(key) else { return "" }
+    let .Some(s) = field.as_str() else { return "" }
+    s
+}
+
+priv fn guide_contains(rows: std.json.Value, key: str, expected: str) -> bool {
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return false }
+        if guide_field(row, key) == expected { return true }
+    }
+    false
+}
+
+// Read the driver protocol, not the builder's serialized fragments. A tree
+// assertion after a tap must see the *new* tree, even across a slow client tick.
+priv fn paced_guide(rows: std.json.Value) -> bool {
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return false }
+        if guide_field(row, "type") != "act" { continue }
+        let .Some(body) = row.get_view("body") else { return false }
+        let cursor = i + 1
+        let action = guide_field(body, "type")
+        if action == "key" || action == "type_text" {
+            let .Some(delivery) = rows.at_view(cursor) else { return false }
+            if guide_field(delivery, "type") != "wait" { return false }
+            let .Some(ticks) = delivery.get_view("ticks") else { return false }
+            let .Some(timeout) = delivery.get_view("timeout_ms") else { return false }
+            if ticks.as_u64() != .Some(2) || timeout.as_u64() != .Some(5000) { return false }
+            cursor += 1
+        }
+        let .Some(draw) = rows.at_view(cursor) else { return false }
+        if guide_field(draw, "type") != "wait" { return false }
+        if guide_field(draw, "tree_has") == "" {
+            let .Some(frames) = draw.get_view("frames") else { return false }
+            if frames.as_u64() != .Some(5) { return false }
+        }
+        let .Some(tree) = rows.at_view(cursor + 1) else { return false }
+        if guide_field(tree, "type") != "tree" { return false }
+    }
+    true
+}
+
+test "guide actions require a fresh tree and rapid taps also wait for ticks" {
+    let game = guide_scenario(false, false, "test", false)
+    let .Ok(doc) = try std.json.Value.parse(game.json) else { assert false; return }
+    let .Some(steps) = doc.get_view("steps") else { assert false; return }
+    assert paced_guide(steps)
+    assert guide_contains(steps, "tree_has", "mod:fieldguide/prev_recipe")
+    assert guide_contains(steps, "label", "Lámpara del puerto")
+    assert guide_contains(steps, "id_prefix", "mod:fieldguide/option.page_ids")
+    assert guide_contains(steps, "id", "mod:fieldguide/blueprint.name")
+    assert guide_contains(steps, "label", "Y -2 / 90") && guide_contains(steps, "label", "9/9")
+    assert !guide_contains(steps, "type", "cmd")
+    assert !guide_contains(steps, "label", "Wire run")
+    assert !guide_contains(steps, "label", "Queued for world save")
+    let stale = """
+        [{"type":"act","body":{"type":"key","key":"Tab"}},{"type":"wait","frames":5},{"type":"tree"}]
+        """
+    let .Ok(tap) = try std.json.Value.parse(stale) else { assert false; return }
+    assert !paced_guide(tap)
+    let missing = """
+        [{"type":"act","body":{"type":"click"}},{"type":"wait","frames":5}]
+        """
+    let .Ok(click) = try std.json.Value.parse(missing) else { assert false; return }
+    assert !paced_guide(click)
+}
+
+test "guide page, selected anchor and undo assertions identify the actual widgets" {
+    let game = guide_scenario(false, false, "test", false)
+    let .Ok(doc) = try std.json.Value.parse(game.json) else { assert false; return }
+    let .Some(steps) = doc.get_view("steps") else { assert false; return }
+    let pages = 0u64
+    let moved = 0u64
+    let drafts = Vec.new<str>()
+    let undos = 0u64
+    for i in 0..steps.len() {
+        let .Some(row) = steps.at_view(i) else { assert false; return }
+        if guide_field(row, "label") == "harbor:signal#test" {
+            assert guide_field(row, "id") == "mod:fieldguide/anchor"
+            assert guide_field(row, "role") == "Text"
+            pages += 1
+        }
+        if guide_field(row, "label") == "Bottom right, selected" {
+            assert guide_field(row, "id") == "mod:fieldguide/anchor.8"
+            assert guide_field(row, "role") == "Button"
+            moved += 1
+        }
+        if guide_field(row, "role") == "Input" { drafts.push(guide_field(row, "label")) }
+        if row.get_view("body") is .Some(body) {
+            if body.get_view("mods") is .Some(mods) {
+                assert mods.encode() == "[\"ctrl\"]"
+                let .Some(code) = body.get_view("code") else { assert false; return }
+                assert code.as_u64() == .Some(90)
+                undos += 1
+            }
+        }
+    }
+    assert pages == 5
+    assert moved == 2
+    assert undos == 2
+    assert std.text.join(drafts, ",") == "PX,P,PX,Fresh,Fresh"
+}
+
+test "guide session counts track every content combination without a saved world" {
+    for extended in [false, true] {
+        for inspect in [false, true] {
+            let game = guide_scenario(extended, false, "test", inspect)
+            assert game.replay is .None
+            let .Ok(doc) = try std.json.Value.parse(game.json) else { assert false; return }
+            assert guide_field(doc, "id") == "echo_fieldguide"
+            assert doc.get_view("relaunch") is .None
+            assert doc.get_view("reload_steps") is .None
+            let .Some(steps) = doc.get_view("steps") else { assert false; return }
+            let count = if extended {
+                if inspect { "5 results" } else { "4 results" }
+            } else {
+                if inspect { "3 results" } else { "2 results" }
+            }
+            assert guide_contains(steps, "label", count)
+            assert guide_contains(steps, "label", "Recipe: Wire run") == extended
+            assert guide_contains(steps, "label", "Recipe: Lever switch") != extended
+            assert guide_contains(steps, "type", "cmd") == inspect
+            assert guide_contains(steps, "id", "mod:fieldguide/blueprint.sample") == inspect
+            assert guide_contains(steps, "label", "Sample: 2 OK  0 missing  0 wrong  0 ?") == inspect
+            assert guide_contains(steps, "label", "Tip: Try a lever") == (inspect && extended)
+            assert guide_contains(steps, "id_prefix", "mod:fieldguide/detail.keeper:") == (inspect && !extended)
+            assert guide_contains(steps, "id_prefix", "mod:fieldguide/recipe_heading") == inspect
+            assert guide_contains(steps, "label", "Grain: East / west") == inspect
+            assert guide_contains(steps, "field", "mc_screen_open")
+        }
+    }
+}
+
+test "guide relaunch observes the saved HUD before opening anything and never replays setup" {
+    for extended in [false, true] {
+        for inspect in [false, true] {
+            let game = guide_scenario(extended, true, "mc-test", inspect)
+            let .Ok(doc) = try std.json.Value.parse(game.json) else { assert false; return }
+            assert guide_field(doc, "id") == "echo_projects"
+            let .Some(relaunch) = doc.get_view("relaunch") else { assert false; return }
+            let .Some(files) = relaunch.get_view("expected_msav_files") else { assert false; return }
+            assert files.encode() == "[\"saves/guide/data/marrow/fieldguide.msav\"]"
+            let .Some(first) = doc.get_view("steps") else { assert false; return }
+            let .Some(again) = doc.get_view("reload_steps") else { assert false; return }
+            assert paced_guide(first) && paced_guide(again)
+            assert guide_contains(first, "label", "Queued for world save")
+            assert !guide_contains(again, "type", "cmd")
+            assert !guide_contains(again, "label", "Queued for world save")
+            assert guide_contains(again, "label", "Block info") == inspect
+            assert guide_contains(again, "label", "Keep the east pier lit")
+            assert guide_contains(again, "label", "2 / 4 ready") == extended
+            assert guide_contains(again, "label", "2 / 3 ready") != extended
+            assert guide_contains(again, "label", "Unpin again to delete this project.")
+            assert guide_contains(again, "label", "0 / 0 ready")
+            let .Some(wait) = again.at_view(3) else { assert false; return }
+            assert guide_field(wait, "tree_has") == "mod:fieldguide/hud.interval"
+            let .Some(hud) = again.at_view(9) else { assert false; return }
+            assert guide_field(hud, "save") == "hud-restored.png"
+            let .Some(raw) = game.replay else { assert false; return }
+            let .Ok(replay) = try std.json.Value.parse(raw) else { assert false; return }
+            let .Some(standalone) = replay.get_view("steps") else { assert false; return }
+            assert standalone == again
+            assert replay.get_view("relaunch") is .None
+        }
+    }
+}
+
+test "guide navigation waits for the destination widget before using its controls" {
+    for extended in [false, true] {
+        let game = guide_scenario(extended, false, "test", false)
+        let doc = std.json.Value.parse(game.json)?
+        let .Some(steps) = doc.get_view("steps") else { assert false; return }
+        let opened = 0u64
+        for i in 0..steps.len() {
+            let .Some(row) = steps.at_view(i) else { assert false; return }
+            if guide_field(row, "type") != "act" { continue }
+            let .Some(body) = row.get_view("body") else { assert false; return }
+            if guide_field(body, "type") != "key" { continue }
+            let .Some(wait) = steps.at_view(i + 2) else { assert false; return }
+            let target = guide_field(wait, "tree_has")
+            if body.get_view("code") is .Some(code) && code.as_u64() == .Some(262) {
+                assert target == "mod:fieldguide/blueprint.rotate" || target == "mod:fieldguide/prev_recipe"
+            }
+            if guide_field(body, "key") != "Enter" { continue }
+            if target == "mod:fieldguide/anchor" { opened += 1 }
+            else { assert target == "mod:fieldguide/active_recipe" || target == "mod:fieldguide/hud.interval" }
+        }
+        assert opened == (if extended { 1u64 } else { 2u64 })
+    }
+}

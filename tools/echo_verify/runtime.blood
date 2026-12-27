@@ -1,0 +1,232 @@
+namespace echo_verify
+
+// Keep program, arguments and environment separate, including paths with spaces.
+priv fn execute(args: Vec<str>, cwd: str, env: Option<Vec<str>>, capture: bool) -> Result<str, str> needs { std.sys.Process } {
+    if args.is_empty() { return .Err("Missing command") }
+    let cmd = std.sys.command(args[0])
+    for i in 1..args.len() { cmd.args.push(args[i].clone()) }
+    cmd.cwd = cwd.clone()
+    cmd.env = env.clone()
+    if !capture {
+        cmd.stdout = .Inherit
+        cmd.stderr = .Inherit
+    }
+    let .Ok(out) = try std.sys.Process.run_status(cmd) else { return .Err("Failed to launch ${cmd.program} in $cwd") }
+    let reason = match out.status {
+        .Code { code } => if code == 0 { return .Ok(out.stdout.trim()) } else { "exit $code" },
+        .Signal { number } => "signal $number",
+        .Unknown => "unknown exit status",
+    }
+    let detail = if out.stderr.is_empty() { "" } else { ": ${out.stderr.trim()}" }
+    .Err("${cmd.program} failed in $cwd ($reason)$detail")
+}
+
+priv fn query(args: Vec<str>, cwd: str) -> Result<str, str> needs { std.sys.Process } {
+    execute(args, cwd, .None, true)
+}
+
+priv fn run(args: Vec<str>, cwd: str) -> Result<(), str> needs { std.sys.Process } {
+    let _ = execute(args, cwd, .None, false)?
+    .Ok(())
+}
+
+priv fn environment_with(env: Map<str, str>) -> Vec<str> needs { std.sys.Env } {
+    // An explicit Command.env replaces the entire environment, not just these keys.
+    let entries: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if !env.contains(key) { entries.push("$key=$value") }
+    }
+    for (key, value) in env.entries() { entries.push("$key=$value") }
+    move entries
+}
+
+priv fn run_env(args: Vec<str>, cwd: str, env: Map<str, str>) -> Result<(), str> needs { std.sys.Process, std.sys.Env } {
+    let _ = execute(args, cwd, .Some(environment_with(env)), false)?
+    .Ok(())
+}
+
+priv fn clean_revision(sdk: str) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+    match kind(std.path.join(sdk, ".git"))? {
+        .Directory | .File => (),
+        _ => return .Err("MARROW_SDK must point to a Marrow source checkout"),
+    }
+    let revision = query(["git", "rev-parse", "HEAD"], sdk)?
+    // User Git config may otherwise hide untracked files Blood will compile.
+    let changes = query(["git", "status", "--porcelain", "--untracked-files=normal", "--",
+        "cli", "packages", "host/src", "workspace.blood"], sdk)?
+    if !changes.is_empty() { return .Err("Use a clean SDK revision for a reproducible build") }
+    .Ok(move revision)
+}
+
+priv fn check_source(rt: Runtime) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if clean_revision(rt.sdk)? != rt.pins.release.revision { return .Err("SDK changed during verification") }
+    .Ok(())
+}
+
+priv fn sdk_fingerprint(sdk: str) -> Result<str, str> needs { std.sys.Fs } {
+    let source = read_text(std.path.join(sdk, "packages/sdk/opcodes_gen.blood"))?
+    let prefix = "pub const SDK_SCHEMA_HASH: u64 = 0x"
+    let hash = ""
+    for line in source.lines() {
+        if !line.starts_with(prefix) || !line.ends_with("u64") || line.len() != prefix.len() + 19 { continue }
+        let valid = for i in prefix.len()..prefix.len() + 16 {
+            if !std.text.is_ascii_hexdigit(line.byte(i)) { break false }
+        } else { true }
+        if !valid { continue }
+        if !hash.is_empty() { return .Err("Ambiguous generated SDK schema hash") }
+        hash = std.text.ascii_lower_str(line[prefix.len() - 2..line.len() - 3].clone())
+    }
+    if hash.is_empty() { return .Err("Missing generated SDK schema hash") }
+    .Ok(move hash)
+}
+
+priv fn checkout_runtime(sdk: str, dest: str, revision: str) -> Result<(), str> needs { std.sys.Process } {
+    // The live driver must never discover jars or libraries from an earlier build.
+    run(["git", "clone", "--quiet", "--local", "--shared", "--no-checkout", sdk.clone(), dest.clone()], sdk)?
+    run(["git", "switch", "--quiet", "--detach", revision.clone()], dest)
+}
+
+// The SDK's working directory may select a different compiler than Echo's.
+priv fn compiler_env(version: str) -> Map<str, str> {
+    let env = Map.new<str, str>()
+    env.insert("BLOOD_TOOLCHAIN", version.clone())
+    env.insert("BLOOD_TOOLCHAIN_AUTO", "0")
+    move env
+}
+
+priv fn build_host(sdk: str, db: str, version: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var_non_empty("MARROW_MC264_CP").is_none() {
+        return .Err("Live verification requires MARROW_MC264_CP for the typed host adapter")
+    }
+    let .Some(blood) = std.sys.which("blood", .BinaryOnly) else { return .Err("Cannot locate blood on PATH") }
+    let library = match std.os.target() {
+        .Windows => "marrow.dll",
+        .MacOs => "libmarrow.dylib",
+        _ => "libmarrow.so",
+    }
+    let dist = std.path.join(sdk, "dist")
+    mkdirs(dist)?
+    let native = std.path.join(dist, library)
+    let env = compiler_env(version)
+    run_env(["blood", "--db", db.clone(), "build", "runtime", "--cdylib", "--opt=2", "-o", native.clone()], sdk, env)?
+    env.insert("MARROW_SDK", sdk.clone())
+    env.insert("MARROW_BLOOD", move blood)
+    run_env(["bash", "host/src/build-core.sh"], sdk, env)?
+    .Ok(move native)
+}
+
+priv fn host_machine() -> str {
+    match std.os.host_arch_raw() {
+        .Some(.Aarch64) => match std.os.target() {
+            .MacOs => "arm64",
+            .Windows => "ARM64",
+            _ => "aarch64",
+        },
+        .Some(.X86_64) => if std.os.target() is .Windows { "AMD64" } else { "x86_64" },
+        .None => "unknown",
+    }
+}
+
+// Preserve json.dumps(..., sort_keys=True) separators, ASCII escapes and member order.
+priv fn store_list(mut out: std.bytes.Bytes, items: [std.json.Value]) {
+    out.push_str("[")
+    for i in 0..items.len() {
+        if i != 0 { out.push_str(", ") }
+        store_json(mut out, items[i])
+    }
+    out.push_str("]")
+}
+
+priv fn store_json(mut out: std.bytes.Bytes, value: std.json.Value) {
+    let escapes = std.json.PutStrOptions { escape_del: true, escape_non_ascii: true }
+    match value {
+        .Object { keys, values } => {
+            let order = Vec.new<u64>()
+            for i in 0..keys.len() { order.push(i) }
+            order.sort_by { a, b => keys[a].cmp(keys[b]) }
+            out.push_str("{")
+            for i in 0..order.len() {
+                if i != 0 { out.push_str(", ") }
+                let index = order[i]
+                std.json.push_str_with(mut out, keys[index], escapes)
+                out.push_str(": ")
+                store_json(mut out, values[index])
+            }
+            out.push_str("}")
+        },
+        .List { items } => store_list(mut out, items.view_of()),
+        .Str(text) => std.json.push_str_with(mut out, text, escapes),
+        _ => out.push_str(std.json.encode(value)),
+    }
+}
+
+priv fn compiler_store(root: str, sdk: str, revision: str, compiler: std.json.Value, os: std.os.Os, machine: str) -> str {
+    let platform = match os { .Linux => "linux", .MacOs => "darwin", .Windows => "win32", .Wasm => "wasm" }
+    let identity = std.bytes.Bytes.new()
+    let fields: Vec<std.json.Value> = [
+        .Str(sdk.clone()), .Str(revision.clone()), compiler.clone(), .Str(move platform), .Str(machine.clone())
+    ]
+    store_list(mut identity, fields)
+    let key = std.enc.hex_str(std.crypto.sha256(identity.view_of()))
+    std.path.join(root, ".blood/verification/$key")
+}
+
+priv struct StoreClaim { db: str, marker: Option<str> = .None }
+
+priv fn claim_store(shared: Option<str>, private: str) -> Result<StoreClaim, str> needs { std.sys.Fs } {
+    let .Some(folder) = shared else { return .Ok(StoreClaim { db: private.clone() }) }
+    mkdirs(folder)?
+    let marker = std.path.join(folder, "building")
+    // One atomic mkdir: even an abandoned claim must never block another build.
+    if (try std.sys.Fs.create_dir(marker)) is .Err(issue) {
+        if issue.kind is .Exists { return .Ok(StoreClaim { db: private.clone() }) }
+        return .Err("Cannot claim compiler store: $folder")
+    }
+    .Ok(StoreClaim { db: std.path.join(folder, "db"), marker: .Some(move marker) })
+}
+
+priv fn release_store(claim: StoreClaim) -> Result<(), str> needs { std.sys.Fs } {
+    if claim.marker is .Some(marker) && (try std.sys.Fs.remove(marker)) is .Err(_) {
+        return .Err("Cannot release compiler store: $marker")
+    }
+    .Ok(())
+}
+
+priv fn open_runtime(root: str, policy: Policy, opts: Options, sdk: str, temp: str) -> Result<Runtime, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let live = opts.mode is .Live
+    if live && opts.incremental { return .Err("Use a fresh build for live runs; omit --incremental") }
+    let saved: Option<Pins> = if opts.pack is .Some(pack) {
+        let .Ok(parent) = try std.path.parent(pack) else { return .Err("Invalid pack path: $pack") }
+        let raw = read_text(std.path.join(parent, "marrow.lock.json"))?
+        .Some(saved_pins(raw, opts.track, opts.channel)?)
+    } else { .None }
+    let checkout = absolute(sdk)?
+    let revision = clean_revision(checkout)?
+    // Gate both revision and compiler before executing any code from the SDK.
+    let expected = select_pins(policy, opts, "", revision, saved)?
+    let compiler = pin_object(query(["blood", "--version", "--json"], root)?)?
+    let blood = pin_string(compiler, "version")
+    if blood != expected.release.blood { return .Err("Expected Blood ${expected.release.blood}, found '$blood'") }
+    let source = if live {
+        let clean = std.path.join(temp, "source")
+        checkout_runtime(checkout, clean, revision)?
+        move clean
+    } else { move checkout }
+    let cli = std.path.join(temp, if std.os.target() is .Windows { "marrow.exe" } else { "marrow" })
+    let store: Option<str> = if opts.incremental {
+        .Some(compiler_store(root, source, revision, compiler, std.os.target(), host_machine()))
+    } else { .None }
+    let db = std.path.join(temp, "db")
+    let claim = claim_store(store, db)?
+    let built = run_env(["blood", "--db", claim.db.clone(), "build", "cli.main", "--opt=2", "-o", cli.clone()], source, compiler_env(blood))
+    release_store(claim)?
+    built?
+    if clean_revision(source)? != revision { return .Err("SDK changed while compiling the CLI") }
+    let reported = query([cli.clone(), "--version"], source)?
+    let version = (try reported.strip_prefix("marrow ")).ok() ?? reported.clone()
+    if version.is_empty() { return .Err("Expected a Marrow release version") }
+    let pins = select_pins(policy, opts, version, revision, saved)?
+    if opts.channel == "nightly" && saved.is_none() { pins.release.sdk_schema_hash = sdk_fingerprint(source)? }
+    let native: Option<str> = if live { .Some(build_host(source, db, blood)?) } else { .None }
+    .Ok(Runtime { sdk: move source, cli: move cli, pins: move pins, native: move native, store: move store })
+}

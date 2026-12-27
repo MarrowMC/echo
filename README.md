@@ -20,6 +20,7 @@ With block inspection enabled, aim at an oak log to see which way the grain runs
 | --- | --- |
 | [Block information](docs/field-guide.md#block-inspection) | Combine tips and live block properties from several authors. Open a related page or choose between explanations. |
 | [Wiki and guided lessons](docs/field-guide.md#controls) | Search translated articles, follow another author’s links in both directions, pause a diagram and return to the same step. |
+| [Multiblock previews](docs/field-guide.md#inspect-a-build) | Turn a build, isolate a layer and check the visible blocks against a site. The same definition can supply a project checklist. |
 | [Personal projects](docs/field-guide.md#local-projects) | Save a note, choose an authored recipe and check off materials. Checkmarks are yours, not an inventory scan. |
 | [Heads-up display (HUD)](docs/field-guide.md#player-hud) | Share one reading across views. Show, hide, position, resize or reset individual widgets. |
 | [Reader settings](docs/field-guide.md#reader-settings) | Search options, change which details the guide shows, and reset individual choices before applying them. |
@@ -46,7 +47,7 @@ Expect `Grain: Upright`, then `Grain: East / west`, both linked to the same arti
 These [controls](docs/field-guide.md#controls) belong to the example, not the library. **G** and **H** are defaults you can change in Minecraft’s Key Binds screen. With the guide loaded in a world:
 
 1. Press **G** to open the library. Use **Tab** to search or **Esc** to close. With `--inspect`, aim at a block before pressing **G** to see **About** when a page exists.
-2. In the demo, open **Quest hint**, advance one step and press **F6** to pin it. Press **F7** to compare recipes, choose **Use recipe** and add a note. **F8** saves your list. **F9** returns to that step.
+2. Open **Quest hint** and advance to **Step 2**. Use **Rotate** or **Layer** to inspect the lamp stand. Press **F6** to pin the step. Press **F7** to compare recipes, choose **Use recipe** and add a note. **F8** saves your list. **F9** returns to that step.
 3. Press **H** in the world to edit the HUD. Move a widget, change its size and choose **Apply**. With `--world-save`, enable **Materials** to see your checklist progress while building.
 4. From the library, choose **Settings** or press **F8**. Try **Result details** to switch between page types, source IDs and no subtitle. **Apply** returns to your search.
 
@@ -55,10 +56,10 @@ These [controls](docs/field-guide.md#controls) belong to the example, not the li
 To build the example, use the [pinned SDK](#versions-and-upgrades) and a fresh folder for each command. `--extended` adds Keeper. These commands build or validate packs; they do not install them or launch Minecraft. See [live prerequisites](docs/field-guide.md#live-prerequisites) to run the game checks.
 
 ```sh
-python3 scripts/verify_guide.py --pack-only --out dist/guide-test
-python3 scripts/verify_guide.py --extended --pack-only --out dist/guide-extended
-python3 scripts/verify_guide.py --inspect --extended --prepare --out dist/guide-inspection
-python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner
+blood run echo_verify.main -- guide --pack-only --out dist/guide-test
+blood run echo_verify.main -- guide --extended --pack-only --out dist/guide-extended
+blood run echo_verify.main -- guide --inspect --extended --prepare --out dist/guide-inspection
+blood run echo_verify.main -- guide --world-save --extended --prepare --out dist/guide-planner
 ```
 
 ## Use the library
@@ -80,7 +81,7 @@ Use [panels](docs/library.md#place-a-panel) to fit a screen or overlay around re
 **Try settings in your own mod.** The [inspector example](docs/library.md#settings-in-a-second-mod) validates a number and a catalog name together. Row spacing changes immediately; the catalog changes on the next launch. Build its opt-in version with the [pinned SDK](#versions-and-upgrades):
 
 ```sh
-python3 scripts/verify_pack.py --case settings --prepare --out dist/inspector-demo
+blood run echo_verify.main -- pack --case settings --prepare --out dist/inspector-demo
 ```
 
 The staged source is in `dist/inspector-demo/settings/mods`. This variant uses Marrow’s mod configuration, not a new hotkey or a required settings screen. The seven normal inspector cases still need no save permission.
@@ -91,9 +92,9 @@ The staged source is in `dist/inspector-demo/settings/mods`. This variant uses M
 
 [Responsibilities in the Marrow suite](ARCHITECTURE.md#where-the-boundaries-go):
 
-- **Marrow** loads mods, controls permissions and provides game data, drawing, input and storage.
+- **Marrow** loads mods, controls permissions and provides game data, drawing, input, storage and [schematic file formats](docs/library.md#use-a-marrow-schematic). Echo turns the decoded blocks into a build that other mods can inspect.
 - **Vessel** focuses on game performance. Echo still has to [measure its own costs](#check-scaling).
-- **EBI (Enough Bloody Items)** owns item and recipe browsing. Echo can keep a recipe in a plan without requiring EBI. Direct integration is planned.
+- **EBI (Enough Bloody Items)** will own item and recipe browsing. A browser can already [find builds by subject](docs/library.md#publish-a-blueprint) without a guide or separate registration. EBI itself is not connected yet.
 
 Before adding a feature:
 
@@ -105,21 +106,44 @@ Before adding a feature:
 
 The [settings API](docs/library.md#edit-settings) supports read-only and restart-required options. Each example owns its preferences. A [shared mod list and settings browser](ROADMAP.md#shared-interface-foundation), custom menus, hotbars and loading screens are still planned.
 
-The [longer-term goals](ROADMAP.md#expansion-without-a-second-framework) include interactive 3D lessons, an in-game editor, a questbook, team projects and production planning. Today’s lessons use authored 2D diagrams. A quest hint opens a page; it doesn’t award progress. [Server-verified quest credit](docs/server-observations.md) is still open.
+The [longer-term goals](ROADMAP.md#expansion-without-a-second-framework) include in-world ghost blocks, an in-game editor, a questbook, team projects and production planning. The guide draws isometric models and diagrams; it doesn’t assemble or activate a machine. A quest hint opens a page; it doesn’t award progress. [Server-verified quest credit](docs/server-observations.md) is still open.
 
 ## Check a change
 
-From the repository root with the pinned Blood compiler and Python 3.10+, run the library tests and the [release and documentation checks](.github/workflows/verify.yml):
+Use the [architecture atlas](ARCHITECTURE.md#explore-the-code) to find where a change belongs, which files depend on it and which tests exercise it. The [setup editor example](ARCHITECTURE.md#responsibilities-inside-one-project) separates reusable geometry from the guide, future browser and game renderer.
+
+Use [Blood](https://blood-lang.org) with Clang 16+ and Git. The [workspace](workspace.blood) pins the compiler. From the repository root:
 
 ```sh
 blood check
 blood test
 blood test --release
 blood lint
-python3 -B -m unittest discover -s scripts
+blood run echo_verify.main -- audit
 ```
 
+[GitHub Actions](.github/workflows/verify.yml) runs `blood test`, including the checkout audit, on pull requests, merge queues, pushes to main and tags. Run it manually from the Actions tab for a branch without a PR. A new PR update cancels the previous check for that PR, not a different PR or a deliberate rerun.
+
+For the fastest feedback on a documentation or release change, run just the last command. The [native verifier](tools/echo_verify) checks pins, manifests, local links and command examples. The full test suite also exercises indexing, staging, rejected inputs and simulated launches. Neither requires Python, Minecraft or a Marrow checkout.
+
+For repeated use, compile once with `blood build echo_verify.main --release -o echo-verify`. Then run `./echo-verify audit` or pass any subcommand below to that binary. Rebuild after changing Echo or its tools. [Timings and cache behavior](docs/perf-ledger.md#verification-cost).
+
+### Test a mod without Minecraft
+
+For a library change, run the Blood checks above. For a client change, point `MARROW_SDK` at the [pinned source checkout](#versions-and-upgrades) and run one of these:
+
+```sh
+blood run echo_verify.main -- check --client fieldguide --incremental
+blood run echo_verify.main -- check --incremental
+```
+
+The first command checks just the field guide. The second tests and lints the guide, inspector and station together in **one temporary SDK**. Wayfinder stays internal: select it explicitly with `--client wayfinder`. These are real Blood tests using Marrow’s simulator. No Java host, game, display, pack or save is needed.
+
+`--incremental` reuses compiler data, not test verdicts or a staged copy of your sources. Omit it for a private, cold check. Use [pack verification](#run-the-minecraft-proof) for compiled grants and assets, and a live client only for behavior the simulator cannot show.
+
 ### Check scaling
+
+[Blueprint benchmarks](benchmarks/blueprint.blood) read a 32-block window from small and million-block models. The separate [scale probe](benchmarks/blueprint_scale.blood) uses one million distinct offers and one million uncompressed cells. Run `blood run benchmarks.blueprint_scale --release` explicitly; it is not part of ordinary CI.
 
 Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter`. The [catalog](benchmarks/catalog.blood) and [guide](benchmarks/guide.blood) workloads vary owned selection and navigation across 1, 64 and 1,000 siblings. Borrowed lookup uses 1,000. The [inspection workload](benchmarks/inspection.blood) separates provider setup from reading long labels. The [HUD workload](benchmarks/hud.blood) compares a three-widget layout with a full profile. [Edit workloads](benchmarks/edits.blood) measure typing, saving a checkmark and rejecting a write. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
 
@@ -132,9 +156,9 @@ Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_byte
 - **Keep an existing world pinned.** Retain the pack, both lockfiles and its original source revisions. Build updates separately. Compare a copy of the save before any manual migration. Never point a newer Minecraft at the only copy of a world.
 
 ```sh
-python3 scripts/versions.py dist/guide-planner/guide.clot
-python3 scripts/versions.py dist/guide-planner/guide.clot --world /path/to/copied-world
-python3 scripts/verify_guide.py --channel nightly --pack-only --out dist/nightly
+blood run echo_verify.main -- versions dist/guide-planner/guide.clot
+blood run echo_verify.main -- versions dist/guide-planner/guide.clot --world /path/to/copied-world
+blood run echo_verify.main -- guide --channel nightly --pack-only --out dist/nightly
 ```
 
 For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
@@ -148,14 +172,14 @@ The first run fills `.blood/verification/`. Competing builds use a private datab
 Use the [stable source checkout](#versions-and-upgrades) for pack verification. `--pack-only` builds, inspects and pins a pack. `--prepare` also writes scenarios and asks `marrow e2e --validate` to validate each launch independently. Neither mode claims a live pass. All commands require a fresh output location.
 
 ```sh
-python3 scripts/verify_pack.py --case baseline --pack-only
-python3 scripts/verify_pack.py --case reload --prepare --out dist/reload-test
-python3 scripts/verify_pack.py --prepare --out dist/harbor
+blood run echo_verify.main -- pack --case baseline --pack-only
+blood run echo_verify.main -- pack --case reload --prepare --out dist/reload-test
+blood run echo_verify.main -- pack --prepare --out dist/harbor
 ```
 
 Omitting both flags requests [live `mc-driver` verification](docs/field-guide.md#live-prerequisites) on the pinned release by default. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
-The pack verifier tests each selected consumer against an isolated SDK once per invocation. It runs seven [inspector](examples/inspector/report_tests.blood) cases by default. Use `--case` for one case or `--include-wayfinder` to add the [internal stress test](tests/wayfinder/README.md) as a separate pack.
+The verifier calls the [Blood indexer](tools/echo_index) in-process and tests each selected consumer against an isolated SDK once per invocation. It runs seven [inspector](examples/inspector/report_tests.blood) cases by default. Use `--case` for one case or `--include-wayfinder` to add the [internal stress test](tests/wayfinder/README.md) as a separate pack.
 
 <details>
 <summary>What the seven inspector cases check</summary>
@@ -181,13 +205,13 @@ The inspector demonstrates relationships only. It does not play sounds, award qu
 ## Check vanilla server observations
 
 ```sh
-python3 scripts/verify_station.py --prepare --out dist/station-test
+blood run echo_verify.main -- station --prepare --out dist/station-test
 ```
 
 This builds the probe and checks its scenario, not the server. In the [live station test](docs/server-observations.md#current-pinned-host), the signal changed with the lamp but stayed positive when vanilla reported the location was not loaded. The verifier flags this stale result and keeps the server markers. Echo does not award quest credit.
 
 ## Native provider limit
 
-With the same pinned SDK, run `python3 scripts/probe_exports.py`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On the tested revision, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
+With the same pinned SDK, run `blood run echo_verify.main -- exports`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On the tested revision, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
 
 This rules out relying on the manifest export alone. The [network service](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/sdk/services_v2.blood#L777-L789) addresses players and servers; it does not identify a native provider to a local consumer. Echo needs a supported way to bind a versioned offer to its owning mod, read a changing value and invalidate the binding on unload or revocation. [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until the separate-mod test succeeds.

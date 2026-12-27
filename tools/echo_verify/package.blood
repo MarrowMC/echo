@@ -1,0 +1,6 @@
+Package {
+    name: "echo_verify"
+    entry: "echo_verify.main"
+    caps: [.Fs, .Env, .Stdio, .Process]
+    deps: [Dep { name: "echo_index", caps: [.Fs, .Env, .Stdio] }]
+}

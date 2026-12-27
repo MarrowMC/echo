@@ -6,10 +6,20 @@ The [field guide](../examples/fieldguide) is one Marrow client of [Echo](../pack
 
 Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned Minecraft and Marrow versions](../README.md#versions-and-upgrades). The example registers **Open field guide** (default **G**) and **Edit HUD layout** (default **H**) in Minecraft’s **Controls → Key Binds**. Use your assigned keys in place of G and H below. No screen opens if both actions fire together or a gameplay action is held. The guide and layout editor share one non-pausing native screen. Escape returns from a nested editor or closes the guide. Navigation keys inside that screen are contextual controls, not additional registered bindings.
 
-- **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language when the book offers more than one. Search checks every word against the public ID, translated title, summary, keywords and captions.
+- **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language when the book offers more than one. From a related list it restores your original search in the new language. Search checks every word against the public ID, translated title, summary, keywords and captions.
 - **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
-- **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. The reader remembers up to 32 transitions including the highlighted result and paused frame. A changed search starts a new history.
+- **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. Back always reaches your original search and highlighted result, even after following links in a loop. The reader keeps that starting point and up to 31 more recent stops, including paused frames. Changing the search starts a new history.
 - **Links:** From an open article or lesson, choose **Links**. One connection opens directly. Several open a list of related pages. Back restores the paused step, including when another publisher supplied the link. The button disappears when no destination is installed. See [how to add links](library.md#link-pages).
+
+## Inspect a build
+
+Open **Harbor signal** and choose **Next**. Step 2 shows a 15-block stand. **Rotate** turns it a quarter turn around the lamp. **Layer** cycles through the occupied heights: nine stone bricks, then four, then the lamp and power source, then the whole build. The count shows how many blocks are drawn out of the selected set. Each color’s count covers only those drawn blocks. **>** advances a large or widely spaced model by one visible page; **+** cycles extra legend entries. Interacting pauses playback. **F6**, then **Recipes**, offers **Direct power** using those same 13 bricks, one lamp and one redstone block.
+
+With [inspection enabled](#block-inspection), aim at the lamp until its card is visible, then open the guide. **Check** appears on a matching model when its origin represents the block you looked at. It compares just the displayed page at that position and angle. **OK** means the block and required properties match. **Missing** means observed empty space, **wrong** means different, and **?** means unavailable or insufficient evidence. These are counts from one click, not a running monitor. Check again after a change. An unknown block is never counted as missing.
+
+If you pinned **Direct power** before it included the stand, the old checklist remains yours. Review and reselect the changed recipe to take the new quantities.
+
+The preview is a colored diagram drawn inside the guide, not a hologram in the world. It does not force chunks to load, edit the world, check off a shopping list or confirm that a machine works. [Author your own build](library.md#publish-a-blueprint).
 
 ## Reader settings
 
@@ -19,7 +29,7 @@ Press **G**, then choose **Settings** or press **F8** in the main library. This 
 - **Result details** cycles the subtitle below each search result: page type, source ID or hidden.
 - **Key hints** toggles the shortcut line below the guide. The shortcuts still work when the line is hidden.
 
-Use **Tab** to search settings. Use Up and Down to select a row, Enter to change it and **F7** to reset it to the default. Filtering does not discard edits. **Apply** or **F8** accepts all changes together. **Cancel**, **Esc** or the close button returns to your previous search without changing anything.
+Use **Tab** to search settings. Use Up and Down to select a row, Enter to change it and **F7** to reset it to the default. Filtering does not discard edits. If you filter and press F8 together, Apply still saves the entire draft. A row change or reset waits for a fresh action on the new list. **Apply** or **F8** accepts all changes together. **Cancel**, **Esc** or the close button returns to your previous search without changing anything.
 
 **Guide only** lasts until the guide closes. **Local world** (`--world-save`) keeps settings for the current world and profile separately from projects and HUD layout. A rejected save keeps the draft open. If the save is temporarily unavailable, you can keep reading or cancel the pending settings request. Echo retries with bounded delays and opens an editable draft only after a definitive read. A damaged document stays untouched. Switching world or profile discards a pending draft. These three settings apply without restarting Minecraft.
 
@@ -42,7 +52,7 @@ Press **H** alone in the world, or choose **HUD** in the guide’s library when 
 A pack can enable a small read-only card like [Waila](https://www.curseforge.com/minecraft/mc-mods/waila). Aim at a block to see its name and registry ID, such as `minecraft:redstone_lamp`. A pack can add a live reading or a tip. Point at stone instead and the lamp’s lines disappear. Look into the sky, at an entity or into an unavailable section and there is no card. The title is derived from the registry path, not a translation or verified publisher name.
 
 - **Player:** In the HUD editor, select **Block info** to hide, move, scale or reset it. The card never captures input. When the displayed block has related pages, the guide offers an **About** link for that exact subject. One page opens directly; several offer a choice. Nothing opens automatically.
-- **Pack maker:** Add `--inspect` to the [guide build](../README.md#try-the-field-guide). The example [book settings](../examples/fieldguide/assets/fieldguide/book.json) choose the initial widget and `max_details` (zero for identity only). Player overrides take precedence. The display only draws whole detail lines that fit. No new shortcut is installed.
+- **Pack maker:** Add `--inspect` to the [guide build](../README.md#try-the-field-guide). The example [book settings](../examples/fieldguide/assets/fieldguide/book.json) choose the initial widget and `max_details` (zero for identity only). Player overrides take precedence. If another widget takes part of the space, the card keeps the block identity and as many whole detail lines as fit, in order. If even the identity cannot fit, the card and its About link disappear. No new shortcut is installed.
 - **Mod developer:** [Publish a note or a state property](library.md#add-block-information), or use your own linked Blood provider. No Waila jar, recipe browser or world modification is involved.
 
 For a native pack outside the verifier, select [the inspection entry](../examples/fieldguide/inspection_entry.blood) instead of the session entry in [the package](../examples/fieldguide/package.blood) and add `.WorldRead` to the client manifest. For both abilities, select [the saved inspection entry](../examples/fieldguide/inspect_saved_entry.blood) and also grant `.Save`. Exactly one HUD entry should be loaded. A data file cannot grant permissions.
@@ -50,16 +60,16 @@ For a native pack outside the verifier, select [the inspection entry](../example
 With the [live prerequisites](#live-prerequisites), this command uses a disposable world:
 
 ```sh
-python3 scripts/verify_guide.py --inspect --extended --world-save --out dist/live-inspection
+blood run echo_verify.main -- guide --inspect --extended --world-save --out dist/live-inspection
 ```
 
 The driver, not the mod, places the lamp, changes its power source and replaces it with stone. It checks the lamp’s observed `lit` property, the extra author’s tip, the guide link, hiding, placement, target loss and the saved scale after a restart. The same scenario turns a log sideways and opens its page and project from one [card](../examples/starter/woodshop/logs.json). This does not establish server-side power, inventory contents or quest credit.
 
 ## Local projects
 
-Every build includes the same project editor. **The default keeps projects only until you close the guide.** To keep them across launches in a local world, use `python3 scripts/verify_guide.py --world-save --extended --prepare --out dist/guide-planner`. The old `--planner` flag is an alias for `--world-save`. Neither flag installs another mod.
+Every build includes the same project editor. **The default keeps projects only until you close the guide.** To keep them across launches in a local world, use `blood run echo_verify.main -- guide --world-save --extended --prepare --out dist/guide-planner`. The old `--planner` flag is an alias for `--world-save`. Neither flag installs another mod.
 
-1. Open **Quest hint**, step forward to **power** and press **F6**. Enter a note, then add a personal material with **+ Add**.
+1. Open **Quest hint**, step forward to **power** and press **F6**. Use Tab to move from the note to the material name and quantity, then choose **+ Add**. Leave the quantity blank for one, or enter 1–4,294,967,295 (at most ten digits). An oversized number is rejected, not saved as a smaller number.
 2. Choose **Recipes** or press **F7**. Use Left and Right to compare **Direct power** and **Lever switch**. With [Keeper](../tests/addons/keeper/notes.json) installed you can also choose **Wire run**. Check the source ID and ingredients before selecting **Use recipe** or pressing Enter. F6 cancels the preview. Browsing does not save or replace anything.
 3. Mark individual rows. Recipe ingredients come first, then your personal rows. The count shows ready rows, not inventory items. Switching recipes resets only the ingredient marks. **Remove recipe** returns to your personal list. Choose **Save** or press **F8** to accept the draft, including any pending material. **Discard** leaves the previous project intact.
 4. From a result list, press **F6** for saved projects. Use the header arrows to switch pins. **F9** opens the saved page at its named step, paused. **Unpin** requires confirmation and removes the whole project.
@@ -72,7 +82,7 @@ Every exact page contract has one pin. Re-pinning a different frame on the same 
 
 Only [`load_blob` returning `-1`](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/sdk/services_v2.blood#L3955-L3962) means the save is absent. Marrow can return `-2` before world data is ready. The passive HUD retries a temporarily unavailable layout or visible Materials notebook independently. The delay starts at 1 ms and doubles up to one second. Wall-clock changes do not affect the wait. Opening the HUD editor bypasses a layout delay. Changing world or profile starts fresh. A malformed document stays untouched until an explicit retry or scope change. The [simulator test](../examples/fieldguide/client_tests.blood) injects the early failure; a normal live restart does not prove that timing.
 
-The `fieldguide.profile` setting separates local notebooks (default `local`). It is not authentication. A profile or world change retires the editor. Session data stays with the original owner until close. Anyone with the save can read the notes. Loading malformed or unsupported data never writes a replacement. No cloud sync, recipe solving or quest credit.
+The `fieldguide.profile` setting separates local notebooks (default `local`). It is not authentication. A profile or world change cancels even an editor that has not appeared yet. Each draft has its own undo history. Session data stays with the original owner until close. Anyone with the save can read the notes. Loading malformed or unsupported data never writes a replacement. No cloud sync, recipe solving or quest credit.
 
 ## Add a recipe
 
@@ -134,7 +144,7 @@ For the workshop example, expect `Tip: Use the side face` and `Roof beams`. For 
 **4. Build just your pack.** Set up the [stable SDK](../README.md#versions-and-upgrades) and choose a new output folder outside your content:
 
 ```sh
-python3 scripts/verify_guide.py --content my-pack/workshop/logs.json --pack-only --inspect --out dist/my-guide
+blood run echo_verify.main -- guide --content my-pack/workshop/logs.json --pack-only --inspect --out dist/my-guide
 ```
 
 Use the file path to leave unfinished neighbors out. For the whole pack, use `--content my-pack`, the folder **above** the publisher folders. The card keeps the same ID either way. Neither build adds the sample lamp, links or artwork.
@@ -167,7 +177,7 @@ blood run echo_index.main -- examples/subjects.json "$out/content" \
   "$out/catalog.json" --guide "$out/lessons.json"
 ```
 
-The importer validates all four pages against the catalog before writing either file. The verifier stages the original index bytes, including non-ASCII text. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../scripts/verify_guide.py) does this in a private directory with `--extended`. For your own documents, follow [the custom pack steps](#make-a-block-card). The live scenario assertions target the fixtures, not arbitrary books.
+The importer validates all four pages against the catalog before writing either file. The verifier keeps the validated cards, lesson text and both indexes in memory while checking the client. An edit during that check belongs to the next build. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../tools/echo_verify/stages.blood) does this in a fresh directory with `--extended`. For your own documents, follow [the custom pack steps](#make-a-block-card). The live scenario assertions target the fixtures, not arbitrary books.
 
 The default catalog-only command skips the guide folder. Guide mode only reads directly contained JSON files there. It skips hidden entries, symlinks and deeper directories. Guide asset names are lowercase `publisher:guide/file.json`, at most 256 bytes. Use letters, digits, dots, underscores and hyphens in each name, with no leading dot. Each index lists at most 64 sources. Each source and each index is limited to 64 KiB. Failures such as a duplicate anchor, wrong publisher, missing file or incomplete translation reject the candidate guide. The core catalog does not depend on that candidate.
 
@@ -211,7 +221,7 @@ Use the [pinned stable checkout](../README.md#versions-and-upgrades) for `MARROW
 - A display or `xvfb-run` on headless Linux. The driver uses a disposable world, not the player’s saves.
 
 ```sh
-python3 scripts/verify_guide.py --world-save --extended --out dist/live-planner
+blood run echo_verify.main -- guide --world-save --extended --out dist/live-planner
 ```
 
 ## Loading and controls
@@ -219,7 +229,7 @@ python3 scripts/verify_guide.py --world-save --extended --out dist/live-planner
 - The [Materials check](../examples/fieldguide/client_tests.blood) delays only the notebook after the layout has loaded. The tally appears when storage recovers without opening a screen. The HUD stops reading after recovery and does not poll damaged data.
 - The [settings check](../examples/fieldguide/settings_tests.blood) presses G and F8 before the first world draw. The editor opens with saved preferences after binding. Escape or a change of world or profile cancels the request.
 
-The simulator injects both timing failures, including a temporarily unavailable preference document. A separate combined inspection, Keeper and world-save run passed **476/476** scripted checks on Minecraft 26.4.1 with Marrow 0.3.7, including relaunch. It follows two backlinks from another author and checks that Back returns to step 2 before saving a plan.
+The simulator also covers a disconnect and return to the same world path with no HUD draw in between. On Minecraft 26.4.1 with Marrow 0.3.7, the combined inspection, Keeper and world-save run passed **516/516** checks. It follows links back to step 2, types a quantity of 2, then checks the saved materials and each selected HUD position after relaunch. The session guide passed **387/387** checks, including deleting one character, undoing that edit and confirming that a new draft cannot undo the previous draft’s edits. These are driver actions, not physical keystrokes.
 
 ## Native input check
 
@@ -233,13 +243,14 @@ The [native screen](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a3
 
 ## What the tests establish
 
-The [stable verification commands](../README.md#run-the-minecraft-proof) check the compiled grants for each storage mode, the two native bindings and their six localized entries. The driver checks the UI tree and captures frames. The base and extended session clients passed **326/326** and **275/275** scripted checks respectively on Marrow 0.3.7. The desktop check above exercises a different path than an injected widget click. Earlier 0.3.6 builds also exercised both storage modes.
+The [stable verification commands](../README.md#run-the-minecraft-proof) check the compiled grants for each storage mode, the two native bindings and their six localized entries. The driver checks the UI tree and captures frames. The [recorded runs](#loading-and-controls) predate the final search-focus refinements. Those were checked with the [headless workflow](../README.md#test-a-mod-without-minecraft), including an outside click, a refocus before the next tick and returning from another screen. Driver input, simulator input and the OS-level check above exercise different paths.
 
+- **Blueprint run (local):** the inspection-enabled client passed 599/599 scripted checks in Minecraft 26.4.1 on Marrow 0.3.7. Against a deliberately different platform the guide reported 1 match, 5 missing and 9 wrong. After two quarter-turns **and selecting the top layer**, both visible blocks matched. The driver set up the test world. The guide issued no placement commands. These two samples cover different sets of cells, not a repair of the stand.
 - The 0.3.7 single-card pack contains the authored file, two indexes and two language files, no example atlas or shortcut list. Before the addition of native key labels, a separate build with only [one card](../examples/starter/woodshop/logs.json) and two generated indexes showed both grain directions. The player could open **About: Oak Log**, pin the article, add 12 logs and return to the same page. With no recipe provider, F7 left the notebook open. Rebuilding from the whole starter folder produced the same pack and both lockfiles byte for byte on this host.
-- The [settings scenario](../scripts/verify_guide.py) changes a filtered result from **Article** to its source ID, cancels a reset and checks that the guide kept the original search. Closing the default guide dropped the change. The world-save run with Keeper and inspection restored it in a second process, then reset it. [Simulator tests](../examples/fieldguide/settings_tests.blood) cover rejected writes, damaged saves and a profile switch.
-- The [default guide run](../scripts/verify_guide.py) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
+- The [settings scenario](../tools/echo_verify/guide.blood) changes a filtered result from **Article** to its source ID, cancels a reset and checks that the guide kept the original search. Closing the default guide dropped the change. The world-save run with Keeper and inspection restored it in a second process, then reset it. [Simulator tests](../examples/fieldguide/settings_tests.blood) cover rejected writes, damaged saves and a profile switch.
+- The [default guide run](../tools/echo_verify/guide.blood) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
 - Both world-save runs restored the passive overlay before any shortcut in a second game process. The saved tally was **2 / 3 ready** with the base catalog and **2 / 4 ready** with Keeper. Each run checked the selected recipe, marks, manual row, note and paused step. Discarding a recipe removal kept the saved choice. Confirming **Unpin** changed the overlay to **0 / 0 ready**. This tests a clean restart, not crash durability.
 - A separate three-launch test on the [earlier development host](https://github.com/MarrowMC/marrow/commit/7a1e8ba35bc98f80e6fbe950fff0c9be04d7d865) used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
 - The [SDK tests](../examples/fieldguide/input_tests.blood) exercise simultaneous text and Enter, replacement screens, held actions, cancellation and narrow windows. A hidden client with no live screen or profile retains no shared state.
 - **Language limit:** the Key Binds rows have English and Spanish labels. Most guide controls remain English. Page content uses the selected edition. The 0.3.7 capture still rendered the accented letter in `Lámpara` as `?` despite a correct Spanish UI tree. A passing node assertion alone does not prove a font renders every character.
-- Quick links are authored references. Only the opt-in inspection adapter reads the actual crosshair. The lesson draws authored 2D states, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).
+- Quick links are authored references. Only the opt-in inspection adapter reads the actual crosshair. The lesson draws authored diagrams and interactive blueprint layers, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).

@@ -1,0 +1,190 @@
+namespace echo_verify
+
+@derive(Eq, Copy)
+priv enum PathKind { Missing, File, Directory, Link, Other }
+
+priv fn validate_path(path: str) -> Result<(), str> {
+    if path == "" || path.contains("\0") { return .Err("Expected a nonempty path without NUL") }
+    .Ok(())
+}
+
+priv fn validate_file_name(path: str) -> Result<(), str> {
+    let flavor = std.path.host_flavor()
+    if std.path.file_name_view_in(flavor, path) is .None || path != std.path.trim_dir_in(flavor, path) {
+        return .Err("Expected a file name: $path")
+    }
+    .Ok(())
+}
+
+priv fn absolute(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    validate_path(path)?
+    let .Ok(resolved) = try std.sys.Fs.resolve(path) else { return .Err("Cannot resolve $path") }
+    .Ok(resolved)
+}
+
+priv fn entry_kind(path: str) -> Result<PathKind, str> needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(stat) => .Ok(match stat.kind {
+            .File => .File,
+            .Dir => .Directory,
+            .Symlink => .Link,
+            .Other => .Other,
+        }),
+        .Err(problem) => {
+            if problem.kind is .NotFound { return .Ok(.Missing) }
+            .Err("Cannot inspect $path")
+        },
+    }
+}
+
+// Inspect every prefix before traversing it. In particular, don't normalize away
+// a link followed by '..', or pass a trailing separator to lstat on a link.
+priv fn check_parents(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    validate_path(path)?
+    let flavor = std.path.host_flavor()
+    let .Ok(parent) = try std.path.parent_in(flavor, path) else { return .Ok(()) }
+    let walk = std.path.resolve_start_in(flavor, "", parent)
+    while std.path.resolve_next(mut walk) is .Some(prefix) {
+        match entry_kind(prefix)? {
+            .Directory | .Missing => (),
+            .Link => return .Err("Cannot traverse linked directory: $prefix"),
+            _ => return .Err("Expected a directory: $prefix"),
+        }
+    }
+    .Ok(())
+}
+
+priv fn kind(path: str) -> Result<PathKind, str> needs { std.sys.Fs } {
+    check_parents(path)?
+    entry_kind(std.path.trim_dir_in(std.path.host_flavor(), path))
+}
+
+priv fn read_bytes(path: str) -> Result<std.bytes.Bytes, str> needs { std.sys.Fs } {
+    validate_file_name(path)?
+    check_parents(path)?
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, std.sys.MAX_FILE_LEN) else {
+        return .Err("Cannot read regular file: $path")
+    }
+    .Ok(move bytes)
+}
+
+priv fn read_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = read_bytes(path)?
+    let .Ok(text) = try std.bytes.Bytes.into_str(move bytes) else { return .Err("Not UTF-8: $path") }
+    .Ok(text)
+}
+
+priv fn mkdirs(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    match kind(path)? {
+        .Directory => return .Ok(()),
+        .Missing => (),
+        _ => return .Err("Expected a directory: $path"),
+    }
+    if (try std.sys.Fs.make_dir_all(path)) is .Err(_) { return .Err("Cannot create directory: $path") }
+    .Ok(())
+}
+
+priv fn make_parents(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    validate_path(path)?
+    let flavor = std.path.host_flavor()
+    if std.path.file_name_view_in(flavor, path) is .None { return .Err("Expected a new name: $path") }
+    if (try std.path.parent_in(flavor, path)) is .Ok(parent) && parent != "" { mkdirs(parent)? }
+    .Ok(())
+}
+
+priv fn fresh_dir(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    make_parents(path)?
+    if (try std.sys.Fs.create_dir(path)) is .Err(_) { return .Err("Expected a fresh directory: $path") }
+    .Ok(())
+}
+
+// Publish a completed sibling without replacing anything, even a dangling link.
+// A failed write or close must never expose a partial file at the final name.
+priv fn publish_new(path: str, data: [u8]) -> Result<(), str> needs { std.sys.Fs } {
+    let .Ok(file) = try std.sys.AtomicFile.create(path, 0o644) else { return .Err("Cannot stage file: $path") }
+    let (temp, fd) = std.sys.AtomicFile.into_parts(move file)
+    let wrote = try std.sys.Fs.write_all(fd, data)
+    let closed = try std.sys.Fs.close(move fd)
+    let published = wrote.is_ok() && closed.is_ok() && (try std.sys.Fs.link_os(temp, std.path.OsPath.from_str(path))).is_ok()
+    if (try std.sys.Fs.remove_os(temp)) is .Err(_) { return .Err("Cannot clean up staging file for $path") }
+    if !published { return .Err("Cannot create new file: $path") }
+    .Ok(())
+}
+
+priv fn write_new(path: str, data: str) -> Result<(), str> needs { std.sys.Fs } {
+    validate_file_name(path)?
+    check_parents(path)?
+    publish_new(path, data)
+}
+
+priv fn write_text(path: str, data: str) -> Result<(), str> needs { std.sys.Fs } {
+    validate_file_name(path)?
+    match kind(path)? {
+        .Missing | .File => (),
+        _ => return .Err("Expected a regular file: $path"),
+    }
+    if (try std.sys.Fs.write_atomic(path, data)) is .Err(_) { return .Err("Cannot write $path") }
+    .Ok(())
+}
+
+priv fn copy_new(source: str, target: str) -> Result<(), str> needs { std.sys.Fs } {
+    validate_file_name(target)?
+    let bytes = read_bytes(source)?
+    make_parents(target)?
+    publish_new(target, bytes.view_of())
+}
+
+priv fn inside_tree(path: str, root: str) -> bool {
+    let flavor = std.path.host_flavor()
+    std.path.is_under_in(flavor, path, root) || std.path.relative_in(flavor, root, path) == "."
+}
+
+priv fn copy_children(source: str, target: str, include_assets: bool) -> Result<(), str> needs { std.sys.Fs } {
+    let .Ok(children) = try std.sys.Fs.list_lossless(source) else { return .Err("Cannot list $source") }
+    if !children.invalid.is_empty() { return .Err("Invalid filename under $source") }
+    for child in children.entries {
+        let name = child.name
+        if name.starts_with(".") || (!include_assets && name == "assets") { continue }
+        let src = std.path.join(source, name)
+        let dst = std.path.join(target, name)
+        match entry_kind(src)? {
+            .Directory => {
+                fresh_dir(dst)?
+                copy_children(src, dst, include_assets)?
+            },
+            .Link => (),
+            _ => {
+                if name.ends_with(".blood") || name.ends_with(".json") { copy_new(src, dst)? }
+            },
+        }
+    }
+    .Ok(())
+}
+
+priv fn copy_sources(source: str, target: str, include_assets: bool = true) -> Result<(), str> needs { std.sys.Fs } {
+    if kind(source)? != .Directory { return .Err("Expected an unlinked source directory: $source") }
+    if inside_tree(absolute(target)?, absolute(source)?) { return .Err("Cannot stage $target inside its source $source") }
+    fresh_dir(target)?
+    if copy_children(source, target, include_assets) is .Err(problem) {
+        if (try std.sys.Fs.remove_tree(target)) is .Err(_) { return .Err("$problem; cannot clean up $target") }
+        return .Err(problem)
+    }
+    .Ok(())
+}
+
+priv fn checked_content(source: str, work: str) -> Result<str, str> needs { std.sys.Fs } {
+    let source_kind = kind(source)?
+    let resolved = absolute(source)?
+    let flavor = std.path.host_flavor()
+    let boundary = if source_kind is .Directory {
+        resolved.clone()
+    } else if source_kind is .File && (try std.path.extension_in(flavor, source)) is .Ok("json") {
+        validate_file_name(source)?
+        let .Ok(parent) = try std.path.parent_in(flavor, resolved) else { return .Err("Expected a publisher: $source") }
+        parent
+    } else {
+        return .Err("Expected a content folder or publisher/card.json: $source")
+    }
+    if inside_tree(absolute(work)?, boundary) { return .Err("Choose an output directory outside your content") }
+    .Ok(resolved)
+}

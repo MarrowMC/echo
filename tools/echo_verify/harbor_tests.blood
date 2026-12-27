@@ -1,0 +1,213 @@
+namespace echo_verify
+
+@derive(std.Json)
+priv struct HarborRun {
+    mc_versions: Vec<str>
+    assertions: Vec<std.json.Value>
+    steps: Vec<std.json.Value>
+    relaunch: Option<Map<str, bool>>
+    reload_steps: Option<Vec<std.json.Value>>
+}
+
+priv fn harbor_field(step: std.json.Value, key: str) -> str {
+    if step.get_view(key) is .Some(value) && value.as_str() is .Some(text) { return move text }
+    ""
+}
+
+test "pack summaries match each consumer and content variant" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        for (name, expected) in [
+            ("baseline", "6 paths    0 issues"), ("reordered", "6 paths    0 issues"),
+            ("missing", "5 paths    1 issue"), ("restored", "6 paths    0 issues"),
+            ("extended", "7 paths    0 issues"), ("mismatch", "6 paths    1 issue"),
+            ("reload", "6 paths    0 issues"), ("wayfinder", ""), ("settings", ""),
+        ] {
+            let .Ok(result) = pack_scenario(raw, name, "test") else { assert false; return }
+            let run = std.json.decode<HarborRun>(result.json)?
+            assert run.mc_versions.len() == 1 && run.mc_versions[0] == "test"
+            let summaries = Vec.new<str>()
+            for check in run.assertions {
+                let label = harbor_field(check, "label")
+                if label.starts_with("Echo  /") { summaries.push(move label) }
+            }
+            if expected.is_empty() { assert summaries.is_empty() }
+            else { assert summaries.len() == 1 && summaries[0] == "Echo  /  Extension explorer    $expected" }
+            if name != "settings" { assert result.replay.is_none() }
+        }
+    }
+}
+
+test "a missing bell removes its path but a mismatched bell keeps an independent path" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        for (name, issue, count) in [("missing", "missing", "6"), ("mismatch", "incompatible", "7")] {
+            let .Ok(out) = pack_scenario(raw, name, "test") else { assert false; return }
+            let run = std.json.decode<HarborRun>(out.json)?
+            let labels = Vec.new<str>()
+            for check in run.assertions { labels.push(harbor_field(check, "label")) }
+            assert labels.contains("access:pulse / $issue bells:ready")
+            assert labels.contains("minecraft:redstone_lamp  /  $count contributions")
+            let branch = "bells:ready / harbor:signal#test / harbor:signal / minecraft:redstone_lamp"
+            assert labels.contains(branch) == (name == "mismatch")
+            assert !labels.contains("access:pulse / $branch")
+        }
+    }
+}
+
+test "pack headers retain authored metadata without rewriting nested values on either launch" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        let changed = raw.replace("\"echo_harbor\"", "\"custom\",\"mc_versions\":[\"old\"],\"extra\":{\"id\":\"echo_harbor\"}")
+        let edited = changed.replace("superflat", "custom_preset").replace("90000", "95000")
+        for name in ["baseline", "reload", "settings"] {
+            let .Ok(out) = pack_scenario(edited, name, "pinned") else { assert false; return }
+            let documents: Vec<str> = [out.json]
+            if out.replay is .Some(json) { documents.push(json.clone()) }
+            for document in documents {
+                let root = std.json.Cursor.new(document)
+                assert root.field("timeout_ms")?.as_u64()? == 95000
+                assert root.field("world")?.field("preset")?.as_str()? == "custom_preset"
+                assert root.field("extra")?.field("id")?.as_str()? == "echo_harbor"
+                let id = if name == "settings" { "echo_settings" } else { "custom" }
+                assert root.field("id")?.as_str()? == id
+                assert root.field("mc_versions")?.index(0)?.as_str()? == "pinned"
+            }
+        }
+        assert pack_scenario("$raw{}", "baseline", "test") is .Err(_)
+        assert pack_scenario(raw.replace("\"echo_harbor\"", "\"a\",\"id\":\"b\""), "baseline", "test") is .Err(_)
+    }
+}
+
+test "authored relaunch survives ordinary runs but settings replaces it before splitting launches" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        let alternate = "[{\"type\":\"wait\",\"frames\":37}]"
+        let edited = raw.replace("\"timeout_ms\": 90000,", "\"timeout_ms\": 90000,\"relaunch\":{\"reuse_game_dir\":false},\"reload_steps\":$alternate,")
+        for name in ["baseline", "settings"] {
+            let .Ok(out) = pack_scenario(edited, name, "test") else { assert false; return }
+            let .Some(json) = out.replay else { assert false; return }
+            for document in [out.json.clone(), json.clone()] {
+                let root = std.json.Cursor.new(document)
+                let keys = Set.new<str>()
+                while root.next_field()? is .Some(field) {
+                    let key = field.key_str()?
+                    assert !keys.contains(key)
+                    keys.insert(move key)
+                }
+            }
+            let run = std.json.decode<HarborRun>(out.json)?
+            let .Some(launch) = run.relaunch else { assert false; return }
+            assert launch.len() == 1 && launch.lookup("reuse_game_dir") is .Some(reuse) && reuse == (name == "settings")
+            let .Some(reload) = run.reload_steps else { assert false; return }
+            if name == "settings" {
+                let .Ok(original) = pack_scenario(raw, name, "test") else { assert false; return }
+                assert out.json == original.json && out.replay == original.replay
+            } else { assert std.json.encode(reload) == alternate }
+            let replay = std.json.decode<HarborRun>(json)?
+            assert replay.steps == reload && replay.assertions == run.assertions
+            assert replay.relaunch.is_none() && replay.reload_steps.is_none()
+        }
+    }
+}
+
+test "pack variants keep authored setup and reject missing or ambiguous labels" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        let edited = raw.replace("references.png", "custom.png").replace("harbor:direct", "港:custom")
+        for name in ["baseline", "extended", "reload", "missing", "mismatch"] {
+            let .Ok(out) = pack_scenario(edited, name, "test") else { assert false; return }
+            assert out.json.contains("custom.png") && !out.json.contains("references.png")
+            assert out.json.contains("港:custom") && !out.json.contains("harbor:direct")
+        }
+        let missing = raw.replace("voyage:channel  /", "other:channel  /")
+        let ambiguous = raw.replace("music:depart", "voyage:depart")
+        for name in ["extended", "reload", "settings"] {
+            assert pack_scenario(missing, name, "test") is .Err(reason) && reason.contains("voyage:")
+            assert pack_scenario(ambiguous, name, "test") is .Err(reason) && reason.contains("voyage:")
+        }
+        assert pack_scenario(raw, "unknown", "test") is .Err(_)
+        assert pack_scenario("[", "baseline", "test") is .Err(_)
+    }
+}
+
+test "wayfinder rejects a bad marker and checks absence in a fresh tree before restoring" {
+    let .Ok(out) = pack_scenario("", "wayfinder", "test") else { assert false; return }
+    let steps = std.json.decode<HarborRun>(out.json)?.steps
+    let events = Vec.new<str>()
+    let hidden = false
+    for step in steps {
+        let kind = harbor_field(step, "type")
+        let label = harbor_field(step, "label")
+        if kind == "config" && harbor_field(step, "key") == "wayfinder.placement" {
+            let value = harbor_field(step, "value")
+            hidden = value == "hidden"
+            events.push(move value)
+        } else if kind == "config" && harbor_field(step, "key") == "wayfinder.marker" {
+            events.push(harbor_field(step, "value"))
+        } else if label == "Radius must be 1-128" || label == "Previous marker kept" {
+            events.push(label.clone())
+        } else if hidden && kind == "tree" { events.push("tree") }
+        else if kind == "tree_absent" { events.push(harbor_field(step, "id_prefix")) }
+    }
+    assert std.text.join(events, "|") == "right|above_bar|ferries:closed|Radius must be 1-128|Previous marker kept|ferries:west|hidden|tree|mod:wayfinder/|left"
+}
+
+test "reload observes every catalog, keeps tides through failures and restores the first tree" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        let .Ok(out) = pack_scenario(raw, "reload", "test") else { assert false; return }
+        let run = std.json.decode<HarborRun>(out.json)?
+        let transitions = Vec.new<str>()
+        for step in run.steps {
+            let label = harbor_field(step, "label")
+            if harbor_field(step, "type") == "config" {
+                assert harbor_field(step, "key") == "inspector.catalog"
+                transitions.push(harbor_field(step, "value"))
+            } else if label.starts_with("Active catalog:") || label.starts_with("Kept tides") {
+                transitions.push(label.clone())
+            } else if label.starts_with("tides:call /") { transitions.push("expanded") }
+            else if label == "access:pulse / missing bells:ready" { transitions.push("quiet tree") }
+        }
+        let expected: Vec<str> = [
+            "Active catalog: catalog", "tides", "Active catalog: tides", "expanded",
+            "broken", "Kept tides / malformed inspector:invalid.json", "expanded",
+            "absent", "Kept tides / cannot read inspector:absent.json", "expanded",
+            "incomplete", "Kept tides / missing voyage:channel", "expanded",
+            "quiet", "Active catalog: quiet", "quiet tree", "catalog", "Active catalog: catalog",
+        ]
+        assert transitions == expected
+        let original = std.json.Value.parse(raw)?
+        assert original.get_view("assertions") is .Some(expected_checks) && expected_checks.encode() == std.json.encode(run.assertions)
+    }
+}
+
+test "settings rejects invalid edits and requires the saved catalog on a second launch without edits" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/harbor.json")?
+        let .Ok(out) = pack_scenario(raw, "settings", "test") else { assert false; return }
+        let run = std.json.decode<HarborRun>(out.json)?
+        assert run.relaunch is .Some(launch) && launch.lookup("reuse_game_dir") is .Some(true)
+        let edits = Vec.new<str>()
+        for step in run.steps {
+            if harbor_field(step, "key") == "inspector.edit" {
+                let request = std.json.Value.parse(harbor_field(step, "value"))?
+                edits.push(harbor_field(request, "row_height"))
+                edits.push(harbor_field(request, "startup"))
+            }
+            let label = harbor_field(step, "label")
+            if label.starts_with("Not applied:") { edits.push("rejected") }
+        }
+        assert std.text.join(edits, "|") == "17|absent|rejected|99|tides|rejected|17|tides"
+        let .Some(reload) = run.reload_steps else { assert false; return }
+        let .Some(json) = out.replay else { assert false; return }
+        let replay = std.json.decode<HarborRun>(json)?
+        assert replay.steps == reload && replay.relaunch.is_none() && replay.reload_steps.is_none()
+        let tides = false
+        for step in reload {
+            assert harbor_field(step, "type") != "config"
+            if harbor_field(step, "label") == "tides:call / voyage:channel#jetty / voyage:channel" { tides = true }
+        }
+        assert tides
+    }
+}

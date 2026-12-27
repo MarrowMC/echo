@@ -1,0 +1,155 @@
+namespace echo_verify
+
+// Match the reader's signed block coordinates. Widen before platform arithmetic.
+@derive(Copy, std.Json)
+priv struct StationTarget { dimension: i32, x: i32, y: i32, z: i32 }
+
+priv struct StationPlan { lamp: str, steps: Vec<str>, markers: Vec<str> }
+
+priv fn station_command(text: str) -> str {
+    let command = std.json.encode("/$text")
+    "{\"type\":\"cmd\",\"text\":$command}"
+}
+
+priv fn settle(frames: u64) -> str {
+    "{\"type\":\"wait\",\"frames\":$frames,\"timeout_ms\":45000}"
+}
+
+// Vanilla evaluates the same predicate on both sides of the callback. The SDK
+// only gets a fresh request number, never the state we expect it to report.
+priv fn station_probe(mut plan: StationPlan, name: str, condition: str, reading: str) {
+    let serial = plan.markers.len() / 2 + 1
+    let before = "ECHO_CONTROL_${name}_BEGIN"
+    let after = "ECHO_CONTROL_${name}_END"
+    plan.steps.push(settle(45))
+    plan.steps.push(station_command("execute $condition run say $before"))
+    plan.steps.push(settle(12))
+    plan.steps.push(config_step("station.request", "$serial"))
+    plan.steps.push(settle(24))
+    plan.steps.push("{\"type\":\"tree\"}")
+    plan.steps.push(text_node("Station: Overworld / ${plan.lamp}"))
+    plan.steps.push(text_node("Request $serial / SDK: $reading", "mod:station/sample"))
+    plan.steps.push(text_node("", "mod:station/raw"))
+    plan.steps.push(text_node("Signal unsupported: zero may mean no reading"))
+    plan.steps.push(shot(std.text.ascii_lower_str(name)))
+    plan.steps.push(station_command("execute $condition run say $after"))
+    plan.steps.push(settle(12))
+    plan.markers.push(move before)
+    plan.markers.push(move after)
+}
+
+priv fn station_scenario(target_json: str, mc: str) -> Result<(Scenario, Vec<str>), str> {
+    if target_json.len() > 512 { return .Err("Station target exceeds the reader's 512-byte limit") }
+    let .Ok(site) = try std.json.decode<StationTarget>(target_json) else {
+        return .Err("The server control requires an integer Overworld position")
+    }
+    if site.dimension != 0 { return .Err("The server control requires an integer Overworld position") }
+    let x = site.x.to_i64()
+    let y = site.y.to_i64()
+    let z = site.z.to_i64()
+    let local_x = (x % 16 + 16) % 16
+    let local_z = (z % 16 + 16) % 16
+    if local_x < 4 || local_x > 11 || local_z < 6 || local_z > 11 {
+        return .Err("Keep the station and viewing platform inside one chunk")
+    }
+    let lamp = "$x $y $z"
+    let neighbor = "${x + 1} $y $z"
+    let chunk = "$x $z"
+    let absent = "unless loaded $lamp"
+    let powered = "if loaded $lamp if block $lamp minecraft:redstone_lamp[lit=true] if block $neighbor minecraft:redstone_block"
+    let dark = "if loaded $lamp if block $lamp minecraft:redstone_lamp[lit=false] if block $neighbor minecraft:air"
+    let plan = StationPlan { lamp: lamp.clone(), steps: world_ready(), markers: [] }
+    station_probe(mut plan, "AWAY", absent, "unavailable")
+    plan.steps.push(station_command("forceload add $chunk"))
+    plan.steps.push(settle(100))
+    plan.steps.push(station_command("setblock $lamp minecraft:redstone_lamp"))
+    station_probe(mut plan, "DARK", dark, "zero")
+    plan.steps.push(station_command("setblock $neighbor minecraft:redstone_block"))
+    station_probe(mut plan, "POWERED", powered, "positive")
+    plan.steps.push(station_command("forceload remove $chunk"))
+    plan.steps.push(station_command("tick sprint 1200t"))
+    plan.steps.push(settle(100))
+    station_probe(mut plan, "GONE", absent, "unavailable")
+    plan.steps.push(station_command("forceload add $chunk"))
+    plan.steps.push(settle(100))
+    station_probe(mut plan, "RETURN", powered, "positive")
+
+    // Repeat in view of the player, not just in a remote forced chunk.
+    plan.steps.push(station_command("fill ${x - 4} ${y - 2} ${z - 6} ${x + 4} ${y - 2} ${z + 4} minecraft:smooth_stone"))
+    plan.steps.push(station_command("fill $x ${y - 1} $z ${x + 1} ${y - 1} $z minecraft:stone_bricks"))
+    let view_x = std.text.fmt_f64_fixed(x.to_f64() + 0.5, 1)
+    let view_z = std.text.fmt_f64_fixed(z.to_f64() - 3.5, 1)
+    plan.steps.push(station_command("tp @p $view_x ${y - 1} $view_z 0 0"))
+    plan.steps.push(settle(130))
+    let nearby = "if entity @a[x=$x,y=${y - 1},z=${z - 4},dx=0,dy=1,dz=0]"
+    station_probe(mut plan, "NEAR", "$powered $nearby", "positive")
+    plan.steps.push(station_command("setblock $neighbor minecraft:air"))
+    station_probe(mut plan, "OFF", "$dark $nearby", "zero")
+    plan.steps.push(text_node("", "mod:station/clock"))
+    .Ok((scenario("echo_station", mc, "echo_station", plan.steps, health()), move plan.markers))
+}
+
+// Match a complete announcement, never a chat message quoting one. Retain
+// unexpected but well-formed controls too: an extra control invalidates the run.
+priv fn server_marker(line: str) -> Option<str> {
+    let stamp = "[00:00:00]"
+    if line.len() < stamp.len() { return .None }
+    for i in 0..stamp.len() {
+        let byte = line.byte(i)
+        if stamp.byte(i) == 48 {
+            if byte < 48 || byte > 57 { return .None }
+        } else if byte != stamp.byte(i) { return .None }
+    }
+    let rest: str = line[stamp.len()..line.len()]
+    let .Ok(message) = try rest.strip_prefix(" [Server thread/INFO]: ") else { return .None }
+    let body = (try message.strip_prefix("[Not Secure] ")).unwrap_or(message)
+    let .Ok(marker) = try body.strip_prefix("[Server] ") else { return .None }
+    let .Ok(suffix) = try marker.strip_prefix("ECHO_CONTROL_") else { return .None }
+    if suffix.is_empty() { return .None }
+    for i in 0..suffix.len() {
+        let byte = suffix.byte(i)
+        if byte != 95 && (byte < 65 || byte > 90) { return .None }
+    }
+    .Some(move marker)
+}
+
+priv fn station_log(game_root: str) -> Option<str> needs { std.sys.Fs } {
+    let base = std.path.join(game_root, "opencode")
+    if !(kind(base) is .Ok(.Directory)) { return .None }
+    let .Ok(runs) = try std.sys.Fs.list(base) else { return .None }
+    let found: Option<str> = .None
+    for run in runs {
+        if !run.name.starts_with("marrow-e2e-") || run.kind != .Dir { continue }
+        let path = std.path.join(std.path.join(base, run.name), "stdout.log")
+        if kind(path) is .Ok(.Missing) { continue }
+        if found is .Some(_) { return .None }
+        found = .Some(move path)
+    }
+    move found
+}
+
+priv fn station_evidence(game_root: str, work: str, expected: Vec<str>, driver: Result<(), str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(path) = station_log(game_root) else {
+        if driver is .Err(reason) { return .Err(reason.clone()) }
+        return .Err("Expected exactly one vanilla server log")
+    }
+    let bytes = read_bytes(path)?
+    let log = std.bytes.Bytes.into_str_lossy(move bytes)
+    let actual: Vec<str> = []
+    let saved = ""
+    for line in std.text.lines(std.text.replace(log, "\r", "\n")) {
+        if server_marker(line) is .Some(marker) {
+            saved.push("$marker\n")
+            actual.push(move marker)
+        }
+    }
+    write_text(std.path.join(work, "vanilla-checks.txt"), saved)?
+    if actual != expected {
+        let message = "Vanilla did not confirm the full sequence: ${std.json.encode(actual)}, expected ${std.json.encode(expected)}"
+        if driver is .Err(reason) { return .Err("$message (driver: $reason)") }
+        return .Err(move message)
+    }
+    let notice = "Confirmed ${actual.len()} vanilla controls. Quest credit remains disabled.\n"
+    let .Ok(()) = try std.sys.Stdio.write_out(notice) else { return .Err("Cannot report vanilla controls") }
+    driver.clone()
+}

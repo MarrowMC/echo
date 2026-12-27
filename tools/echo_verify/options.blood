@@ -1,0 +1,101 @@
+namespace echo_verify
+
+priv const USAGE: str = """
+Usage: blood run echo_verify.main -- COMMAND [options]
+  audit                                          release, manifests and documentation; no SDK
+  atlas --out DIR                                source tree and compiler dependency graph; no game
+  check [--client fieldguide|inspector|station|wayfinder]   headless tests and lint
+  guide --out DIR [--inspect] [--extended] [--world-save] [--content PATH]
+  pack [--out DIR] [--case NAME | --include-wayfinder]
+  station --out DIR                              vanilla controls and SDK readings
+  versions PACK [--world DIR]                    read-only instance check
+  exports                                        compare native provider builds
+
+Guide, pack and station launch the game unless --pack-only or --prepare is set.
+All except audit use MARROW_SDK. Options: --track latest|lts, --channel stable|nightly,
+--incremental (reuse compiler data for non-live checks). Run from the Echo root.
+"""
+
+priv fn parse_options(args: Vec<str>, env_channel: Option<str>) -> Result<Options, str> {
+    if args.is_empty() { return .Err(USAGE) }
+    let command = args[0]
+    let builds = command == "guide" || command == "pack" || command == "station"
+    if command == "audit" {
+        if args.len() != 1 { return .Err("audit takes no options") }
+        return .Ok(Options { command: "audit" })
+    }
+    let writes_folder = builds || command == "atlas"
+    if !writes_folder && command != "check" && command != "versions" && command != "exports" {
+        return .Err("Unknown command: $command\n$USAGE")
+    }
+    let opts = Options {
+        command: command.clone(), channel: env_channel.clone() ?? "stable",
+        mode: if builds { Mode.Live } else { Mode.Check }
+    }
+    let seen = Set.new<str>()
+    let i = 1u64
+    while i < args.len() {
+        let word = args[i]
+        i += 1
+        if command == "versions" && !word.starts_with("-") && opts.pack.is_none() && !word.is_empty() {
+            opts.pack = .Some(word.clone())
+            continue
+        }
+        let eq = (try word.find("=")).ok() ?? word.len()
+        let flag = if word == "--planner" { "--world-save" } else { word[0..eq] }
+        if !seen.insert(flag.clone()) { return .Err("Repeated option: $flag") }
+        let needs_value = flag == "--track" || flag == "--channel" || (flag == "--out" && writes_folder)
+            || (flag == "--client" && command == "check") || (flag == "--case" && command == "pack")
+            || (flag == "--content" && command == "guide") || (flag == "--world" && command == "versions")
+        if needs_value {
+            let value = if eq < word.len() {
+                word[eq + 1..word.len()].clone()
+            } else {
+                if i == args.len() || args[i].starts_with("-") { return .Err("Missing value for $flag") }
+                i += 1
+                args[i - 1].clone()
+            }
+            if value.is_empty() { return .Err("Missing value for $flag") }
+            if flag == "--track" { opts.track = move value }
+            else if flag == "--channel" { opts.channel = move value }
+            else if flag == "--out" { opts.out = .Some(move value) }
+            else if flag == "--client" { opts.client = .Some(move value) }
+            else if flag == "--case" { opts.selected_case = .Some(move value) }
+            else if flag == "--world" { opts.world = .Some(move value) }
+            else { opts.content = .Some(move value) }
+        } else if eq < word.len() { return .Err("Unexpected option: $word") }
+        else if flag == "--incremental" { opts.incremental = true }
+        else if builds && (flag == "--pack-only" || flag == "--prepare") {
+            if !(opts.mode is .Live) { return .Err("Choose one of --pack-only and --prepare") }
+            opts.mode = if flag == "--pack-only" { Mode.Pack } else { Mode.Prepare }
+        } else if command == "pack" && flag == "--include-wayfinder" { opts.include_wayfinder = true }
+        else if command == "guide" && flag == "--extended" { opts.extended = true }
+        else if command == "guide" && flag == "--inspect" { opts.inspect = true }
+        else if command == "guide" && flag == "--world-save" { opts.persistent = true }
+        else { return .Err("Unexpected argument for $command: $word") }
+    }
+    if opts.track != "latest" && opts.track != "lts" { return .Err("Expected --track latest or lts") }
+    if opts.channel != "stable" && opts.channel != "nightly" { return .Err("Unknown Marrow channel: ${opts.channel}") }
+    if opts.mode is .Live && opts.incremental { return .Err("Use a fresh build for live runs; omit --incremental") }
+    if opts.client is .Some(name) && !valid_client(name) {
+        return .Err("Unknown client: $name")
+    }
+    if opts.selected_case is .Some(name) {
+        if opts.include_wayfinder { return .Err("Choose --case or --include-wayfinder") }
+        let _ = case_binding(name)?
+    }
+    if command == "versions" && opts.pack.is_none() { return .Err("Expected a pack path for versions") }
+    if writes_folder && command != "pack" && opts.out.is_none() { return .Err("$command requires --out DIR") }
+    if opts.content.is_some() && (!(opts.mode is .Pack) || opts.extended) {
+        return .Err("Use --content with --pack-only and without --extended")
+    }
+    .Ok(move opts)
+}
+
+priv fn pack_cases(opts: Options) -> Vec<str> {
+    if opts.selected_case is .Some(name) { return [name.clone()] }
+    let names = Vec.new<str>()
+    for name in STANDARD_CASES { names.push(name.clone()) }
+    if opts.include_wayfinder { names.push("wayfinder") }
+    move names
+}

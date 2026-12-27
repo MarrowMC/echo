@@ -1,0 +1,71 @@
+namespace echo_verify
+
+// The driver accepts heterogeneous JSON steps. Keep each complete step intact;
+// only dynamic strings cross the JSON encoder, never an already encoded object.
+priv fn json_array(rows: Vec<str>) -> str {
+    let body = std.text.join(rows, ",")
+    "[$body]"
+}
+
+priv fn world_ready() -> Vec<str> {
+    [
+        "{\"method\":\"POST\",\"path\":\"/wait\",\"body\":{\"splash_done\":true,\"timeout_ms\":90000}}",
+        "{\"method\":\"POST\",\"path\":\"/wait\",\"body\":{\"state_eq\":{\"field\":\"in_world\",\"value\":true},\"timeout_ms\":90000}}",
+    ]
+}
+
+priv fn health() -> Vec<str> {
+    [
+        "{\"type\":\"state_eq\",\"field\":\"in_world\",\"value\":true}",
+        "{\"type\":\"state_eq\",\"field\":\"trap_count\",\"value\":0}",
+        "{\"type\":\"state_eq\",\"field\":\"quarantined_count\",\"value\":0}",
+    ]
+}
+
+priv fn text_node(label: str, id: str = "", role: str = "Text") -> str {
+    let node = "{\"type\":\"tree_has\",\"role\":${std.json.encode(role)},\"nonzero_bounds\":true"
+    if !label.is_empty() { node.push(",\"label\":${std.json.encode(label)}") }
+    if !id.is_empty() { node.push(",\"id\":${std.json.encode(id)}") }
+    node.push("}")
+    move node
+}
+
+priv fn shot(name: str) -> str {
+    let file = std.json.encode("$name.png")
+    "{\"type\":\"screenshot\",\"stage\":\"final\",\"save\":$file,\"non_blank\":true}"
+}
+
+priv fn wait_frames(frames: u64) -> str { "{\"type\":\"wait\",\"frames\":$frames}" }
+
+priv fn config_step(key: str, value: str) -> str {
+    "{\"type\":\"config\",\"key\":${std.json.encode(key)},\"value\":${std.json.encode(value)}}"
+}
+
+// Marrow's standalone validator only checks the first launch. Derive its
+// second input from the exact same bytes sent to the live relaunch driver.
+priv fn scenario(id: str, mc: str, world: str, steps: Vec<str>, assertions: Vec<str>, reload_steps: Vec<str> = [], save: bool = false) -> Scenario {
+    let header = "{\"version\":1,\"id\":${std.json.encode(id)},\"mc_versions\":[${std.json.encode(mc)}],\"timeout_ms\":90000,"
+    header.push("\"world\":{\"name\":${std.json.encode(world)},\"preset\":\"superflat\"},\"assertions\":${json_array(assertions)},\"steps\":")
+    scenario_steps(header, steps, reload_steps, save)
+}
+
+priv fn scenario_steps(header: str, steps: Vec<str>, reload_steps: Vec<str> = [], save: bool = false) -> Scenario {
+    if reload_steps.is_empty() { return scenario_launches(header, steps, .None, .None) }
+    let relaunch = "{\"reuse_game_dir\":true"
+    if save { relaunch.push(",\"expected_msav_files\":[\"saves/guide/data/marrow/fieldguide.msav\"]") }
+    relaunch.push("}")
+    scenario_launches(header, steps, .Some(move relaunch), .Some(json_array(reload_steps)))
+}
+
+priv fn scenario_launches(header: str, steps: Vec<str>, relaunch: Option<str>, reload_steps: Option<str>) -> Scenario {
+    let json = header.clone()
+    json.push(json_array(steps))
+    let replay: Option<str> = .None
+    if relaunch is .Some(options) { json.push(",\"relaunch\":$options") }
+    if reload_steps is .Some(next) {
+        json.push(",\"reload_steps\":$next")
+        if relaunch.is_some() { replay = .Some("$header$next}") }
+    }
+    json.push("}")
+    Scenario { json: move json, replay: move replay }
+}

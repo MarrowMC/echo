@@ -1,0 +1,596 @@
+namespace echo_verify
+
+priv const EMPTY_PROJECTS: str = "Open a page and press F6 to pin it."
+priv const SIGNAL_PAGE: str = "harbor:signal#test"
+priv const CHANNEL_PAGE: str = "voyage:channel#jetty"
+
+// One client process. Every interaction ends with a fresh semantic tree.
+priv struct GuideRun { steps: Vec<str> }
+
+priv fn GuideRun.start() -> GuideRun {
+    let steps = world_ready()
+    steps.push(wait_frames(20))
+    GuideRun { steps: move steps }
+}
+
+priv fn guide_id(widget: str) -> str { "mod:fieldguide/$widget" }
+
+priv fn GuideRun.observe(mut r: GuideRun, widget: str) {
+    let id = std.json.encode(guide_id(widget))
+    r.steps.push("{\"type\":\"wait\",\"tree_has\":$id}")
+    r.steps.push("{\"type\":\"tree\"}")
+}
+
+// Direct widget edits run on draw. Key taps and typed characters share the
+// input queue and must reach a tick before the UI's next observation.
+@derive(Copy)
+priv enum Delivery { Keyboard, Widget }
+
+priv fn GuideRun.act(mut r: GuideRun, delivery: Delivery, body: str, until: str = "") {
+    r.steps.push("{\"type\":\"act\",\"body\":$body}")
+    // Seeing a widget does not guarantee the preceding key has been released.
+    if delivery is .Keyboard { r.steps.push("{\"type\":\"wait\",\"ticks\":2,\"timeout_ms\":5000}") }
+    if until != "" { r.observe(until); return }
+    r.steps.push(wait_frames(5))
+    r.steps.push("{\"type\":\"tree\"}")
+}
+
+priv fn GuideRun.key(mut r: GuideRun, name: str, until: str = "") {
+    r.act(.Keyboard, "{\"type\":\"key\",\"action\":\"tap\",\"key\":${std.json.encode(name)}}", until)
+}
+
+priv fn GuideRun.code(mut r: GuideRun, code: u64, until: str = "") {
+    r.act(.Keyboard, "{\"type\":\"key\",\"action\":\"tap\",\"code\":$code}", until)
+}
+
+priv fn GuideRun.undo(mut r: GuideRun) {
+    r.act(.Keyboard, "{\"type\":\"key\",\"code\":90,\"mods\":[\"ctrl\"],\"action\":\"tap\"}")
+}
+
+priv fn GuideRun.click(mut r: GuideRun, widget: str, until: str = "") {
+    r.act(.Widget, "{\"type\":\"click\",\"id\":${std.json.encode(guide_id(widget))}}", until)
+}
+
+priv fn GuideRun.text(mut r: GuideRun, widget: str, value: str) {
+    let id = std.json.encode(guide_id(widget))
+    r.act(.Widget, "{\"type\":\"text\",\"id\":$id,\"value\":${std.json.encode(value)}}")
+}
+
+priv fn GuideRun.type_text(mut r: GuideRun, value: str) {
+    r.act(.Keyboard, "{\"type\":\"type_text\",\"text\":${std.json.encode(value)}}")
+    r.input(value)
+}
+
+priv fn GuideRun.expect(mut r: GuideRun, label: str) { r.steps.push(text_node(label)) }
+
+priv fn GuideRun.labels(mut r: GuideRun, labels: Vec<str>) {
+    for label in labels { r.expect(label) }
+}
+
+priv fn GuideRun.at(mut r: GuideRun, widget: str, label: str) {
+    r.steps.push(text_node(label, guide_id(widget)))
+}
+
+// Search can show the same source ID, and a click on an absent ID can succeed.
+priv fn GuideRun.page(mut r: GuideRun, anchor: str) { r.at("anchor", anchor) }
+
+// Enter queues the choice on a tick; only the following draw opens the page.
+// Observe its unique widget before checking the exact page or dispatching Back.
+priv fn GuideRun.open_selected(mut r: GuideRun, anchor: str) {
+    r.key("Enter", "anchor")
+    r.page(anchor)
+}
+
+priv fn GuideRun.anchor(mut r: GuideRun, cell: u64, name: str) {
+    r.steps.push(text_node("$name, selected", guide_id("anchor.$cell"), "Button"))
+}
+
+priv fn GuideRun.input(mut r: GuideRun, value: str) {
+    r.steps.push(text_node(value, "", "Input"))
+}
+
+priv fn GuideRun.absent(mut r: GuideRun, prefix: str) {
+    let id = std.json.encode(guide_id(prefix))
+    r.steps.push("{\"type\":\"tree_absent\",\"id_prefix\":$id}")
+}
+
+priv fn GuideRun.capture(mut r: GuideRun, name: str) { r.steps.push(shot(name)) }
+
+priv fn GuideRun.before_quit(mut r: GuideRun) {
+    // The relaunch driver checks assertions after quit; cache state while live.
+    r.steps.push("{\"type\":\"state\"}")
+    r.steps.append_move(health())
+}
+
+priv fn GuideRun.choose_recipe(mut r: GuideRun, extended: bool, keyboard: bool = false) -> str {
+    if keyboard { r.code(296, "recipe_name") } else { r.click("recipes") }
+    r.labels(["Direct power", "Source: harbor:direct", "1 x Redstone block"])
+    if keyboard { r.code(262, "prev_recipe") } else { r.click("next_recipe") }
+    r.labels(["Lever switch", "Source: harbor:lever", "1 x Lever"])
+    if extended {
+        r.click("next_recipe")
+        r.labels(["Wire run", "Source: keeper:wired", "4 x Redstone dust"])
+    }
+    r.capture("recipes")
+    if keyboard { r.key("Enter", "active_recipe") } else { r.click("use_recipe") }
+    let name = if extended { "Wire run" } else { "Lever switch" }
+    r.labels(["Recipe: $name", "1 x Redstone lamp"])
+    name
+}
+
+priv fn GuideRun.session_projects(mut r: GuideRun, extended: bool) {
+    r.click("back", "shortcut.1")
+    r.click("shortcut.1", "anchor")
+    r.click("projects", "save")
+    // Save blank first: the driver cannot match empty inputs, but can see status.
+    r.click("save")
+    r.expect("Kept until guide closes")
+    r.key("Tab")
+    r.type_text("PX")
+    r.code(259)
+    r.input("P")
+    r.undo()
+    r.input("PX")
+    r.code(259)
+    r.code(259)
+    r.expect("Kept until guide closes")
+    // Undo must not revive the deleted note in the next draft.
+    r.click("return", "anchor")
+    r.page(SIGNAL_PAGE)
+    r.click("projects")
+    r.key("Tab")
+    r.undo()
+    r.type_text("Fresh")
+    let name = r.choose_recipe(extended, true)
+    r.click("save")
+    r.expect("Kept until guide closes")
+    r.click("return")
+    r.click("back")
+    r.expect("Quick links")
+    r.code(295, "project_title")
+    r.labels(["Recipe: $name", "Kept until guide closes"])
+    r.input("Fresh")
+    r.key("Escape")
+    r.key("G", "search")
+    r.text("search", "tide")
+    r.labels(["1 result", "Article"])
+    r.click("projects")
+    r.expect(EMPTY_PROJECTS)
+}
+
+priv fn GuideRun.layout(mut r: GuideRun, progress: str = "") {
+    r.key("H", "hud_apply")
+    r.labels(["HUD layout", "Frame time", "Timer", "100%"])
+    r.expect(if progress != "" { "Local world" } else { "Session only" })
+    r.code(32)
+    r.expect("Hide")
+    r.key("Tab")
+    r.expect("Show")
+    r.click("hud_toggle")
+    r.expect("Hide")
+    r.anchor(2, "Top right")
+    r.click("anchor.8")
+    r.anchor(8, "Bottom right")
+    r.click("hud_grow")
+    r.expect("125%")
+    if progress != "" {
+        r.click("widget.2")
+        r.expect(progress)
+        r.anchor(6, "Bottom left")
+        r.at("widget.2.state", "Off")
+        r.click("hud_toggle")
+        r.at("widget.2.state", "On")
+        r.click("anchor.0")
+        r.anchor(0, "Top left")
+    }
+    r.capture("layout")
+    // Frame time needs two samples after pause, unlike the timer.
+    r.key("Enter", "hud.interval")
+    r.labels(["Frame time", "Timer"])
+    if progress != "" { r.labels(["Materials", progress.clone()]) }
+    r.capture("hud")
+}
+
+priv fn GuideRun.reader_settings(mut r: GuideRun, persistent: bool) {
+    r.text("search", "tide")
+    r.labels(["1 result", "Channel crossing", "Article"])
+    r.click("settings")
+    r.expect("Settings")
+    r.expect(if persistent { "Local world" } else { "Guide only" })
+    r.labels(["Page IDs", "Result details", "Key hints", "No pending changes"])
+    r.capture("settings")
+    r.text("settings.search", "details")
+    r.absent("option.page_ids")
+    r.click("option.details")
+    r.expect("1 pending change")
+    r.capture("settings-filter")
+    r.click("settings.clear")
+    r.click("option.page_ids")
+    r.expect("2 pending changes")
+    r.click("reset.page_ids")
+    r.expect("1 pending change")
+    r.click("settings.apply")
+    r.labels(["1 result", "Channel crossing", CHANNEL_PAGE])
+    r.capture("settings-result")
+    r.code(297, "settings.apply")
+    r.click("reset.details")
+    r.expect("1 pending change")
+    r.key("Escape", "search")
+    r.labels(["1 result", CHANNEL_PAGE])
+    r.click("clear")
+}
+
+priv fn GuideRun.projects(mut first: GuideRun, mut again: GuideRun, extended: bool, inspect: bool) {
+    let note = "Keep the east pier lit"
+    first.click("projects")
+    first.expect(EMPTY_PROJECTS)
+    first.click("return")
+    first.click("shortcut.1")
+    first.click("next", "blueprint.rotate")
+    first.expect("Step 2 / 3")
+    if extended {
+        // Follow a backlink and a direct link, then restore the paused step.
+        first.click("related")
+        first.labels(["Related pages", "2 results", "Lamp wiring", "Mark the jetty"])
+        first.capture("backlinks")
+        first.click("result.0")
+        first.page("keeper:circuit")
+        first.click("related")
+        first.page(SIGNAL_PAGE)
+        first.expect("Step 1 / 3")
+        first.click("back")
+        first.page("keeper:circuit")
+        first.click("back")
+        first.click("topic_back")
+        first.page(SIGNAL_PAGE)
+        first.labels(["Step 2 / 3", "Play"])
+        first.capture("link-return")
+    }
+    first.click("projects")
+    first.expect("Harbor signal  /  power")
+    // Exercise focus order and the three independent native undo buffers.
+    for value in [note.clone(), "Oak plank", "2"] {
+        first.key("Tab")
+        first.type_text(value)
+    }
+    first.click("add")
+    first.expect("2 x Oak plank")
+    first.click("check.0")
+    first.expect("1 / 1 ready")
+    let name = first.choose_recipe(extended)
+    let total: u64 = if extended { 4 } else { 3 }
+    let progress = "2 / $total ready"
+    first.expect("1 / $total ready")
+    first.click("check.0")
+    first.expect(progress)
+    first.click("save")
+    first.expect("Queued for world save")
+    first.capture("saved")
+    first.key("Escape")
+    first.layout(progress)
+    first.before_quit()
+
+    // Check passive layout before any shortcut opens a screen.
+    again.observe("hud.interval")
+    again.labels(["Frame time", "Timer", "Materials", progress.clone()])
+    again.capture("hud-restored")
+    again.key("H", "hud_apply")
+    again.click("widget.1")
+    again.anchor(8, "Bottom right")
+    again.labels(["125%", "Hide"])
+    again.click("widget.2")
+    again.anchor(0, "Top left")
+    again.labels(["100%", "Hide"])
+    if inspect {
+        again.click("widget.3")
+        again.anchor(2, "Top right")
+        again.labels(["Block info", "125%", "Hide"])
+    }
+    again.click("hud_cancel")
+    again.key("G", "search")
+    again.text("search", "tide")
+    again.labels(["1 result", CHANNEL_PAGE])
+    again.click("settings")
+    again.expect("No pending changes")
+    again.capture("settings-restored")
+    again.click("reset.details")
+    again.code(297, "search")
+    again.labels(["1 result", "Article"])
+    again.click("clear")
+    again.code(295, "project_title")
+    again.labels(["Harbor signal  /  power", "Recipe: $name", progress.clone(), "1 x Redstone lamp"])
+    again.input(note)
+    again.capture("restored")
+    again.click("check.0")
+    again.expect("1 / $total ready")
+    again.click("check.0")
+    again.expect(progress)
+    again.click("recipes")
+    again.expect(name)
+    again.expect(if extended { "Source: keeper:wired" } else { "Source: harbor:lever" })
+    again.click("cancel_recipe")
+    again.click("resume")
+    again.page(SIGNAL_PAGE)
+    again.labels(["Step 2 / 3", "Play"])
+    again.capture("resumed")
+    again.click("back")
+    again.click("projects")
+    again.click("recipes")
+    again.click("remove_recipe")
+    again.labels(["1 / 1 ready", "2 x Oak plank"])
+    again.click("return") // Discard the draft, not the original recipe.
+    again.click("projects")
+    again.expect("Recipe: $name")
+    again.click("unpin")
+    again.expect("Unpin again to delete this project.")
+    again.click("unpin")
+    again.click("projects")
+    again.expect(EMPTY_PROJECTS)
+    again.key("Escape", "hud.materials")
+    again.expect("0 / 0 ready")
+    again.before_quit()
+}
+
+priv fn GuideRun.related(mut r: GuideRun, total: u64) {
+    r.expect("$total results")
+    r.click("next_list")
+    r.expect("Channel crossing")
+    r.click("result.3")
+    r.page(CHANNEL_PAGE)
+    r.click("back")
+    r.click("prior_list")
+    r.expect("Harbor signal")
+    r.text("search", "keeper:marker")
+    r.labels(["1 result", "Mark the jetty"])
+    r.click("open")
+    r.page("keeper:marker")
+    r.click("back")
+    r.text("search", "tide")
+    r.labels(["1 result", "Channel crossing"])
+    r.click("shortcut.0")
+    r.labels(["Related pages", "2 results", "Lamp wiring", "Harbor signal"])
+    r.capture("choices")
+    r.click("result.0")
+    r.page("keeper:circuit")
+    r.capture("addon")
+    r.click("back")
+    r.click("result.1")
+    r.page(SIGNAL_PAGE)
+    r.click("back")
+    r.click("topic_back")
+    r.labels(["1 result", "Channel crossing"])
+    r.open_selected(CHANNEL_PAGE)
+    r.click("back")
+    r.click("shortcut.1")
+    r.page(SIGNAL_PAGE)
+}
+
+priv fn GuideRun.lessons(mut r: GuideRun, total: u64) {
+    r.labels(["Field guide", "Harbor signal", "Channel crossing"])
+    r.capture("library")
+    r.click("shortcut.0")
+    r.page(SIGNAL_PAGE)
+    r.expect("Step 1 / 3")
+    r.click("next", "blueprint.rotate")
+    r.expect("Step 2 / 3")
+    r.at("blueprint.name", "Direct power")
+    r.at("blueprint.count", "15/15")
+    r.capture("powered")
+    r.click("blueprint.rotate")
+    r.at("blueprint.view", "All / 90")
+    r.capture("rotated")
+    r.click("blueprint.layer")
+    r.at("blueprint.view", "Y -2 / 90")
+    r.at("blueprint.count", "9/9")
+    r.at("blueprint.part.0", "Stone bricks")
+    r.at("blueprint.quantity.0", "x9")
+    r.capture("foundation")
+    r.click("blueprint.layer")
+    r.at("blueprint.count", "4/4")
+    r.click("blueprint.layer")
+    r.at("blueprint.count", "2/2")
+    r.capture("wiring")
+    r.click("play")
+    r.expect("Pause")
+    r.click("play")
+    r.labels(["Play", "Step 2 / 3"])
+    r.click("previous")
+    r.expect("Step 1 / 3")
+    r.click("replay")
+    r.expect("Pause")
+    r.click("back")
+    r.expect("$total results")
+    r.click("shortcut.1")
+    r.page(SIGNAL_PAGE)
+    r.click("back")
+    r.click("language")
+    r.expect("Lámpara del puerto")
+    r.text("search", "señal")
+    r.expect("1 result")
+    r.capture("search")
+    r.open_selected(SIGNAL_PAGE)
+    r.expect("Step 1 / 3")
+    r.click("next", "blueprint.rotate")
+    r.expect("Step 2 / 3")
+    r.capture("spanish")
+    r.click("next")
+    r.expect("Step 3 / 3")
+    r.click("replay")
+    r.labels(["Pause", "Step 1 / 3"])
+    r.click("play")
+    r.labels(["Play", "Step 1 / 3"])
+    r.click("back")
+    r.expect("1 result")
+    r.text("search", "unfindable")
+    r.expect("No lessons found")
+    r.click("clear")
+    r.expect("$total results")
+    r.click("result.1")
+    r.page(CHANNEL_PAGE)
+    r.expect("Showing en_us")
+    r.capture("article")
+    r.click("close")
+    r.key("G", "search")
+    r.expect("$total results")
+    // Navigate both shortcuts and a search result using only keys.
+    r.code(266, "anchor")
+    r.page(SIGNAL_PAGE)
+    r.code(262, "blueprint.rotate")
+    r.expect("Step 2 / 3")
+    r.code(259, "search")
+    r.code(267, "anchor")
+    r.expect("Step 1 / 3")
+    r.code(259, "search")
+    r.code(264)
+    r.open_selected(CHANNEL_PAGE)
+}
+
+// Only the driver sets up the disposable world; nothing is sent via mod config.
+priv fn GuideRun.command(mut r: GuideRun, command: str, frames: u64 = 0) {
+    let text = std.json.encode("/$command")
+    r.steps.push("{\"type\":\"cmd\",\"text\":$text}")
+    if frames != 0 {
+        r.steps.push(wait_frames(frames))
+        r.steps.push("{\"type\":\"tree\"}")
+    }
+}
+
+priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
+    r.command("forceload add 8 8", 50)
+    r.command("fill 4 78 3 12 78 11 minecraft:stone")
+    r.command("setblock 8 80 8 minecraft:redstone_lamp")
+    r.command("tp @p 8.5 79 5.5 0 0", 140)
+    r.labels(["Redstone Lamp", "minecraft:redstone_lamp", "Light: Off"])
+    if extended { r.expect("Tip: Try a lever") } else { r.absent("detail.keeper:") }
+    r.capture("inspection-off")
+    r.command("setblock 9 80 8 minecraft:redstone_block", 50)
+    r.labels(["Redstone Lamp", "Light: On"])
+    r.capture("inspection-on")
+    r.key("G", "inspect_page")
+    r.absent("inspect.")
+    r.expect("About: Redstone Lamp")
+    r.capture("inspection-guide")
+    r.click("inspect_page")
+    if extended {
+        r.labels(["Related pages", "2 results", "Lamp wiring", "Harbor signal"])
+        r.capture("inspection-choices")
+        r.click("result.1")
+    }
+    r.page(SIGNAL_PAGE)
+    r.expect("Step 1 / 3")
+    r.capture("inspection-lesson")
+    // The lamp is our pivot. The platform is stone, not stone bricks, and
+    // the real power source is east of the lamp rather than west.
+    r.click("next", "blueprint.check")
+    r.click("blueprint.check", "blueprint.sample")
+    r.at("blueprint.sample", "Sample: 1 OK  5 missing  9 wrong  0 ?")
+    r.capture("comparison")
+    r.click("blueprint.rotate")
+    r.absent("blueprint.sample")
+    r.click("blueprint.rotate")
+    for _ in 0..3 { r.click("blueprint.layer") }
+    r.at("blueprint.view", "Y 0 / 180")
+    r.click("blueprint.check", "blueprint.sample")
+    r.at("blueprint.sample", "Sample: 2 OK  0 missing  0 wrong  0 ?")
+    r.capture("aligned")
+    r.key("Escape", "inspect.title")
+    let slot = if persistent { "widget.3" } else { "widget.2" }
+    r.key("H", "hud_apply")
+    r.absent("inspect.")
+    r.click(slot)
+    r.labels(["Block info", "Hide"])
+    r.click("hud_toggle")
+    r.click("hud_apply")
+    r.absent("hud_apply") // The open editor also hides the card.
+    r.absent("inspect.")
+    r.absent("detail.")
+    r.key("H", "hud_apply")
+    r.click(slot)
+    r.at("${slot}.state", "Off")
+    r.click("hud_toggle")
+    r.at("${slot}.state", "On")
+    r.anchor(1, "Top center")
+    r.click("anchor.2")
+    r.anchor(2, "Top right")
+    r.click("hud_grow")
+    r.expect("125%")
+    r.capture("inspection-layout")
+    r.key("Enter", "inspect.title")
+    r.expect("Light: On")
+    r.capture("inspection-moved")
+    r.command("setblock 8 80 8 minecraft:stone", 40)
+    r.labels(["Stone", "minecraft:stone"])
+    r.absent("detail.")
+    r.capture("inspection-stone")
+
+    // This block has no predeclared subject, guide sidecar or separate tooltip.
+    r.command("setblock 8 80 8 minecraft:oak_log[axis=y]", 40)
+    r.labels(["Oak Log", "minecraft:oak_log", "Grain: Upright"])
+    r.capture("card-upright")
+    r.command("setblock 8 80 8 minecraft:oak_log[axis=x]", 40)
+    r.labels(["Oak Log", "Grain: East / west"])
+    r.capture("card-sideways")
+    r.key("G", "inspect_page")
+    r.expect("About: Oak Log")
+    r.click("inspect_page")
+    r.page("woodshop:logs#page")
+    r.expect("Lay a log sideways")
+    r.capture("card-article")
+    r.click("projects")
+    r.labels(["Lay a log sideways", "0 / 0 ready", "Open page"])
+    r.absent("recipes")
+    r.code(296) // F7 has no action on projects without recipes.
+    r.absent("recipe_heading")
+    r.expect("Open page")
+    r.capture("card-plan")
+    r.key("Escape", "inspect.title")
+    r.command("tp @p 8.5 79 5.5 0 -65", 35)
+    r.absent("inspect.")
+    r.absent("detail.")
+    r.capture("inspection-clear")
+    r.command("forceload remove 8 8")
+}
+
+priv fn GuideRun.session(mut r: GuideRun, extended: bool, inspect: bool) {
+    r.key("Tab")
+    let total: u64 = if extended { 4 } else { 2 }
+    if inspect { total += 1 }
+    if extended { r.related(total) } else { r.lessons(total) }
+    r.session_projects(extended)
+    r.key("Escape")
+    r.capture("closed")
+    r.layout()
+    r.key("G", "search")
+    r.click("hud_layout")
+    r.expect("HUD layout")
+    r.click("widget.1")
+    r.anchor(8, "Bottom right")
+    if inspect {
+        r.click("widget.2")
+        r.anchor(2, "Top right")
+    }
+    r.click("widget.0")
+    r.anchor(0, "Top left")
+    r.click("hud_reset")
+    r.at("widget.0.state", "Off")
+    r.click("hud_cancel")
+    r.expect("Field guide")
+    r.key("Escape", "hud.interval")
+    r.labels(["Frame time", "Timer"])
+    r.steps.push("{\"type\":\"state\"}")
+    r.steps.push("{\"type\":\"state_eq\",\"field\":\"mc_screen_open\",\"value\":false}")
+}
+
+priv fn guide_scenario(extended: bool, persistent: bool, mc: str, inspect: bool) -> Scenario {
+    let first = GuideRun.start()
+    if inspect { first.inspection(extended, persistent) }
+    first.key("G", "search")
+    first.reader_settings(persistent)
+    if persistent {
+        let again = GuideRun.start()
+        first.projects(mut again, extended, inspect)
+        return scenario("echo_projects", mc, "guide", first.steps, health(), again.steps, true)
+    }
+    first.session(extended, inspect)
+    scenario("echo_fieldguide", mc, "guide", first.steps, health())
+}

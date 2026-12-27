@@ -1,0 +1,112 @@
+namespace echo_verify
+
+priv fn report(line: str) -> Result<(), str> needs { std.sys.Stdio } {
+    let .Ok(()) = try std.sys.Stdio.write_out("$line\n") else { return .Err("Cannot write verification result") }
+    .Ok(())
+}
+
+priv fn verify_case(v: Verifier, out: str, name: str, mut checked: Set<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let binding = case_binding(name)?
+    let work = std.path.join(out, name)
+    report("$name: $work")?
+    fresh_dir(work)?
+    let client = stage_binding(v.root, v.policy, binding, std.path.join(work, "mods"))?
+    // The standard inspector cases change data, not code. A different entry
+    // still gets its own compiler check, even if it uses the same mod ID.
+    let entry = binding.entry.clone() ?? "session_entry"
+    let key = "${binding.name}/$entry"
+    if !checked.contains(key) {
+        let temp = std.path.join(v.temp, "check-$name")
+        fresh_dir(temp)?
+        check_clients(v.root, v.policy, v.rt, [client.clone()], temp)?
+        checked.insert(move key)
+    }
+    stage_content(v.root, work, client, binding, name)?
+    let count: u64 = match name {
+        "missing" => 7, "extended" => 9, "reload" => 14, "settings" => 10, "wayfinder" => 4, _ => 8,
+    }
+    let output = if name == "wayfinder" { "wayfinder" } else { "harbor" }
+    let pack = fuse(v, work, output, binding, count)?
+    if v.mode is .Pack { return .Ok(()) }
+    let base = if name == "wayfinder" { "" } else { read_text(std.path.join(v.root, "tests/harbor.json"))? }
+    let path = prepare(v.rt, work, pack_scenario(base, name, v.rt.pins.release.mc)?)?
+    if v.mode is .Live { drive(v.rt, work, pack, path, .None)? }
+    .Ok(())
+}
+
+priv fn verify_matrix(v: Verifier, opts: Options, work: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let checked = Set.new<str>()
+    for name in pack_cases(opts) { verify_case(v, work, name, mut checked)? }
+    if opts.selected_case.is_none() { check_same_index(work)? }
+    .Ok(())
+}
+
+priv fn verify_guide(v: Verifier, opts: Options, work: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let binding = guide_binding(opts.persistent, opts.inspect)
+    let client = stage_binding(v.root, v.policy, binding, std.path.join(work, "mods"), opts.content.is_none())?
+    // Fail on bad author data before installing an SDK or compiling a client.
+    let indexes = index_guide(v.root, work, client, opts)?
+    check_clients(v.root, v.policy, v.rt, [client], v.temp)?
+    let assets = publish_guide(indexes)?
+    let pack = fuse(v, work, "guide", binding, assets)?
+    if v.mode is .Pack { return .Ok(()) }
+    let document = guide_scenario(opts.extended, opts.persistent, v.rt.pins.release.mc, opts.inspect)
+    let path = prepare(v.rt, work, document)?
+    if v.mode is .Live { drive(v.rt, work, pack, path, .None)? }
+    .Ok(())
+}
+
+priv fn verify_station(v: Verifier, work: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let binding = Binding { name: "station", caps: ["WorldRead", "Hud", "Assets"] }
+    let client = stage_binding(v.root, v.policy, binding, std.path.join(work, "mods"))?
+    check_clients(v.root, v.policy, v.rt, [client.clone()], v.temp)?
+    let pack = fuse(v, work, "station", binding, 1)?
+    if v.mode is .Pack { return .Ok(()) }
+    let target = read_text(std.path.join(client, "assets/station/target.json"))?
+    let (document, markers) = station_scenario(target, v.rt.pins.release.mc)?
+    let path = prepare(v.rt, work, document)?
+    if v.mode is .Live {
+        let game = std.path.join(v.temp, "game")
+        fresh_dir(game)?
+        let result = drive(v.rt, work, pack, path, .Some(game.clone()))
+        station_evidence(game, work, markers, result)?
+    }
+    .Ok(())
+}
+
+priv fn verify_exports(v: Verifier) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let source = std.path.join(v.root, "tests/waypoint")
+    let variants = manifest_variants(read_text(std.path.join(source, "marrow.blood"))?)?
+    let binding = Binding { name: "waypoint", caps: [] }
+    for name in ["baseline", "exported", "control"] {
+        let .Some(text) = variants.get_view(name) else { return .Err("Missing export variant $name") }
+        let output = std.path.join(v.temp, name)
+        let client = std.path.join(output, "mods/waypoint")
+        copy_sources(source, client)?
+        write_text(std.path.join(client, "marrow.blood"), text)?
+        let _ = fuse(v, output, "route", binding, 0)?
+    }
+    let rows = compare_exports(std.path.join(v.temp, "baseline"), std.path.join(v.temp, "exported"), std.path.join(v.temp, "control"))?
+    report(std.text.join(rows, "\n"))
+}
+
+priv fn verify(v: Verifier, opts: Options) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if opts.command == "check" {
+        let sources = default_clients(v.root, v.policy, opts.client)?
+        return check_clients(v.root, v.policy, v.rt, sources, v.temp)
+    }
+    if opts.command == "exports" { return verify_exports(v) }
+    if opts.pack is .Some(pack) {
+        recheck(v.rt, pack, opts.world)?
+        return report("Verified $pack: Minecraft ${v.rt.pins.release.mc}, Marrow ${v.rt.pins.release.marrow} (${v.rt.pins.channel})")
+    }
+    let work = opts.out.clone() ?? std.path.join(v.temp, "packs")
+    fresh_dir(work)?
+    match opts.command {
+        "guide" => verify_guide(v, opts, work),
+        "station" => verify_station(v, work),
+        "atlas" => report(publish_atlas(v, work)?),
+        "pack" => verify_matrix(v, opts, work),
+        _ => .Err("Unexpected command: ${opts.command}"),
+    }
+}

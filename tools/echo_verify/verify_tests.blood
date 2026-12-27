@@ -1,0 +1,80 @@
+namespace echo_verify
+
+test "the checked-out release, manifests and documented commands pass the offline audit" {
+    // Host filesystem, not a fixture. An SDK isn't required and must never be started.
+    let tools = std.sync.Shared.new_mutex<PackTools>(PackTools {})
+    defer std.sync.Shared.release_mutex(move tools)
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
+        assert dispatch(["audit"]).err() == .None
+        assert dispatch(["guide", "--out", "-h"]).is_ok()
+        assert dispatch(["guide", "--out", "-x"]) is .Err(message) && message.contains("--out")
+        assert dispatch(["check", "--client", "station"]) is .Err(missing) && missing.contains("MARROW_SDK")
+        assert pack_commands(tools).is_empty()
+    }
+}
+
+test "overlapping and preexisting outputs fail before installing an SDK" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/drafts/pier")?
+        std.sys.Fs.write_atomic("/drafts/pier/card.json", "original")?
+        std.sys.Fs.symlink("/nowhere", "/dangling")?
+        for dest in ["/drafts", "/drafts/pier/new", "/dangling"] {
+            let opts = Options { command: "guide", out: .Some(dest.clone()), content: .Some("/drafts/pier/card.json"), mode: .Pack }
+            assert preflight(mut opts).is_err()
+        }
+        assert !std.sys.Fs.exists("/drafts/pier/new")? && !std.sys.Fs.exists("/nowhere")?
+        let opts = Options { command: "guide", out: .Some("/out/new"), content: .Some("/drafts/pier/card.json"), mode: .Pack }
+        assert preflight(mut opts).is_ok() && !std.sys.Fs.exists("/out")?
+        assert std.sys.Fs.read_text("/drafts/pier/card.json")? == "original"
+    }
+}
+
+test "workspace cleanup refuses a replacement and cannot hide either failure" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        let temp = std.r#test.TempDir.new_in("/work", "verify")?
+        let path = temp.path()
+        assert finish_workspace(move temp, .Err("failed build")) is .Err("failed build")
+        assert !std.sys.Fs.exists(path)?
+        for failed in [true, false] {
+            let scratch = std.r#test.TempDir.new_in("/work", "verify")?
+            let original = scratch.path()
+            let removed = try std.sys.Fs.remove(original)
+            let replaced = try std.sys.Fs.write_atomic(original, "other owner")
+            let status: Result<(), str> = if failed { .Err("validation failed") } else { .Ok(()) }
+            let .Err(reason) = finish_workspace(move scratch, status) else { assert false; return }
+            assert removed.is_ok() && replaced.is_ok()
+            assert reason.contains(original) && reason.contains("validation failed") == failed
+            assert std.sys.Fs.read_text(original)? == "other owner"
+        }
+    }
+}
+
+test "a failing SDK check sees translations but cannot publish a custom guide" {
+    let log = std.sync.Shared.new_mutex<Vec<std.sys.Command>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, ClientTools(log, PIN_REV, "test") } {
+        let v = pack_fixture()?
+        for path in ["packages/echo/package.blood", "examples/fieldguide/package.blood", "examples/fieldguide/marrow.blood",
+            "examples/fieldguide/assets/fieldguide/lang/en_us.json", "examples/fieldguide/assets/fieldguide/lang/es_es.json",
+            "examples/starter/woodshop/logs.json"] { stage_fixture(path)? }
+        let opts = Options { command: "guide", mode: .Pack, content: .Some("/repo/examples/starter/woodshop/logs.json") }
+        assert verify_guide(v, opts, "/custom") is .Err(reason) && reason.contains("blood")
+        assert std.sys.Fs.read_text("/custom/index.json")?.contains("woodshop:logs.json")
+        assert std.sys.Fs.read_text("/custom/lessons.json")? == "{\"format\":1,\"sources\":[]}"
+        for client in ["/custom/mods/fieldguide", "/tmp/sdk/examples/fieldguide"] {
+            let assets = "$client/assets"
+            assert stage_file_count(assets)? == 2
+            for locale in ["en_us", "es_es"] {
+                let source = "/repo/examples/fieldguide/assets/fieldguide/lang/$locale.json"
+                assert std.sys.Fs.read_text("$assets/fieldguide/lang/$locale.json")? == std.sys.Fs.read_text(source)?
+            }
+            assert !std.sys.Fs.exists("$assets/woodshop/logs.json")? && !std.sys.Fs.exists("$assets/fieldguide/catalog.json")?
+        }
+        let commands = std.sync.Shared.with_mutex(log) { mut entries => entries.clone() }
+        assert commands.len() == 2 && commands[0].args[0] == "sdk" && commands[1].args[2] == "test"
+        std.sys.Fs.write_atomic("/repo/examples/starter/woodshop/logs.json", "{")?
+        assert verify_guide(v, opts, "/invalid") is .Err(issue) && issue.contains("woodshop:logs.json")
+        assert std.sync.Shared.with_mutex(log) { mut entries => entries.len() } == 2
+    }
+}

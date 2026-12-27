@@ -1,0 +1,297 @@
+namespace echo_verify
+
+priv const SDK_REV: str = "1234567890123456789012345678901234567890"
+priv const OTHER_REV: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const SDK_DIR: str = "/marrow sdk"
+priv const GENERATED_HASH: str = "pub const SDK_SCHEMA_HASH: u64 = 0xABCDEF1234567890u64\n"
+
+priv fn runtime_policy() -> Policy {
+    let latest = Release {
+        mc: "26.4.1", mc_code: 260401, marrow: "0.3.7", host: "26.4.1+1", blood: "0.0.22",
+        host_abi: 1, bmod_abi: 4, sdk_schema_hash: "0x0123456789abcdef", world_data_version: 5141, revision: SDK_REV,
+    }
+    Policy { latest: move latest, lts: .None, nightly_blood: "0.0.23", sdk: "^0.3.7", mods: Map.new(), test_mods: Map.new() }
+}
+
+// Replies are fixtures, not a second implementation of SDK selection. Record the
+// actual argv, cwd and environment at the process boundary for each assertion.
+priv struct RuntimeTools {
+    revision: str = SDK_REV
+    changes: str = ""
+    compiler: str = "{\"version\":\"0.0.22\"}"
+    version: str = "marrow 0.3.7\n"
+    after_build: Option<str> = .None
+    fail_program: str = ""
+    calls: Vec<std.sys.Command> = []
+    cli: str = ""
+}
+
+priv layer RuntimeProcess(tools: std.sync.Shared<std.sync.Mutex<RuntimeTools>>): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let args = cmd.args.clone()
+        let program = cmd.program.clone()
+        let out = std.sync.Shared.with_mutex(tools) { mut t =>
+            t.calls.push(cmd.clone())
+            let answer = std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+            if program == t.fail_program {
+                answer.status = .Code { code: 17 }
+                answer.stderr = "tool failed\n"
+            } else if program == "git" && args[0] == "rev-parse" {
+                answer.stdout = "${t.revision}\n"
+            } else if program == "git" && args[0] == "status" {
+                answer.stdout = t.changes.clone()
+            } else if program == "blood" && args[0] == "--version" {
+                answer.stdout = t.compiler.clone()
+            } else if program == "blood" && args.contains("cli.main") {
+                t.cli = args[args.len() - 1].clone()
+                if t.after_build is .Some(next) { t.revision = next.clone() }
+                if t.fail_program == "cli.main" { answer.status = .Code { code: 1 } }
+            } else if program == t.cli && args == ["--version"] {
+                answer.stdout = t.version.clone()
+            } else if program != "git" && program != "blood" && program != "bash" {
+                answer.status = .Code { code: 127 }
+            }
+            move answer
+        }
+        if program == "git" && args[0] == "clone" {
+            std.sys.Fs.make_dir_all(std.path.join(args[args.len() - 1], ".git"))?
+        }
+        out
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/echo" }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+priv fn runtime_calls(tools: std.sync.Shared<std.sync.Mutex<RuntimeTools>>) -> Vec<std.sys.Command> {
+    std.sync.Shared.with_mutex(tools) { mut t => t.calls.clone() }
+}
+
+priv fn start_fixture(opts: Options, temp: str = "/temp") -> Result<Runtime, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    open_runtime("/echo", runtime_policy(), opts, SDK_DIR, temp)
+}
+
+test "runtime checks checkout, revision and full compiler identity before any build" {
+    let tools = std.sync.Shared.new_mutex<RuntimeTools>(RuntimeTools {})
+    defer { std.sync.Shared.release_mutex(move tools) }
+    provide { std.sys.MemFs, std.sys.Env.Test, RuntimeProcess(tools) } {
+        let opts = Options { command: "pack" }
+        std.sys.Fs.make_dir_all(SDK_DIR)?
+        assert start_fixture(opts) is .Err(e) && e.contains("source checkout")
+        assert runtime_calls(tools).is_empty()
+        std.sys.Fs.make_dir_all("$SDK_DIR/.git")?
+        std.sync.Shared.with_mutex(tools) { mut t => t.revision = OTHER_REV }
+        assert start_fixture(opts) is .Err(e) && e.contains("revision does not match")
+        assert runtime_calls(tools).len() == 2
+        std.sync.Shared.with_mutex(tools) { mut t => t.revision = SDK_REV; t.changes = "?? cli/new.blood\n" }
+        assert start_fixture(opts) is .Err(e) && e.contains("clean SDK revision")
+        let calls = runtime_calls(tools)
+        assert calls.len() == 4
+        assert calls[2].args == ["rev-parse", "HEAD"]
+        assert calls[3].args == ["status", "--porcelain", "--untracked-files=normal", "--", "cli", "packages", "host/src", "workspace.blood"]
+        for bad in ["[]", "{}", "{\"version\":22}", "{\"version\":\"0.0.21\"}", "{\"version\":null,\"version\":\"0.0.22\"}"] {
+            std.sync.Shared.with_mutex(tools) { mut t =>
+                t.changes = ""
+                t.compiler = bad.clone()
+                t.calls.clear()
+            }
+            assert start_fixture(opts).is_err()
+            let attempted = runtime_calls(tools)
+            assert attempted.len() == 3
+            assert attempted[2].program == "blood" && attempted[2].args == ["--version", "--json"] && attempted[2].cwd == "/echo"
+        }
+    }
+}
+
+test "runtime rejects changed sources during and after compilation and wrong CLI versions" {
+    let tools = std.sync.Shared.new_mutex<RuntimeTools>(RuntimeTools { after_build: .Some(OTHER_REV) })
+    defer { std.sync.Shared.release_mutex(move tools) }
+    provide { std.sys.MemFs, std.sys.Env.Test, RuntimeProcess(tools) } {
+        std.sys.Fs.make_dir_all("$SDK_DIR/.git")?
+        let opts = Options { command: "check" }
+        assert start_fixture(opts) is .Err(e) && e.contains("while compiling the CLI")
+        assert runtime_calls(tools).len() == 6
+        std.sync.Shared.with_mutex(tools) { mut t => t.revision = SDK_REV; t.after_build = .None }
+        for wrong in ["marrow 0.3.8", "", "marrow 0.3.7-dev"] {
+            std.sync.Shared.with_mutex(tools) { mut t => t.version = wrong.clone() }
+            assert start_fixture(opts).is_err()
+        }
+        std.sync.Shared.with_mutex(tools) { mut t => t.version = "marrow 0.3.7\n" }
+        let .Ok(rt) = start_fixture(opts) else { assert false; return }
+        assert check_source(rt).is_ok()
+        std.sync.Shared.with_mutex(tools) { mut t => t.revision = OTHER_REV }
+        assert check_source(rt) is .Err(e) && e.contains("SDK changed")
+        std.sync.Shared.with_mutex(tools) { mut t => t.fail_program = "git" }
+        assert check_source(rt) is .Err(e) && e.contains("exit 17") && e.contains("tool failed")
+    }
+}
+
+test "only new nightly builds take their hash from one exact generated constant" {
+    let tools = std.sync.Shared.new_mutex<RuntimeTools>(RuntimeTools {})
+    defer { std.sync.Shared.release_mutex(move tools) }
+    provide { std.sys.MemFs, std.sys.Env.Test, RuntimeProcess(tools) } {
+        std.sys.Fs.make_dir_all("$SDK_DIR/.git")?
+        std.sys.Fs.make_dir_all("$SDK_DIR/packages/sdk")?
+        let path = "$SDK_DIR/packages/sdk/opcodes_gen.blood"
+        for bad in ["", "$GENERATED_HASH$GENERATED_HASH", " $GENERATED_HASH", "pub const SDK_SCHEMA_HASH: u64 = 0xABCDEFu64", "pub const SDK_SCHEMA_HASH: u64 = 0xGBCDEF1234567890u64"] {
+            assert write_text(path, bad).is_ok()
+            assert sdk_fingerprint(SDK_DIR).is_err()
+        }
+        assert write_text(path, "namespace sdk\n$GENERATED_HASH").is_ok()
+        assert start_fixture(Options { command: "pack" }) is .Ok(stable) && stable.pins.release.sdk_schema_hash == "0x0123456789abcdef"
+        let nightly = Options { command: "pack", channel: "nightly" }
+        assert start_fixture(nightly) is .Err(e) && e.contains("Expected Blood 0.0.23")
+        std.sync.Shared.with_mutex(tools) { mut t =>
+            t.compiler = "{\"version\":\"0.0.23\"}"
+            t.revision = OTHER_REV
+            t.version = "marrow 0.3.8"
+            t.calls.clear()
+        }
+        let .Ok(rt) = start_fixture(nightly) else { assert false; return }
+        let calls = runtime_calls(tools)
+        assert calls[2].cwd == "/echo" && calls[2].env.is_none()
+        assert calls[3].cwd == SDK_DIR && calls[3].env is .Some(env) && env.contains("BLOOD_TOOLCHAIN=0.0.23") && env.contains("BLOOD_TOOLCHAIN_AUTO=0")
+        assert rt.pins.release.sdk_schema_hash == "0xabcdef1234567890"
+        assert rt.pins.release.revision == OTHER_REV && rt.pins.release.marrow == "0.3.8"
+    }
+}
+
+test "runtime rechecks saved nightly pins without consulting new schema or compiler defaults" {
+    let tools = std.sync.Shared.new_mutex<RuntimeTools>(RuntimeTools { revision: OTHER_REV, version: "marrow 0.3.6" })
+    defer { std.sync.Shared.release_mutex(move tools) }
+    provide { std.sys.MemFs, std.sys.Env.Test, RuntimeProcess(tools) } {
+        std.sys.Fs.make_dir_all("$SDK_DIR/.git")?
+        std.sys.Fs.make_dir_all("/pack")?
+        let lock = """
+        {"schema":1,"track":"latest","channel":"nightly","mc":"26.4.1","mc_code":260401,
+         "marrow":"0.3.6","host":"26.4.1+1","blood":"0.0.22","host_abi":1,"bmod_abi":4,
+         "sdk_schema_hash":"0xaabbccddeeff1122","world_data_version":5141,
+         "revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mods":[{"id":"echo","version":"0.3.0"}]}
+        """
+        std.sys.Fs.write_atomic("/pack/marrow.lock.json", lock)?
+        let opts = Options { command: "versions", pack: .Some("/pack/test.mpack") }
+        assert start_fixture(opts) is .Err(e) && e.contains("original channel")
+        assert runtime_calls(tools).is_empty()
+        opts.channel = "nightly"
+        let .Ok(rt) = start_fixture(opts) else { assert false; return }
+        assert rt.pins.release.sdk_schema_hash == "0xaabbccddeeff1122"
+        assert rt.pins.release.blood == "0.0.22" && rt.pins.release.marrow == "0.3.6"
+        std.sync.Shared.with_mutex(tools) { mut t => t.revision = SDK_REV; t.calls.clear() }
+        assert start_fixture(opts) is .Err(e) && e.contains("revision does not match")
+        assert runtime_calls(tools).len() == 2
+        assert read_text("/pack/marrow.lock.json") is .Ok(unchanged) && unchanged == lock
+    }
+}
+
+test "live uses a detached checkout, private builds, and an inherited environment with fresh host paths" {
+    let tools = std.sync.Shared.new_mutex<RuntimeTools>(RuntimeTools {})
+    defer { std.sync.Shared.release_mutex(move tools) }
+    provide { std.sys.MemFs, std.sys.Env.Test, RuntimeProcess(tools) } {
+        let opts = Options { command: "guide", mode: .Live, incremental: true }
+        assert start_fixture(opts) is .Err(e) && e.contains("fresh build")
+        assert runtime_calls(tools).is_empty()
+        opts.incremental = false
+        std.sys.Fs.make_dir_all("$SDK_DIR/.git")?
+        std.sys.Fs.make_dir_all("$SDK_DIR/host/build")?
+        std.sys.Fs.write_atomic("$SDK_DIR/host/build/old.jar", "old")?
+        assert start_fixture(opts, "/missing") is .Err(e) && e.contains("requires MARROW_MC264_CP")
+        std.sync.Shared.with_mutex(tools) { mut t => t.calls.clear() }
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.Fs.write_atomic("/bin/blood", "compiler")?
+        std.sys.Env.Test.set("PATH", "/bin")
+        std.sys.Env.Test.set("MARROW_MC264_CP", "host jar")
+        std.sys.Env.Test.set("MARROW_BLOOD", "old")
+        std.sys.Env.Test.set("MARROW_SDK", SDK_DIR)
+        std.sys.Env.Test.set("BLOOD_TOOLCHAIN", "0.0.19")
+        std.sys.Env.Test.set("BLOOD_TOOLCHAIN_AUTO", "1")
+        let .Ok(rt) = start_fixture(opts) else { assert false; return }
+        assert rt.sdk == "/temp/source" && rt.store.is_none()
+        assert kind("/temp/source/host/build/old.jar") is .Ok(.Missing)
+        assert read_text("$SDK_DIR/host/build/old.jar") is .Ok("old")
+        let calls = runtime_calls(tools)
+        assert calls.len() == 11
+        assert calls[3].program == "git" && calls[3].args == ["clone", "--quiet", "--local", "--shared", "--no-checkout", SDK_DIR, "/temp/source"]
+        assert calls[4].program == "git" && calls[4].args == ["switch", "--quiet", "--detach", SDK_REV]
+        for i in 4..calls.len() { assert calls[i].cwd == "/temp/source" }
+        assert calls[5].args == ["--db", "/temp/db", "build", "cli.main", "--opt=2", "-o", rt.cli.clone()]
+        assert calls[8].program == rt.cli && calls[8].args == ["--version"]
+        let .Some(native) = rt.native else { assert false; return }
+        assert native.starts_with("/temp/source/dist/")
+        assert calls[9].args == ["--db", "/temp/db", "build", "runtime", "--cdylib", "--opt=2", "-o", native.clone()]
+        assert calls[10].program == "bash" && calls[10].args == ["host/src/build-core.sh"]
+        for i in [5u64, 9u64, 10u64] {
+            let .Some(build) = calls[i].env else { assert false; return }
+            assert build.contains("BLOOD_TOOLCHAIN=0.0.22") && build.contains("BLOOD_TOOLCHAIN_AUTO=0")
+            assert !build.contains("BLOOD_TOOLCHAIN=0.0.19") && !build.contains("BLOOD_TOOLCHAIN_AUTO=1")
+            assert build.contains("PATH=/bin")
+        }
+        let .Some(env) = calls[10].env else { assert false; return }
+        assert env.contains("MARROW_MC264_CP=host jar") && env.contains("PATH=/bin")
+        assert env.contains("MARROW_SDK=/temp/source") && env.contains("MARROW_BLOOD=/bin/blood")
+        assert !env.contains("MARROW_BLOOD=old") && !env.contains("MARROW_SDK=$SDK_DIR")
+    }
+}
+
+test "compiler stores isolate checkout, revision, compiler, operating system and architecture" {
+    let compiler = std.json.Value.parse("{\"id\":1}")?
+    let other = std.json.Value.parse("{\"id\":2}")?
+    let store = compiler_store("/echo", SDK_DIR, SDK_REV, compiler, .Linux, "aarch64")
+    // Frozen versions.py compiler_store outputs, not hashes of the native encoder.
+    assert store == "/echo/.blood/verification/ef71bf837cd7a457ec69c688f1cbadec763ba9b5e46cefee147a7f4d9d7c3c79"
+    assert compiler_store("/echo", SDK_DIR, SDK_REV, compiler, .MacOs, "arm64") == "/echo/.blood/verification/17a4cac4025a459f514c723aa7a19e90d3f8cfdef4d9b2eea1e02337d6531982"
+    assert compiler_store("/echo", SDK_DIR, SDK_REV, compiler, .Windows, "AMD64") == "/echo/.blood/verification/7810179823a294c6497ee76c160441bf51d2a3be607b61279a8eb1beafb9ee7f"
+    assert store != compiler_store("/echo", "/other", SDK_REV, compiler, .Linux, "aarch64")
+    assert store != compiler_store("/echo", SDK_DIR, OTHER_REV, compiler, .Linux, "aarch64")
+    assert store != compiler_store("/echo", SDK_DIR, SDK_REV, other, .Linux, "aarch64")
+    assert store != compiler_store("/echo", SDK_DIR, SDK_REV, compiler, .MacOs, "aarch64")
+    assert store != compiler_store("/echo", SDK_DIR, SDK_REV, compiler, .Linux, "x86_64")
+}
+
+test "compiler store sorts object keys recursively without quoting the compiler object" {
+    for raw in [
+        "{\"version\":\"0.0.22\",\"build\":[{\"z\":true,\"a\":\"é\"}]}",
+        "{\"build\":[{\"a\":\"é\",\"z\":true}],\"version\":\"0.0.22\"}"
+    ] {
+        let compiler = std.json.Value.parse(raw)?
+        assert compiler_store("/echo", SDK_DIR, SDK_REV, compiler, .Linux, "aarch64") == "/echo/.blood/verification/a124e76437977cb4738db80295d6108c99139b11ea7b42833f329711470321fb"
+    }
+}
+
+test "incremental shares only compiler data, never CLI binaries, and falls back while busy" {
+    let tools = std.sync.Shared.new_mutex<RuntimeTools>(RuntimeTools {})
+    defer { std.sync.Shared.release_mutex(move tools) }
+    provide { std.sys.MemFs, std.sys.Env.Test, RuntimeProcess(tools) } {
+        std.sys.Fs.make_dir_all("$SDK_DIR/.git")?
+        std.sys.Fs.make_dir_all("$SDK_DIR/dist")?
+        std.sys.Fs.write_atomic("$SDK_DIR/dist/marrow", "nightly")?
+        let opts = Options { command: "check", incremental: true }
+        let .Ok(first) = start_fixture(opts, "/first") else { assert false; return }
+        let .Ok(next) = start_fixture(opts, "/next") else { assert false; return }
+        let .Some(folder) = first.store else { assert false; return }
+        assert next.store == first.store && next.cli != first.cli && next.native.is_none()
+        let calls = runtime_calls(tools)
+        assert calls[3].args == ["--db", "$folder/db", "build", "cli.main", "--opt=2", "-o", first.cli.clone()]
+        assert calls[10].args == ["--db", "$folder/db", "build", "cli.main", "--opt=2", "-o", next.cli.clone()]
+        let .Ok(owner) = claim_store(first.store, "/private") else { assert false; return }
+        assert owner.db == "$folder/db"
+        for temp in ["/one", "/two"] {
+            std.sync.Shared.with_mutex(tools) { mut t => t.calls.clear() }
+            assert start_fixture(opts, temp).is_ok()
+            assert runtime_calls(tools)[3].args[1] == "$temp/db"
+            assert kind("$folder/building") is .Ok(.Directory)
+        }
+        assert release_store(owner).is_ok()
+        std.sync.Shared.with_mutex(tools) { mut t => t.fail_program = "cli.main" }
+        assert start_fixture(opts) is .Err(e) && e.contains("exit 1")
+        assert kind("$folder/building") is .Ok(.Missing)
+        std.sync.Shared.with_mutex(tools) { mut t => t.fail_program = ""; t.calls.clear() }
+        assert start_fixture(opts).is_ok()
+        assert runtime_calls(tools)[3].args[1] == "$folder/db"
+        std.sync.Shared.with_mutex(tools) { mut t => t.compiler = "{\"version\":\"0.0.22\",\"build\":2}" }
+        assert start_fixture(opts) is .Ok(changed) && changed.store != first.store
+        opts.incremental = false
+        assert start_fixture(opts) is .Ok(fresh) && fresh.store.is_none()
+    }
+}

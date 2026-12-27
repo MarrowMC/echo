@@ -1,0 +1,119 @@
+namespace echo_verify
+
+// The external inspector and game driver are the only substitutes. The source
+// lock, final lock, world checks and scenario files all pass through real code.
+priv struct PackTools {
+    inspection: str = PIN_INSPECT
+    rewrite: str = ""
+    reject: str = ""
+    calls: Vec<std.sys.Command> = []
+}
+
+priv layer PackProcess(tools: std.sync.Shared<std.sync.Mutex<PackTools>>): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let verb = cmd.args[0]
+        let (text, rewrite, fail_step) = std.sync.Shared.with_mutex(tools) { mut data =>
+            data.calls.push(cmd.clone())
+            (data.inspection.clone(), data.rewrite.clone(), data.reject.clone())
+        }
+        let answer = std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
+        if verb == "inspect" {
+            if !rewrite.is_empty() { std.sys.Fs.write_atomic("/work/$rewrite", "{}")? }
+            answer.stdout = move text
+        } else if verb == "rev-parse" { answer.stdout = PIN_REV }
+        else if verb != "status" && verb != "e2e" && verb != "fuse" && verb != "mc-driver" {
+            answer.status = .Code(127)
+        }
+        if verb == fail_step { answer.status = .Code(5) }
+        move answer
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/tool" }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { assert false }
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) { assert false }
+}
+
+priv fn pack_fixture() -> Verifier needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let policy = std.json.decode<Policy>(PIN_POLICY)?
+    let pins = Pins { release: policy.latest.clone(), channel: "stable", track: "latest" }
+    std.sys.Fs.make_dir_all("/sdk/.git")?
+    std.sys.Fs.make_dir_all("/work/mods/echo")?
+    std.sys.Fs.write_atomic("/work/mods/echo/marrow.blood", "Mod {}")?
+    std.sys.Fs.write_atomic("/work/marrow.lock", PIN_SOURCE)?
+    let rt = Runtime { sdk: "/sdk", cli: "/cli", native: .Some("/sdk/lib.so"), pins: move pins }
+    Verifier { root: "/repo", policy: move policy, rt: move rt, temp: "/tmp", mode: .Live }
+}
+
+priv fn pack_commands(tools: std.sync.Shared<std.sync.Mutex<PackTools>>) -> Vec<std.sys.Command> {
+    std.sync.Shared.with_mutex(tools) { mut t => t.calls.clone() }
+}
+
+test "a lock replaced during inspection never authorizes a launch" {
+    for file in ["marrow.lock", "marrow.lock.json"] {
+        let tools = std.sync.Shared.new_mutex<PackTools>(PackTools { rewrite: file.clone() })
+        defer std.sync.Shared.release_mutex(move tools)
+        provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
+            let v = pack_fixture()?
+            std.sys.Fs.write_atomic("/work/marrow.lock.json", PIN_SAVED)?
+            assert drive(v.rt, "/work", "/work/demo.clot", "/work/scenario.json", .None).is_err()
+            let calls = pack_commands(tools)
+            assert calls.len() == 3 && calls[0].args == ["inspect", "/work/demo.clot", "--json"]
+            assert std.sys.Fs.read_text("/work/$file")? == "{}"
+        }
+    }
+}
+
+test "both launches are validated separately and the live driver receives the inspected pack" {
+    let tools = std.sync.Shared.new_mutex<PackTools>(PackTools { reject: "mc-driver" })
+    defer std.sync.Shared.release_mutex(move tools)
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
+        let v = pack_fixture()?
+        std.sys.Env.Test.set("DISPLAY", ":99")
+        let spec = scenario("twice", "26.4.1", "guide", [wait_frames(11)], health(), [wait_frames(23)], true)
+        assert prepare(v.rt, "/work", spec) is .Ok("/work/scenario.json")
+        let replay = std.json.Value.parse(std.sys.Fs.read_text("/work/scenario-reload.json")?)?
+        assert replay.get_view("relaunch").is_none() && replay.get_view("reload_steps").is_none()
+        assert replay.get_view("steps") is .Some(steps) && steps.encode() == "[{\"type\":\"wait\",\"frames\":23}]"
+        let full = std.json.Value.parse(std.sys.Fs.read_text("/work/scenario.json")?)?
+        assert full.get_view("relaunch") is .Some(meta) && meta.encode().contains("saves/guide/data/marrow/fieldguide.msav")
+        assert full.get_view("steps") is .Some(first) && first.encode() == "[{\"type\":\"wait\",\"frames\":11}]"
+        std.sys.Fs.write_atomic("/work/marrow.lock.json", PIN_SAVED)?
+        assert drive(v.rt, "/work", "/work/demo.clot", "/work/scenario.json", .Some("/game")) is .Err(e) && e.contains("exit 5")
+        let calls = pack_commands(tools)
+        assert calls.len() == 6
+        assert calls[0].args == ["e2e", "--scenario", "/work/scenario.json", "--validate"]
+        assert calls[1].args == ["e2e", "--scenario", "/work/scenario-reload.json", "--validate"]
+        assert calls[2].args == ["inspect", "/work/demo.clot", "--json"]
+        assert calls[5].args == ["mc-driver", "--require-runtime", "--agent-jar", "/sdk/host/build/marrow-agent-core.jar",
+            "--dll", "/sdk/lib.so", "--mc", "26.4.1", "--clot", "/work/demo.clot", "--scenario", "/work/scenario.json",
+            "--timeout-sec", "150", "--out-dir", "/work/results", "--keep-gamedir"]
+        assert calls[5].env is .Some(env) && env.contains("TMPDIR=/game") && env.contains("MARROW_SDK=/sdk")
+    }
+}
+
+test "a fused pack is pinned only after checking grants and the compiler override" {
+    let info = PIN_INSPECT.replace("\"mod_count\":1", "\"mod_count\":1,\"assets\":0").replace("\"id\":\"echo\"", "\"id\":\"echo\",\"caps\":\"[]\",\"hooks_mask\":0")
+    let tools = std.sync.Shared.new_mutex<PackTools>(PackTools { inspection: info })
+    defer std.sync.Shared.release_mutex(move tools)
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
+        let v = pack_fixture()?
+        std.sys.Env.Test.set("PATH", "/bin")
+        std.sys.Env.Test.set("BLOOD_BIN", "/old/blood")
+        std.sys.Env.Test.set("MARROW_BLOOD", "/nightly/blood")
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.Fs.write_atomic("/bin/blood", "compiler")?
+        assert fuse(v, "/work", "demo", Binding { name: "echo", caps: ["Hud"] }, 0) is .Err(reason) && reason.contains("grants")
+        assert !std.sys.Fs.exists("/work/marrow.lock.json")?
+        let binding = Binding { name: "echo", caps: [] }
+        assert fuse(v, "/work", "demo", binding, 0) is .Ok("/work/demo.clot")
+        let saved = std.sys.Fs.read_text("/work/marrow.lock.json")?
+        assert check_world(PIN_WORLD, saved).is_ok()
+        assert fuse(v, "/work", "demo", binding, 0) is .Err(problem) && problem.contains("replace")
+        let calls = pack_commands(tools)
+        assert calls.len() == 8 && calls[0].cwd == "/work" && calls[0].program == "/cli"
+        assert calls[0].args == ["fuse", "--compile", "/work/mods", "--sdk", "/sdk", "--mc", "26.4.1", "--no-vessel-patches", "-o", "/work/demo.clot"]
+        let .Some(env) = calls[0].env else { assert false; return }
+        assert env.contains("MARROW_BLOOD=/bin/blood") && !env.contains("BLOOD_BIN=/old/blood")
+    }
+}

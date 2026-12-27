@@ -1,5 +1,60 @@
 # Echo measurements
 
+## Multiblock preview cost
+
+Linux ARM64, Blood 0.0.22, one CPU shared with a host build. The [scale probe](../benchmarks/blueprint_scale.blood) registers one million unrelated offers **on the same subject** plus one blueprint. Its 1,000 × 1,000 checkerboard has a million distinct one-cell runs. The probe publishes the catalog, finds the one build, then verifies 10,000 scattered windows of 32 cells against arithmetic coordinates and part identities. The lookup and traversal loop made **zero heap allocations**. Three runs of the release executable took 0.79, 0.80 and 0.82 s wall time (median 0.40 CPU s); peak resident memory was about 260 MiB. This includes building and dropping the model, not compilation or game startup.
+
+The [window benchmark](../benchmarks/blueprint.blood) isolates the last 32 cells after compilation. Over 15 samples, median time was **100 ns** for a 32-cell run, **99 ns** for a million-cell run and **161 ns** for a million cells in 1,000 runs. All three reported zero allocations and zero copied buffers. These are local CPU measurements, not frame times.
+
+```sh
+blood run benchmarks.blueprint_scale --release
+blood --json bench benchmarks -k blueprint_ --samples 15 --min-ms 80 --warmup-ms 50
+blood test -k "sparse windows" --seeds 64
+```
+
+The [guide](../examples/fieldguide/blueprint.blood) projects at most 32 cells and eight distinct colors per page. Changing angle or layer does not rebuild the model. [Simulator checks](../examples/fieldguide/blueprint_tests.blood) count allocations for geometry separately from text, UI submission and reading the world. A million contributions is **not** a million installed mods, a million independently drawn widgets or a guarantee of any particular frame rate. The format-1 asset limits still apply.
+
+## Verification cost
+
+The [hosted workflow](../.github/workflows/verify.yml) runs the Blood workspace tests, including the checkout audit. It verifies the compiler archive by SHA-256, reuses native objects for the same compiler, and restores the test compilation plan only for identical Blood sources. It never restores test results. Every run sets `BLOOD_NO_VERDICT_CACHE=1`.
+
+### Native verification
+
+Linux ARM64, one CPU, Blood 0.0.22. These are local command timings, **not** GitHub job timings. They exclude runner startup, downloads, cache transfer and extraction.
+
+| Work | Baseline | With reuse | Median speedup |
+| --- | ---: | ---: | ---: |
+| Release, manifest and documentation audit | 76.58 ms, former Python checks | 1.42 ms, built Blood verifier | 54.1× |
+| Full Blood test command, all 270 tests executed | 17.02 s, cold | 2.60 s, identical Blood sources | 6.5× |
+
+- **Audit:** 21 alternating samples per command after one warmup, fresh process each time. The baseline ran the five pre-port checks for release policy, manifest pins, command examples, introductory versions and local links. The native command was `./echo-verify audit` after a separate release build. It calls the argument parser directly, borrows document lines and resolves links relative to the checkout. This comparison includes interpreter startup and test harness overhead, not compilation.
+- **Tests:** three alternating pairs of `blood --db DIR test`, each with a fresh home and database. Cold: 17.50, 16.97, 17.02 s. Restoring just `k2-objects` and `k2-tests/bundle`: 2.56, 2.60, 2.67 s. Median CPU fell from 16.33 to 1.98 s. Objects alone took 6.04 s in a separate run. A disabled save flag and a broken README link each failed two tests even with both caches supplied. Restoring the inputs passed all 270.
+
+The full native command runs the library, consumers in the workspace, indexer and verifier. It takes longer than the old offline-only Python suite below. The 6.5× compares the **same native suite** cold versus cached. Separate Marrow SDK checks and Minecraft are not part of this CI job.
+
+### Hosted workflow history
+
+In the 23 runs observed before this change, all eight non-main branch pushes had a PR run with the same head commit. The new triggers keep the PR run, main pushes and tags, add merge queues and manual dispatch, and isolate deliberate reruns. This is an event comparison, not a measured GitHub speedup. The old median was 14 seconds including queueing; the Python step in [one representative run](https://github.com/MarrowMC/echo/actions/runs/51731152651) started and finished in the same timestamp second.
+
+### Historical offline baseline before the Blood port
+
+Linux ARM64, Python 3.12.3, one pinned core. Before migrating the verifier, we alternated fresh processes running the old unittest suite and the hardened suite, warming both once. These are historical timings, not measurements of the current native workflow. These medians include interpreter startup and child processes. The larger cases add identical small `.blood` files under `packages/echo/src` in disposable copies; they measure staging growth, not in-game player capacity.
+
+| Added sources | Pairs | Before, 61 tests | After, 98 tests | Wall speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 13 | 328.0 ms | 248.1 ms | 1.32× |
+| 128 | 7 | 545.5 ms | 252.0 ms | 2.16× |
+| 512 | 7 | 1260.1 ms | 280.2 ms | 4.50× |
+| 1,024 | 5 | 2231.7 ms | 341.5 ms | 6.54× |
+
+At repository size the suite copied 450 files instead of 2,598 (Python `shutil.copyfile` audit events). The real full-source copy remains a control; the other tests stage small fixtures or check the admission decisions directly. Copying alone took about 39% of the original profiled run. Even removing that cost entirely would not make this checkout five times faster.
+
+### Headless development
+
+The [headless command](../README.md#test-a-mod-without-minecraft) installs the distributed SDK once, runs the selected clients together and lints those same paths. Each invocation starts with a fresh source tree. `--incremental` retains independent CLI and client compiler databases, not an SDK installation, executable or test result. A competing writer falls back to private storage.
+
+Before the native verifier migration, on one Linux ARM64 core, Blood 0.0.22 and Marrow 0.3.7: with the same 134 client tests and three lint targets at measurement time, the former three separate SDK checks took 32.62 s with an already warm CLI. The combined command took 8.15 s median over three warm runs (CPU 32.18 to 8.01 s; largest child about 808 to 697 MiB). The first combined run from empty compiler data took 37.72 s and peaked at about 1,011 MiB. These are local measurements, not an Actions or game startup claim. A deliberately wrong negative chunk calculation failed after a warm pass; restoring the source passed without clearing the store.
+
 ## Interactive paths in the 0.4.0 preview
 
 Baseline `8dd6595` versus the linked reader at `f1ce50b`. Identical [workloads](../benchmarks) on both sides, Linux ARM64, Blood 0.0.22, pinned to one CPU. Median of three run medians in alternating order, 17 samples per run. This measures native operations, not Minecraft FPS.
@@ -14,13 +69,19 @@ Baseline `8dd6595` versus the linked reader at `f1ce50b`. Identical [workloads](
 | Read a long detail | 43 ns | 22 ns | Three heap allocations became zero |
 | Publish 1,000 children of a dynamically named parent | 321 µs | 286 µs | 10,044 allocations became 8,046 |
 
-[Search](../packages/echo/src/reader.blood) compacts earlier matches only when both the original and lowercase queries extend the earlier prefix. An unchanged query keeps selection. Replacements, deletion and topic changes can recover previously excluded rows. [Translated edits](../examples/reader/search_tests.blood) are checked against fresh full searches. Broad queries can still require a full scan.
+[Search](../packages/echo/src/search.blood) compacts earlier matches only when both the original and lowercase queries extend the earlier prefix. An unchanged query keeps selection. Replacements, deletion and topic changes can recover previously excluded rows. [Translated edits](../examples/reader/search_tests.blood) are checked against fresh full searches. Broad queries can still require a full scan.
 
 [Inspection](../packages/echo/src/inspection.blood) checks connectivity only after a contract matches. It still validates every matching provider on connected subjects. [Long notes, translations and properties](../examples/reader/inspection_tests.blood) went from 576 allocations to none across 192 emitted rows. Formatting for display is separate. The dense reader’s build traffic rose from 2,571,908 to 2,643,548 cumulative bytes with optional page links. This is not resident memory.
 
 [Text wrapping](../examples/fieldguide/ui.blood) reuses advances within a single wrap. For 64 KiB of repeated `the quick brown ` prose, simulator instrumentation counted 73,720 width calls before and 14 after. Across 100 draws of a three-row [tooltip](../examples/fieldguide/inspection.blood), the count stayed at 500 on a wide viewport and fell to 300 at 240 logical pixels. Simulated font changes and different scales exercised the saturation check. There is no reliable font revision for retaining widths across draws. The [hidden-client test](../examples/fieldguide/client_tests.blood) measured 128 heap allocations over 128 inactive world HUD draws before the fix and none afterward.
 
 Run `blood --json bench --samples 17 --warmup-ms 80 --min-ms 110 benchmarks` on each revision with identical fixtures. The simulator counts above are not part of that command. Full frame-time, network and post-unload budgets on representative packs remain open.
+
+### Compact notebook writes
+
+Compared with `9c16512`, the [32-pin checkmark benchmark](../benchmarks/edits.blood) allocated **2,688 fewer bytes** per changed or rejected save (about 34,615 to 31,927 cumulative bytes; 68 allocations in both versions). A one-pin edit used 84 fewer bytes. This measures encoding and staging four rows per pin, not disk I/O. Blood 0.0.22 on one Linux ARM64 core, `blood --json bench --samples 7 --warmup-ms 40 --min-ms 60 -k save_checkmark benchmarks`.
+
+Only an encoding over 64 KiB needs the second pass to omit unchecked marks. [Legacy fixtures](../packages/echo/src/project_tests.blood) and [mixed recipe saves](../packages/echo/src/recipe_tests.blood) exercise this separate path, including rejection and readback. The small-edit benchmark does not measure it.
 
 ## Player actions in the 0.3.0 preview
 

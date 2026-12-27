@@ -1,3 +1,4 @@
 Workspace {
-    members: ["packages/echo", "examples/reader", "examples/research", "tools/echo_index", "benchmarks"]
+    toolchain: "0.0.23"
+    members: ["packages/echo", "examples/reader", "examples/research", "tools/echo_index", "tools/echo_verify", "benchmarks"]
 }

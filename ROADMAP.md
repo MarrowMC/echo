@@ -54,7 +54,8 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 - [x] **Local:** [Link articles, lessons and other authors’ pages](docs/library.md#link-pages). Show automatic backlinks, keep the paused step on return and flag missing pages in preview.
 - [ ] Add rich sections, inventory entry points and embedded recipe or scene references. Keep browsing usable without EBI or a website.
 - [ ] Translate controls and disclose fallback languages. Check accents, clipping, keyboard focus and readable scaling in actual frames, not just text labels.
-- [ ] Give lessons isolated 3D models, layers, annotations and camera tracks with reduced motion and a readable diagram fallback.
+- [x] **Local:** Show [layered multiblock previews](docs/field-guide.md#inspect-a-build) in a guide frame using the public build API.
+- [ ] Add isolated game models, annotations and camera tracks with reduced motion and a readable diagram fallback.
 - [ ] Let a third party add an interactive checkpoint or scene track. Seek from a checkpoint and close the preview without changing the camera, world or progress.
 
 ### Personal projects
@@ -157,12 +158,15 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] Keep new features on latest. Refuse the LTS track until a fixes-only release is designated; there is none in the current pins.
 - [x] Build external consumers with the distributed SDK. Inspect grants and test a book-free consumer, an independent kind, an add-on to an add-on and a data-only card.
 - [x] Verify the guide in Minecraft with and without extra authors, inspection and local saves. Distinguish [scripted checks](docs/field-guide.md#what-the-tests-establish) from physical controls and clean restart from crash recovery.
-- [x] [Share verification work](scripts/verify_pack.py) across seven standard packs and optional Wayfinder, match all 40 staged files and allow compiler reuse only outside live checks.
+- [x] **Local:** Run [verification in Blood](tools/echo_verify), package the exact source bytes that passed indexing, and [reuse compilation without skipping tests](docs/perf-ledger.md#verification-cost).
+- [x] [Share verification work](tools/echo_verify/verify.blood) across seven standard packs and optional Wayfinder, match all 40 staged files and allow compiler reuse only outside live checks.
 - [ ] Test sample integrations from a clean release, including a custom editor and a guide-free pack. Fail on private imports, privileged registrations or hardcoded publisher exceptions.
 - [ ] Publish a compatibility kit with example packs, migration tests and supported targets. Version the API, content contracts, formats and saves independently.
 - [ ] Repeat the relevant game and upgrade checks on every supported platform after Blood, Marrow or Minecraft changes. Add one designated LTS for fixes only when available.
 
 ### Reliability and speed
+
+- [x] **Local:** [Map every file](ARCHITECTURE.md#explore-the-code), check compiler dependencies against ownership layers and reject cycles in the atlas build.
 
 - [x] Compare indexed lookups with independent walks, exercise delayed updates and enforce [allocation limits](docs/perf-ledger.md) on frequently repeated reads.
 - [x] **Local:** [Measure navigation, HUD lookups, typing and saving a changed row](docs/perf-ledger.md#interactive-paths-in-the-040-preview). Native timings are not a game frame-rate claim.
@@ -184,6 +188,9 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 ### Spatial planning
 
-- [ ] Rotate and place a blueprint in preview, derive build order and show per-layer material lists.
-- [ ] Compare a plan with loaded blocks. Distinguish missing, different and unknown cells without forcing chunk loads.
+- [x] **Local:** [Index sparse builds](packages/echo/src/blueprint.blood), rotate and page the visible layer, and derive optional recipe totals from the same model.
+- [x] **Local:** [Compare a visible page](packages/echo/src/placement.blood) with loaded blocks on request. Distinguish missing, different and unknown cells without loading chunks.
+- [x] **Local:** [Exercise Marrow’s decoded schematics](tests/wayfinder/schematic_tests.blood). Offer builds by exact subject to any browser without a second registry.
+- [ ] Prove a [setup document](ARCHITECTURE.md#responsibilities-inside-one-project) beyond blocks: two independent providers, stable part IDs, typed port connections and an editable missing-provider state. Check a move, reload and removal without requiring an editor or running machine.
+- [ ] Connect the future EBI browser, add a file-selection workflow, and let machine authors supply orientation-aware state and alternative-part rules.
 - [ ] Show optional ghost overlays only after proving the preview cannot place blocks, change the world or award progress.
