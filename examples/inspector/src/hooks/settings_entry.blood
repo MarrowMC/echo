@@ -1,0 +1,10 @@
+namespace inspector
+
+// Opt-in client config only. No input capture, world access or new key binding.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Save } {
+    hud(start_configured)
+}
+
+pub fn on_config_reload() needs { marrow.Core, marrow.Assets, marrow.Save } {
+    reload_display()
+}

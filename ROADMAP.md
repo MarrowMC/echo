@@ -1,152 +1,197 @@
 # Echo implementation roadmap
 
-**Preview:** the unified library and field guide build for the [pinned Minecraft target](README.md#versions-and-upgrades). [Live controls](docs/field-guide.md#what-the-tests-establish) still require host fixes. Server-verified progress and independent native providers remain open.
-
-[Architecture and agreed principles](ARCHITECTURE.md) · [What Marrow already exposes](ARCHITECTURE.md#marrow-evidence)
-
-**Design goal:** an independently authored add-on can extend another add-on’s public contribution without anyone editing Echo or the target mod. See [current results](#current-results-and-next-work).
-
-The order below follows technical dependencies, not calendar promises. A prototype can establish one capability without establishing all the others. In particular, loading authored data, linking a Blood library and communicating between independently loaded mods are three different results.
-
-## Release path
-
-| Milestone | What someone can actually do | What it unlocks |
-| --- | --- | --- |
-| [0. Integration proof](#0-prove-the-integration-boundary) | Load a contribution, extend it and distinguish linked from independent behavior | An evidence-based packaging and binding choice |
-| [1. Library preview](#1-publish-the-smallest-useful-library) | Create and consume a new kind without a book or an Echo source edit | Stable enough contracts for a first pack |
-| [2. Playable alpha](#2-deliver-one-playable-experience) | Learn a task, try it in the world, get credit and resume later | A complete experience that tests the design |
-| [3. Pack-author preview](#3-let-another-author-rebuild-the-example) | Create, localize, debug, edit and share a variation with no new Blood | Reusable content and a minimal Studio |
-| [4. Authoritative beta](#4-make-shared-worlds-and-updates-dependable) | Collaborate on a server and update a pack without losing history | A candidate for external SDK stabilization |
-| [5. Public library release](#5-release-the-library-on-evidence) | Build and distribute a third-party integration from the published surface | A versioned compatibility commitment |
-| [Expansion](#expansion-without-a-second-framework) | Add advanced learning, production, spatial and authoring experiences | Independently releasable feature families |
-
-## 0. Prove the integration boundary
-
-**Target policy:** [versions.json](versions.json) defines the active release. Use stable by default, nightly by explicit opt-in. New features land on the latest Minecraft track. One designated LTS may receive fixes. Do not infer LTS status from older test results.
-
-Use the [harbor signal example](ARCHITECTURE.md#one-example-from-end-to-end). The minimum output is a query result in a small independent consumer. Do not start by building a book screen.
-
-| Trial | Positive observation | Control that must fail or change the result |
-| --- | --- | --- |
-| A. Blood dependency | An external consumer imports the shared definitions and resolves the named step with no rendering, client or world dependency. | Remove the required package or request an incompatible contract version. The failure identifies that requirement. |
-| B. Static composition | Assemble a guide, a bell cue targeting its step and a separately supplied visual alternative. Boot the real pack and resolve all three from an explicit catalog. | Reverse input order and reorder the guide steps: same targets. Remove the bell: only its dependents lose the binding. Restore it: no hand repair. |
-| C. Native interoperability | A separately built mod publishes a live value. A third-party catalog rule binds to it through Echo’s public path and a second mod sees the result change during play. | Substitute a different owner claiming the same offer ID. Reject it. Disable the real provider: late responses cannot restore credit. |
-
-**How to tell whether C really worked.** Use a value unavailable from ordinary block reads, such as a route’s next waypoint selected by the provider. Only the pack binding identifies the provider. Give the consumer no duplicate route data, package-specific import or privileged path. Change the selected waypoint without rebuilding the pack. A direct service call bypassing Echo’s catalog, a compiled constant or two libraries inside one executable cannot pass this trial.
-
-A and B establish public data composition, not a native interface. C is still open. Until it passes, restrict integrations to linked libraries, authored data and supported host calls.
-
-## 1. Publish the smallest useful library
-
-**Prerequisites:** A for the embedded library, B for pack discovery, C for live independent providers. Keep these claims separate.
-
-1. Start with a consumer outside the library. Describe one typed contribution, resolve a relationship, explain a missing target and render the answer as plain text. Add a failing test for each behavior before adding its implementation.
-2. Build ownership, stable names and fragments, kind and schema versions, explicit dependencies, reverse lookup and diagnostics. Keep runtime handles out of saved references.
-3. Add a small set of composable operations: a typed comparison, an observed duration and an explanation of the current result. Separate reusable definitions from per-use state. Avoid building a universal programming language.
-4. Publish one custom kind and one custom identity **outside** Echo. A second independently authored extension targets it. The authors must not add entries to a central list of supported concepts.
-5. Supply a minimal importer and reproducible pack assembly step. Include a source location, publisher, expected contract, observed mismatch and recovery suggestion in an invalid binding report.
-
-**Pass when:** an external consumer built cleanly against the proposed distribution can query a vanilla block and a contributor-defined route. Add a new cue without modifying the route package, guide or Echo. A standalone research tool uses the rule evaluator without importing a book, quest screen, editor or renderer. The same public inputs produce the same catalog regardless of discovery order. Two competing exclusive providers require an explicit binding; two annotations both survive.
-
-**Do not freeze yet:** public naming syntax, editor format, binary encoding or cross-version promises. A first consumer demonstrates usability; a second unrelated one reveals accidental assumptions.
-
-## 2. Deliver one playable experience
-
-**Prerequisites:** the library preview for reading and planning, plus verified server observations for live credit. A built-in world adapter would not prove trial C.
-
-Build one short journey in a real world. Reuse public reading, timeline, condition and project operations rather than creating bespoke tutorial logic.
-
-1. **Find.** Inspect a vanilla lamp, search by a translated term or open a quest hint. All three lead to the same named lesson step. Back returns to the previous context. No forced tutorial or always-on overlay.
-2. **Understand.** Show a short demonstration with pause, step, replay and captions. Begin with a layer diagram if necessary. Prove a true isolated 3D preview separately before advertising it. No demonstration writes to the world.
-3. **Plan.** Pin a station, attach a note and keep a list of materials. If the player chooses a different recipe, preserve that choice rather than silently substituting an alternative. The project still works with quests disabled.
-4. **Do.** A server verifies a signal at the selected station for a declared interval. Close every Echo screen; gameplay still advances the rule. Record a durable milestone and unlock a second article. No item rewards yet.
-5. **Return.** Reconnect. The player can see a completed milestone, the current station status and the unfinished project independently. Removing the signal must not revoke a one-time achievement.
-
-### One exact rule to test
-
-The example pack requires a redstone reading **greater than zero at the same station for 100 consecutive server ticks**. The station is the saved world, dimension and position; a different identity policy is a different rule. A tick counts once. A gap breaks this example’s streak. The test uses game ticks, not wall-clock seconds.
-
-| Input | Expected result |
-| --- | --- |
-| Ticks 1 through 99 qualify, including a duplicate report for tick 99 | No unlock; progress remains 99 |
-| Tick 100 also qualifies | Exactly one earned milestone and one article unlock |
-| Tick 100 is zero, unavailable, or belongs to another station | No completion for the original station; the reason distinguishes a low reading from no evidence |
-| Ticks 1 through 99 qualify, tick 100 is missing, ticks 101 through 200 qualify | New streak completes at tick 200, not tick 101 |
-| Restart or replace the provider after tick 99; deliver the retired provider’s tick 100 | No completion. Discard the retired report and start a fresh streak unless continuity is independently verified |
-| Replay the interval in an isolated preview or send a completion request from a client | No authoritative change |
-| Stop after storing the milestone but before showing the unlock | Access to the article is reconstructed from the saved milestone on restart |
-| Restart after the unlock, resend the final report, then break the circuit | Earned once; current state can be inactive |
-
-Run the rule first with controlled inputs, then with the actual server adapter. Confirm that chunk availability, the sampled position and the host’s redstone semantics match the definition. An unavailable reading must not be treated as an observed zero. If the adapter cannot distinguish them, mark that condition unsupported until it can.
-
-## 3. Let another author rebuild the example
-
-**Prerequisite:** the playable alpha and an author-facing way to explain errors.
-
-Give a pack maker only the published content documentation and templates. Have them create a second lesson and milestone without writing Blood. The purpose is to expose hidden developer knowledge, not to polish a single bundled example.
-
-- **Text first:** edit localized Markdown, link a named step, embed a scene or recipe reference and compose a condition from registered operations. Show untranslated content through a disclosed fallback language.
-- **Studio first slice:** add a field inspector, document preview, timeline step editing, validation, undo and export. Repeat the no-credit test through the actual editor. A third-party control uses the bundled controls’ entry point. An editor without that control preserves the original data. Reject a stale draft without overwriting a newer edit.
-- **Publish safely:** preview on synthetic input, then validate before activation. Changing a label must not change identity. An invalid replacement leaves the last valid revision active. Cross-pack reference failures should name the owning package and affected content.
-- **Reusable creations:** publish a parameterized template and consume it twice, with separate progress. A third author adds an alternative representation without copying the template.
-
-**Pass when:** a text edit, Studio edit and programmatic build agree on publicly meaningful definitions and behavior. A round trip preserves unknown fields, links, locale keys and stable IDs, not necessarily whitespace. An author can repair an invalid reference from the diagnostic alone. A missing native renderer cannot delete the author’s work.
-
-## 4. Make shared worlds and updates dependable
-
-**Prerequisites:** authoritative progress, draft editing and versioned content. Test on a dedicated server with at least two clients, as well as integrated play.
-
-| Risk | Required demonstration |
-| --- | --- |
-| Team membership | Join, leave and rejoin while a milestone completes. Deliver a delayed team update after departure. The old view is cleared, the late update is discarded and private notes stay local. |
-| Stale data | Deliver duplicate, late and out-of-order changes. Restore from a permitted snapshot. No progress rolls back or crosses worlds. |
-| Pack changes | Upgrade a populated save, reorder definitions, rename one with a declared migration and remove an optional provider. Preserve earned history and show unresolved references. Restore the previous version from the retained copy. |
-| Hidden content | Examine installed client assets, search indexes, translations and network messages as a non-member or pre-unlock player. No confidential entries, private locations or revealing diagnostics are present. |
-| Reward failure | Interrupt before reservation, after reservation and after side effect but before acknowledgement. Reconcile each case. Withhold external payouts where atomic or idempotent delivery cannot be shown. |
-| Runtime failure | Remove a live provider during an evaluation and reload the catalog during playback. No stale credit, leaked subscription, orphaned camera state or loss of unaffected features. |
-| Scale | Measure empty, idle, typical and deliberately dense packs. Exercise concurrent projects, large link sets and frequent reloads. Include memory after unload, worst visible pauses and server tick costs, not just averages. |
-
-**Pass when:** verified server state and each client’s allowed view agree after recovery. Demonstrate that the checks can detect an intentionally duplicated effect or stale update in an isolated test. A green in-memory suite does not replace the dedicated-server result.
-
-## 5. Release the library on evidence
-
-**Release by capability.** The embedded library can ship as a preview after A and the clean consumer checks in milestone 1. Catalog support also requires B. Neither preview requires a dedicated server. Stable multiplayer requires milestone 4. Stable independent live extensions require C; a linked adapter cannot qualify. The full release requires all of these, not every advanced planner. Version the library, catalog format, contribution schemas and experiences separately.
-
-- Build external samples against the distributable SDK in a clean environment. Include a book-free consumer, a new kind supplied by a different mod, an extension of that kind, a data-only pack and a minimal custom editor.
-- Compile bundled features against the public surface. Fail the check if they need internal imports, special package IDs or private registrations. Repeat the demonstration with the bundled guide absent.
-- Publish tested versions and known limits, dependency directions, minimal examples, authoring and upgrade guides, authority and failure behavior, and a compatibility test kit. Keep unsupported combinations explicit.
-- Freeze representative workload sizes and acceptance budgets from prior measurements. Compare equivalent outputs under the same game settings and pack. Require measured overhead to fit those budgets; never depend on Vessel masking extra work.
-- Re-run the relevant canaries after a Blood, SDK or Minecraft upgrade. A compatibility claim names the targets actually exercised; it is not inferred from a shared source tree.
-
-## Shared interface foundation
-
-One Blood API serves the guide, mod interfaces and HUDs. Each step needs an independent consumer and a failure case before the next one depends on it.
-
-1. **Panel placement (implemented).** Share viewport, alignment and reserved-edge rules. Test odd resolutions, exact fits, tiny screens and resizing. An internal stress fixture changes placement at runtime. It is not a player-facing mod.
-2. **Information and player layouts (implemented for linked consumers).** [Signals and profiles](docs/library.md#share-a-live-value) support frame-local measurements and scoped overrides. Players [edit the HUD](docs/field-guide.md#player-hud) by mouse or keyboard. The restart check covers saved placement and checklist progress; missing publishers and invalid data are tested separately. This does not discover running code in unrelated mods.
-3. **Settings and pack menus.** Build searchable settings from Marrow’s types and scopes, with validation, defaults and explicit restart requirements. Compose title, pause, mod list and custom mod screens through the same controls. Preserve a safe route back to the default interface.
-4. **Vanilla integration.** Use supported host hooks for hotbar presentation, world creation, multiplayer, loading and joining. Test cancellation, errors, UI scale and reduced motion. Marrow retains inventory, network, world and permission decisions.
-
-## Expansion without a second framework
-
-Start each track once its dependencies are ready. These are intended directions, not prerequisites for the first release.
-
-| Track | Build on | Proof of value |
-| --- | --- | --- |
-| Interactive lessons | Catalog, timeline and isolated preview | A third party adds a new scene track, camera behavior or interactive checkpoint. Seeking and reduced-motion playback preserve the explanation. |
-| Questbooks and research | Rule state, team scopes and trusted effects | A branching research system or reputation progression uses its own UI. A condition with more than four prerequisites works without exposing an artificial four-parent limit. |
-| Personal and team projects | Pins, stable subjects, scoped sharing | First show dependent tasks, assignments and work resumed across sessions. Then reserve stock across two competing projects without counting any item twice. |
-| Production planning | Project reservations, verified recipe contracts, optional EBI adapter, unit-aware quantities | Start with a finite batch including reusable tools and byproducts. Then add machine rates, power and uncertain yields. Explain unsolved feedback loops. Flag changed recipes before revising a chosen plan. |
-| Spatial planning | Structure data, transforms, world reads and preview isolation | First rotate a blueprint and derive build order and per-layer materials. Then compare against loaded blocks. Add ghost overlays only after unloaded areas stay unknown and preview cannot place blocks. |
-| Studio and player publishing | Reusable forms, safe preview, permissions and source round trips | Prove visual scene editing before composing reusable logic and diagrams. Add player publishing after permission and conflict checks. Reopen the result externally without dropping unfamiliar contributions. Desktop and web apps need separate feasibility trials. |
+**Echo is one Blood library for in-game information and interfaces.** The first playable path is **inspect a block, understand it, plan the build, come back later**. The [field guide](docs/field-guide.md) demonstrates that path. Installing the library alone adds no screen, rule or shortcut.
 
 ## Current results and next work
 
-- **Library and data composition (A and B):** the [external reader](examples/reader) exercises typed contracts, discovery, stable choices, catalog replacement and observation lifetimes. The [Minecraft inspector](scripts/verify_pack.py) covers order, absence, restoration, add-ons, mismatched versions and six in-place reload attempts (three accepted and three rejected). The [research example](examples/research) uses the rules without a guide.
-- **Typed behavior (linked):** An external [kiln alarm](examples/reader/extension_tests.blood) and an internal stress fixture each define a payload, validation, evaluation and presentation. Echo resolves their public contracts. This does not establish native provider interoperability (C).
-- **Find and understand:** [translated search](docs/field-guide.md), a lamp shortcut and a hint open the same lesson. [Keeper](tests/addons/keeper) adds two articles with JSON. With [block inspection](docs/field-guide.md#block-inspection) enabled, a real crosshair hit also leads to related pages. The lessons themselves use authored diagrams, not an isolated 3D simulation.
-- **First contribution:** a [single author file](docs/field-guide.md#make-a-block-card) can supply a page and a block detail. The native preview runs without a game and the same file can be built without any sample content.
-- **Plan and return:** [local projects](docs/field-guide.md#local-projects) store the named frame, note, personal rows, exact recipe, ingredient counts and marks. Recipes are authored choices, not inventory scans or automatic production plans. Location pins and team access remain open.
-- **Still open:** the [server probe](docs/server-observations.md) cannot distinguish powered, unpowered and unloaded positions on the tested loader. The [native provider experiment](README.md#native-provider-limit) does not establish C. Neither result supports quest credit.
+**27 December 2026** · Echo 0.4.0 preview · [Minecraft 26.4.1, Marrow 0.3.7, Blood 0.0.23](versions.json)
 
-**Next:** use the [interface foundation](#shared-interface-foundation) for a settings screen backed by real Marrow option types and scopes. Check reset, rejected writes and restart requirements before attempting menu replacement. Verify remapping and unbinding through Minecraft’s Key Binds screen before relying on configurable shortcuts. Revalidate server observations before enabling quest credit.
+A tick covers only the behavior described. Checked work is in [main at f861fc2](https://github.com/MarrowMC/echo/tree/f861fc2b3b2be333e68ea8ae326caa633d7998f9) unless marked **Local** (tested, not merged). Open **Marrow** items need a host capability or proof on that host. Tasks vary in size; the count is not a completion percentage.
+
+**Next:** build a permission-aware mod list and settings entry point using the shared screen lifecycle. Keep quest credit disabled until a [server reading](docs/server-observations.md) proves when and where it was sampled.
+
+[Library](#0-prove-the-integration-boundary) · [Player journey](#2-deliver-one-playable-experience) · [HUD and menus](#shared-interface-foundation) · [Authoring](#3-let-another-author-rebuild-the-example) · [Multiplayer](#4-make-shared-worlds-and-updates-dependable) · [Release](#5-release-the-library-on-evidence) · [Longer term](#expansion-without-a-second-framework)
+
+## Release path
+
+The library preview can stand on its own. The [starter integration](docs/field-guide.md#what-the-tests-establish) has been exercised on Minecraft Java Edition through the pinned host. A playable alpha needs **earned progress**, not just a quest hint. The author preview needs a second author to rebuild the example. The shared-world beta needs a dedicated server and two clients. A stable release needs the relevant compatibility proofs, not every advanced planner. See [design and responsibilities](ARCHITECTURE.md#where-the-boundaries-go).
+
+## 0. Prove the integration boundary
+
+- [x] **A. Link Blood code.** Use [one dependency](packages/echo/marrow.blood) from an outside package with no game, files, UI, permissions or tick hooks. Run [research](examples/research) without a book.
+- [x] **B. Combine data.** Let an author target a public block or route, then let another author extend that contribution without changing the original mod or Echo.
+- [x] Resolve the [Harbor step, bell and visual alternative](examples/content) in the inspector. Reorder them, remove and restore an add-on, add a new one and detect the wrong version. This proves links, not sound playback.
+- [x] Define a [kiln alarm](tests/reader/core/extension_tests.blood) outside Echo. Bind the chosen data once and let the linked mod validate, evaluate and present it.
+- [x] Keep [Wayfinder](tests/wayfinder/README.md) an opt-in internal stress test. It uses the public API, keeps the old marker on a bad edit and stays out of normal packs and public examples.
+- [ ] **Marrow:** **C. Connect running mods.** Read a changing waypoint from a separately built provider selected only by the pack. No duplicate data, shared globals, provider import or rebuild. [Manifest exports alone are insufficient](README.md#native-provider-limit).
+- [ ] **Marrow:** authenticate that provider, its permissions and its lifetime. Reject a different owner claiming the same name and discard late replies after unload or revocation.
+
+## 1. Publish the smallest useful library
+
+- [x] Give each public definition a publisher, stable name, kind and version. Link to named parts rather than row numbers or translated labels.
+- [x] [Import bounded assets](packages/echo/src/assembly/pack.blood), reject wrong publishers and duplicates, and explain missing, circular or mismatched links with [source diagnostics](packages/echo/src/core/diagnostics.blood).
+- [x] [Index links](packages/echo/src/core/snapshot.blood) in both directions. Keep every compatible annotation in a stable order; require a choice when exclusive offers compete.
+- [x] [Prepare and swap a catalog](packages/echo/src/core/session.blood) with its consumer state. Keep the old one on failure and reject work requested against an older revision.
+- [x] Switch between prepacked indexes [inside the inspector](examples/inspector/src/reload.blood). This is not a general file watcher or a live code reload.
+- [ ] Let packs hide or replace permitted fields explicitly. Explain which layer won, reject competing edits and never grant new authority through an override.
+- [ ] Extend matching beyond names and versions to declared units, side, scope, clock and allowed conversions. Never treat two numbers as interchangeable by default.
+- [ ] Make an update retire subscriptions, playback resources and old permissions at a defined frame or tick boundary, including during an active lesson.
+
+## 2. Deliver one playable experience
+
+### Block information
+
+- [x] Enable [Waila-style inspection](docs/field-guide.md#block-inspection) per pack. Read the actual crosshair and one loaded block, show its name and ID, and clear the card when the target disappears.
+- [x] Combine tips and live state properties from several authors. Respect the pack’s detail limit and the player’s visibility, position and scale.
+- [x] Open the matching article from the visible card, offer a choice when appropriate and omit the link when there is no article.
+- [ ] Let other mods supply live machine, entity or item details through approved sources, with source, freshness and missing-data explanations. Never expose private inventory by default.
+
+### Wiki and guided lessons
+
+- [x] [Search translated articles](examples/fieldguide) by name, words and captions. Restore the previous search, highlight and paused frame with Back.
+- [x] Reach the same named lesson from a block, translated search or hint. Keep a topic chooser distinct from a cleared search.
+- [x] Play [captioned 2D diagrams](packages/echo/src/features/guide/playback.blood), pause, step, seek and replay without changing the world.
+- [x] **Local:** [Link articles, lessons and other authors’ pages](docs/library.md#link-pages). Show automatic backlinks, keep the paused step on return and flag missing pages in preview.
+- [ ] Add rich sections, inventory entry points and embedded recipe or scene references. Keep browsing usable without EBI or a website.
+- [ ] Translate controls and disclose fallback languages. Check accents, clipping, keyboard focus and readable scaling in actual frames, not just text labels.
+- [x] **Local:** Show [layered multiblock previews](docs/field-guide.md#inspect-a-build) in a guide frame using the public build API.
+- [ ] Add isolated game models, annotations and camera tracks with reduced motion and a readable diagram fallback.
+- [ ] Let a third party add an interactive checkpoint or scene track. Seek from a checkpoint and close the preview without changing the camera, world or progress.
+
+### Personal projects
+
+- [x] [Pin an article or named step](docs/field-guide.md#local-projects), add a note and manual materials, check rows, resume the exact step or confirm removal. No quest required.
+- [x] Compare authored recipes and keep the selected version, quantities and marks. Flag missing or changed recipes rather than silently substituting another.
+- [x] Keep the default notebook temporary. With opt-in local saves, restore the project and HUD after a clean restart in the same world and profile, without world-write access.
+- [x] Protect the last accepted document on invalid input, rejected writes and profile changes. An unreadable document is not an empty one.
+- [ ] Pin a physical location separately from a page. Distinguish a place, an individual machine and a production line when replacing or moving blocks.
+- [ ] Add dependent tasks, assignees and shared projects with explicit sharing. Keep private notes local and resume unfinished work across sessions.
+
+### Rules, quests and research
+
+- [x] [Evaluate thresholds and durations](packages/echo/src/features/rules/rules.blood) without a screen. Use the author’s definition of identity and keep progress independent for each use.
+- [x] [Distinguish zero, a missing tick and an unsupported source](tests/reader/rules/observation_tests.blood). Ignore duplicates and retire a lost source. These are controlled inputs, not server credit.
+- [x] Show a quest hint as a link to a lesson. Opening it cannot complete a quest.
+- [x] **Local:** [Compare numbered station readings](docs/server-observations.md#current-pinned-host) with independent vanilla checks. Keep the markers on failure. The verifier catches a stale positive; it does not repair the source.
+- [ ] **Marrow:** supply one trustworthy server tick, world, dimension, position and measurement or absence together. Do not load a chunk just to check it.
+- [ ] Run the rule with all screens closed, record one durable milestone and derive the next article unlock from it. Show current state, earned history and unfinished plans separately after reconnecting.
+- [ ] Build an optional questbook with chapters, branches, prerequisites, discovery, tracking and explanations. Support more than four prerequisites; reject circular requirements without banning wiki links.
+- [ ] Prove a separate research or reputation system can reuse those conditions and milestones with its own UI, progression and reward policy.
+
+### One exact rule to test
+
+A pack, not Echo, asks for **positive power at the same station for 100 consecutive server ticks**. The station is a saved world, dimension and position. Repeat these controls with the server adapter before enabling credit.
+
+| Test input | Required result |
+| --- | --- |
+| Qualifying ticks 1–99, including a repeat of tick 99 | Still 99; nothing earned |
+| Tick 100 also qualifies | Exactly one milestone and one article unlock |
+| Tick 100 is zero, absent or from another station | No completion; distinguish an observed failure from missing evidence |
+| Tick 100 is missing; ticks 101–200 qualify | Complete at 200, not 101 |
+| Provider changes after 99; its predecessor reports 100 | Discard the old report and start fresh unless continuity is independently proven |
+| Client claims success or an author replays a preview | No change to server progress |
+| Stop after saving the milestone but before displaying the unlock | Reconstruct access on restart |
+| Reconnect, replay the last tick and break the circuit | No duplicate award; show inactive power without revoking earned history |
+
+## Shared interface foundation
+
+### HUD and live information
+
+- [x] [Position panels](packages/echo/src/base/layout.blood) around reserved space, stack widgets and omit anything that cannot fit. Exercise tiny screens, odd sizes and resizes.
+- [x] Share a [typed reading](packages/echo/src/features/ui/signal.blood) across displays in a frame. Show frame intervals, a timer, optional block details and a saved checklist tally in the example.
+- [x] [Edit a HUD](docs/field-guide.md#player-hud) by mouse or keyboard. Show, hide, move, scale, reset, apply or cancel a widget. Keep overrides for temporarily absent publishers.
+- [x] Keep passive widgets out of gameplay input and hide them behind vanilla screens or a hidden HUD. Leave focus and input ownership to the active editor.
+- [ ] Let players build their own information panels from published values, labels, units and conditions rather than choosing only the example’s meters.
+- [ ] Let mods and packs supply reusable widgets, themes and layout presets. Test competing widgets, unavailable readings and returning publishers without erasing player overrides.
+
+### Settings and controls
+
+- [x] **Local:** [Search and edit a settings draft](docs/library.md#edit-settings) by stable key. Keep filtered edits, support read-only and restart notices and preserve the draft on rejection.
+- [x] **Local:** Change the [guide’s own settings](docs/field-guide.md#reader-settings) and return to the same search. Check session reset and opt-in world persistence after relaunch.
+- [x] **Local:** [Edit a number and a startup catalog](docs/library.md#settings-in-a-second-mod) in the independent inspector. Reject invalid batches, apply spacing live and load the chosen catalog on relaunch.
+- [x] **Local:** [Register the guide and HUD actions in Minecraft Key Binds](examples/fieldguide/src/client/controls.blood). Verify conflict, unbind, remap, reset and restart persistence without an Echo key file.
+- [x] **Local:** [Exercise desktop input](docs/field-guide.md#native-input-check) through the game. Keep camera movement, movement keys, attack and hotbar scrolling out of the world while the guide owns the screen.
+
+### Menus and vanilla screens
+
+- [ ] Compose reusable controls, navigation, dialogs and accessible focus order. Always leave a working route back to vanilla when a theme or plug-in fails.
+- [ ] Let packs replace the title and pause menus and let a mod build a custom screen using the same controls as Echo.
+- [ ] **Next:** Populate a mod list with installed versions, status and supported actions. Open each participating mod’s settings without granting cross-mod write access.
+- [ ] **Marrow:** customize the hotbar presentation while Minecraft retains inventory, selection and gameplay behavior.
+- [ ] **Marrow:** support world selection and creation, server lists, connecting, joining, disconnects and errors. Test cancellation without losing the previous screen.
+- [ ] **Marrow:** show genuine generation and loading phases, optional map visuals and reduced motion. Show an unknown duration rather than inventing progress.
+
+## 3. Let another author rebuild the example
+
+### Content and pack tools
+
+- [x] Start with [one JSON card](examples/starter/woodshop/logs.json) for an article, a block detail or both. Infer the block when appropriate and keep its identity separate from the generated parts.
+- [x] [Preview a sample offline](tools/echo_index) and validate through the same reader and block rules used in game. Report errors in the author’s field names.
+- [x] Build a card or publisher folder without the sample atlas or shortcuts. Add [Keeper](tests/addons/keeper) articles, tips and a recipe without editing the original guide.
+- [x] [Preview several block states](https://github.com/MarrowMC/echo/pull/8) in argument order with one catalog load. Stop on bad input without losing earlier output.
+- [ ] Author localized Markdown, link named steps, embed scenes or recipes and compose conditions from registered operations without writing Blood.
+- [ ] Package a parameterized template. Use it twice with separate progress and let another author add a representation without copying the original.
+- [ ] Have a new pack maker build and repair a second lesson and milestone from the published instructions alone. Validate before activation and preserve the last working revision.
+
+### Echo Studio
+
+- [ ] Build the in-game inspector, document preview, timeline editing, validation, undo, redo and export on the same public library. No additional required mod.
+- [ ] Let a third party add a control with an accessible fallback. Preserve unknown data, references, locale keys and IDs when that control is missing.
+- [ ] Verify equivalent behavior from text, visual editing and Blood builders. Reject stale drafts and prove a preview has its own clock and cannot earn rewards.
+- [ ] Extend visual authoring to quest graphs, reusable logic, HUDs and menus. Let players publish or share only where permitted and handle conflicting edits.
+- [ ] Evaluate desktop or web editing separately. Require a lossless round trip and an honest fallback where native renderers are unavailable.
+
+## 4. Make shared worlds and updates dependable
+
+- [ ] Check the same progress rules in an integrated world and on a dedicated server with two clients. Authenticate who asks, for which world and with what permissions.
+- [ ] Support personal, team and world goals. Test joining, leaving and rejoining during completion; revoke old views and discard late team messages.
+- [ ] Negotiate compatible definitions and sync only permitted changes. Recover from gaps, duplicates, reordering, disconnects and restarts without rolling progress back.
+- [ ] Keep undisclosed content out of client assets, search, translations, diagnostics and messages. A hidden button is not access control.
+- [ ] Upgrade a populated save with explicit renames, migrations and rollback. Reject alias cycles, preserve earned history and flag missing sources rather than guessing.
+- [ ] Authorize reward claims on the server. Interrupt before reservation, after reservation and after delivery. Withhold payouts until recovery cannot pay twice or lose the claim.
+
+## 5. Release the library on evidence
+
+### Compatibility and verification
+
+- [x] [Pin each instance](docs/library.md#instance-pins) to exact versions and sources. Default to stable, require explicit nightly selection and recheck older locks without moving a world to today’s defaults.
+- [x] Keep new features on latest. Refuse the LTS track until a fixes-only release is designated; there is none in the current pins.
+- [x] Build external consumers with the distributed SDK. Inspect grants and test a book-free consumer, an independent kind, an add-on to an add-on and a data-only card.
+- [x] Verify the guide in Minecraft with and without extra authors, inspection and local saves. Distinguish [scripted checks](docs/field-guide.md#what-the-tests-establish) from physical controls and clean restart from crash recovery.
+- [x] **Local:** Run [verification in Blood](tools/echo_verify), package the exact source bytes that passed indexing, and [reuse compilation without skipping tests](docs/perf-ledger.md#verification-cost).
+- [x] [Share verification work](tools/echo_verify/src/cli/verify.blood) across seven standard packs and optional Wayfinder, match all 40 staged files and allow compiler reuse only outside live checks.
+- [ ] Test sample integrations from a clean release, including a custom editor and a guide-free pack. Fail on private imports, privileged registrations or hardcoded publisher exceptions.
+- [ ] Publish a compatibility kit with example packs, migration tests and supported targets. Version the API, content contracts, formats and saves independently.
+- [ ] Repeat the relevant game and upgrade checks on every supported platform after Blood, Marrow or Minecraft changes. Add one designated LTS for fixes only when available.
+
+### Reliability and speed
+
+- [x] **Local:** [Separate source, tests and host hooks](ARCHITECTURE.md#repository-layout) without splitting the public library. Validate workspace membership and check for cycles across folders.
+- [x] **Local:** [Map every file](ARCHITECTURE.md#explore-the-code), check compiler dependencies against ownership layers and reject cycles in the atlas build.
+
+- [x] Compare indexed lookups with independent walks, exercise delayed updates and enforce [allocation limits](docs/perf-ledger.md) on frequently repeated reads.
+- [x] **Local:** [Measure navigation, HUD lookups, typing and saving a changed row](docs/perf-ledger.md#interactive-paths-in-the-040-preview). Native timings are not a game frame-rate claim.
+- [x] **Local:** [Retry the Materials notebook](docs/field-guide.md#loading-and-controls) independently of the layout. Use bounded delays, leave invalid data alone and stop reading when the tally recovers.
+- [x] **Local:** Honor an early Settings request after loading the correct preferences. Discard it on Escape or a change of world or profile.
+- [x] **Local:** Limit tooltip measurements once the available width is filled. Test scale and simulated font changes without keeping widths across draws.
+- [x] **Local:** Narrow typed searches and compare with a fresh scan across long translations, paste, backspace, empty queries and topic choices.
+- [x] **Local:** Measure [inspection setup](packages/echo/src/features/ui/inspection.blood) with 1,000 unrelated groups. Check only relevant paths and borrow long labels and values without new allocations.
+- [ ] Compare no Echo, idle and active in identical empty, typical and dense packs. Measure startup, slow frames, server tick time, network traffic, reloads and memory after unload. Set budgets from those runs without relying on Vessel.
+
+## Expansion without a second framework
+
+### Production planning
+
+- [ ] Connect optional EBI item, use and recipe links to the project planner. EBI owns browsing; authored recipes and notes must keep working without it.
+- [ ] Reserve available stock across competing projects without double counting. Distinguish inventory, reservations and player checkmarks.
+- [ ] Solve a finite batch with alternatives, reusable tools, byproducts and units. Preserve the chosen recipe and flag changed inputs before recalculating.
+- [ ] Model rates, machine counts, power and uncertain yields. Explain missing data and unresolved feedback loops rather than inventing an exact answer.
+
+### Spatial planning
+
+- [x] **Local:** [Index sparse builds](packages/echo/src/base/spatial/blueprint.blood), rotate and page the visible layer, and derive optional recipe totals from the same model.
+- [x] **Local:** [Compare a visible page](packages/echo/src/base/spatial/placement.blood) with loaded blocks on request. Distinguish missing, different and unknown cells without loading chunks.
+- [x] **Local:** [Exercise Marrow’s decoded schematics](tests/wayfinder/tests/schematic_tests.blood). Offer builds by exact subject to any browser without a second registry.
+- [ ] Prove a [setup document](ARCHITECTURE.md#responsibilities-inside-one-project) beyond blocks: two independent providers, stable part IDs, typed port connections and an editable missing-provider state. Check a move, reload and removal without requiring an editor or running machine.
+- [ ] Connect the future EBI browser, add a file-selection workflow, and let machine authors supply orientation-aware state and alternative-part rules.
+- [ ] Show optional ghost overlays only after proving the preview cannot place blocks, change the world or award progress.

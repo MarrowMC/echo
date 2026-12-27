@@ -1,0 +1,170 @@
+namespace inspector
+
+test "a rejected inspector batch cannot change either the saved startup catalog or the live spacing" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    load_catalog(sim, "harbor")
+    provide { marrow.SimHost(sim) } {
+        let .Active { session, .. } = start_configured() else { assert false; return }
+        for (bad, expected) in [
+            ("{\"row_height\":\"10\",\"startup\":\"harbor\"}", "Use a row height from 11 to 18"),
+            ("{\"row_height\":\"19\",\"startup\":\"harbor\"}", "Use a row height from 11 to 18"),
+            ("{\"row_height\":\"one\"}", "Use a row height from 11 to 18"),
+            ("{\"row_height\":\"17\",\"startup\":\"../bad\"}", "invalid catalog name"),
+            ("{\"row_height\":\"17\",\"startup\":\"absent\"}", "cannot read inspector:absent.json"),
+            ("{\"row_height\":\"18\",\"unknown\":\"harbor\"}", "Unknown option: unknown"),
+            ("{\"row_height\":\"42\",\"row_height\":\"17\"}", "Duplicate display option"),
+            ("not JSON", "Expected a settings object")
+        ] {
+            assert edit_display(mut session, bad) is .Err(reason) && reason == expected
+            assert session.state().row_height == 13 && session.state().name == "catalog"
+            assert marrow.Save.cfg_get("display", "missing") == "missing"
+        }
+        assert edit_display(mut session, "{\"row_height\":\"18\",\"startup\":\"harbor\"}") is .Ok(.RestartNeeded)
+        assert session.state().row_height == 18 && session.state().name == "catalog"
+        assert session.state().status == "Active: catalog  /  Row height: 18  /  Next launch: harbor"
+        assert edit_display(mut session, "{\"row_height\":\"11\"}") is .Ok(.Applied)
+        assert session.state().row_height == 11 && session.state().name == "catalog"
+        assert session.state().status == "Active: catalog  /  Row height: 11  /  Next launch: harbor"
+        assert edit_display(mut session, "{\"row_height\":\"11\"}") is .Ok(.Unchanged)
+        let .Active { session: fresh, .. } = start_configured() else { assert false; return }
+        assert fresh.state().name == "harbor" && fresh.state().row_height == 11
+        assert fresh.state().status == "Active: harbor  /  Row height: 11"
+    }
+}
+
+test "an unreadable or foreign display version is never a blank configuration" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    provide { marrow.SimHost(sim) } {
+        let .Active { session, .. } = start_configured() else { assert false; return }
+        for (bad, expected) in [
+            ("broken", "Unreadable display settings"),
+            ("{\"format\":2,\"startup\":\"catalog\",\"row_height\":13}", "Invalid display settings"),
+            ("{\"format\":1,\"startup\":\"../bad\",\"row_height\":13}", "Invalid display settings"),
+            ("{\"format\":1,\"startup\":\"catalog\",\"row_height\":19}", "Invalid display settings"),
+            ("{\"format\":1,\"startup\":\"catalog\",\"row_height\":17,\"row_height\":13}", "Unreadable display settings"),
+            ("{\"format\":1,\"startup\":\"catalog\",\"row_height\":13,\"other\":1}", "Invalid display settings")
+        ] {
+            marrow.Save.cfg_set("display", bad)
+            assert start_configured() is .Unavailable(reason) && reason == expected
+            assert edit_display(mut session, "{\"row_height\":\"17\"}") is .Err(reason) && reason == expected
+            assert marrow.Save.cfg_get("display", "") == bad && session.state().row_height == 13
+        }
+    }
+}
+
+test "config before HUD applies once to the original report and defers startup until reopening" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    load_catalog(sim, "harbor")
+    provide { marrow.SimHost(sim) } {
+        reload_display()
+        assert marrow.Core.state_handle_get() == 0
+        configure(sim, "inspector.edit", "{\"row_height\":\"17\",\"startup\":\"harbor\"}")
+        reload_display()
+        let saved = marrow.Save.cfg_get("display", "")
+        assert !saved.is_empty()
+        hud(start_configured)
+        check_active("catalog", 17, false)
+        // A redundant save would canonicalize the JSON again.
+        let padded = " $saved"
+        marrow.Save.cfg_set("display", padded)
+        reload_display()
+        assert marrow.Save.cfg_get("display", "") == padded
+        check_active("catalog", 17, false)
+        on_shutdown()
+        hud(start_configured)
+        check_active("harbor", 17, false)
+        on_shutdown()
+    }
+}
+
+priv fn drawn_row_ys(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<f32> needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Save } {
+    marrow.sim_advance_frame(sim)
+    hud(start_configured)
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<f32>>(sim, |mut st: marrow.SimState| {
+        let ys = Vec.new<f32>()
+        for glyph in st.glyphs { if glyph.id != "title" && glyph.id != "status" { ys.push(glyph.y) } }
+        ys
+    })
+}
+
+test "an accepted edit respaces the drawn rows and a rejected one leaves them in place" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let subjects: Vec<echo.Ref> = [marker("pier:berth"), marker("pier:mast")]
+    put_asset(sim, "inspector/catalog.json", echo.index_json(subjects, []))
+    put_asset(sim, "inspector/queries.json", std.json.encode(subjects))
+    provide { marrow.SimHost(sim) } {
+        assert drawn_row_ys(sim) == [52.0f32, 65.0f32]
+        for (edit, second_row) in [
+            ("{\"row_height\":\"18\"}", 70.0f32), ("{\"row_height\":\"19\"}", 70.0f32),
+            ("{\"row_height\":\"11\",\"startup\":\"absent\"}", 70.0f32), ("{\"row_height\":\"11\"}", 63.0f32)
+        ] {
+            configure(sim, "inspector.edit", edit)
+            reload_display()
+            assert drawn_row_ys(sim) == [52.0f32, second_row]
+        }
+        on_shutdown()
+    }
+}
+
+test "early rejected edits preserve defaults and recovery applies the first valid request" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    provide { marrow.SimHost(sim) } {
+        for bad in [
+            "{\"row_height\":\"18\",\"unknown\":\"x\"}", "{\"row_height\":18}", "broken",
+            "{\"row_height\":\"18\",\"startup\":\"missing\"}"
+        ] {
+            configure(sim, "inspector.edit", bad)
+            reload_display()
+            check_active("catalog", 13, true)
+            assert marrow.Save.cfg_get("display", "missing") == "missing"
+            on_shutdown()
+        }
+        configure(sim, "inspector.edit", "{\"row_height\":\"16\"}")
+        marrow.Save.cfg_set("display", "broken")
+        reload_display()
+        reload_display()
+        assert marrow.Save.cfg_get("display", "") == "broken"
+        marrow.Save.cfg_set("display", "{\"format\":1,\"startup\":\"catalog\",\"row_height\":13}")
+        reload_display()
+        check_active("catalog", 16, false)
+        marrow.Save.cfg_set("display", "broken")
+        reload_display()
+        check_active("catalog", 16, true)
+        assert marrow.Save.cfg_get("display", "") == "broken"
+        on_shutdown()
+    }
+}
+
+test "withdrawing an edit clears its rejection and retries an unreadable display" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    provide { marrow.SimHost(sim) } {
+        configure(sim, "inspector.edit", "{\"row_height\":\"42\"}")
+        reload_display()
+        check_active("catalog", 13, true)
+        configure(sim, "inspector.edit", "")
+        reload_display()
+        check_active("catalog", 13, false)
+        assert marrow.Save.cfg_get("display", "missing") == "missing"
+        on_shutdown()
+
+        marrow.Save.cfg_set("display", "broken")
+        hud(start_configured)
+        let repaired = "{\"format\":1,\"startup\":\"catalog\",\"row_height\":16}"
+        marrow.Save.cfg_set("display", repaired)
+        reload_display()
+        check_active("catalog", 16, false)
+        assert marrow.Save.cfg_get("display", "") == repaired
+        on_shutdown()
+    }
+}

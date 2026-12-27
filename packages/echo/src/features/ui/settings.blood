@@ -1,0 +1,121 @@
+namespace echo
+
+/// The owner supplies policy; a client must not infer write access from a label.
+@derive(Copy, Eq)
+pub enum SettingMode { Live, Restart, ReadOnly }
+
+/// One option from a mod's schema. Values use the owner's text representation.
+pub struct Setting {
+    pub key: str
+    pub label: str
+    pub help: str = ""
+    pub value: str
+    pub default_value: str
+    pub mode: SettingMode = .Live
+}
+
+pub enum SettingError { Invalid { key: str }, Duplicate { key: str }, Unknown, ReadOnly }
+
+/// Values at the last successful apply and the proposed replacement.
+pub struct SettingChange { pub key: str, pub previous: str, pub value: str }
+
+@derive(Copy, Eq)
+pub enum AppliedSettings { Unchanged, Applied, RestartNeeded }
+
+priv struct SettingEntry {
+    field: Setting
+    accepted: str
+    searchable: str
+}
+
+/// A disposable editor. Dropping it cancels all unsubmitted changes.
+pub struct Settings {
+    priv entries: Map<str, SettingEntry>
+    priv hits: Vec<u64>
+    priv query: str = ""
+}
+
+pub fn Settings.new(move fields: Vec<Setting>) -> Result<Settings, SettingError> {
+    let entries = Map.with_capacity<str, SettingEntry>(fields.len())
+    let hits = Vec.with_capacity<u64>(fields.len())
+    for field in move fields {
+        if !fits_line(field.key, 1024) || field.key.trim().is_empty() || field.label.trim().is_empty() {
+            return .Err(.Invalid(field.key.clone()))
+        }
+        if entries.contains(field.key) { return .Err(.Duplicate(field.key.clone())) }
+        let searchable = std.text.lower("${field.key} ${field.label} ${field.help}")
+        let key = field.key.clone()
+        let accepted = field.value.clone()
+        hits.push(entries.len())
+        entries.insert(move key, SettingEntry { field: move field, accepted: move accepted, searchable: move searchable })
+    }
+    .Ok(Settings { entries: move entries, hits: move hits })
+}
+
+pub fn Settings.query(s: Settings) -> view str { s.query }
+
+/// Search labels, descriptions and stable keys, preserving declaration order.
+pub fn Settings.search(mut s: Settings, query: str) {
+    if s.query == query { return }
+    let entries = s.entries.values_view()
+    filter_hits(mut s.hits, entries.len(), s.query, query, { i, words => matches_words(entries[i].searchable, words) })
+    s.query = query.clone()
+}
+
+pub fn Settings.count(s: Settings) -> u64 { s.hits.len() }
+
+/// Indexes belong to the current filter. All edits use the stable key.
+pub fn Settings.result(s: Settings, index: u64) -> Option<view Setting> from { s } {
+    if index >= s.count() { return .None }
+    let entries = s.entries.values_view()
+    .Some(entries[s.hits[index]].field)
+}
+
+priv fn stage_value(mut s: Settings, key: str, move value: Option<str>) -> Result<(), SettingError> {
+    let .Ok(i) = try s.entries.index_of_str(key) else { return .Err(.Unknown) }
+    let rows = s.entries.values_view_mut()
+    if rows[i].field.mode is .ReadOnly { return .Err(.ReadOnly) }
+    rows[i].field.value = move value ?? rows[i].field.default_value.clone()
+    .Ok(())
+}
+
+/// Stage input, including incomplete text. The owner validates on apply.
+pub fn Settings.set(mut s: Settings, key: str, move value: str) -> Result<(), SettingError> {
+    stage_value(mut s, key, .Some(move value))
+}
+
+pub fn Settings.reset(mut s: Settings, key: str) -> Result<(), SettingError> {
+    stage_value(mut s, key, .None)
+}
+
+pub fn Settings.changed(s: Settings) -> u64 {
+    let count = 0u64
+    for row in s.entries.values_view() { if row.field.value != row.accepted { count += 1 } }
+    count
+}
+
+/// Whether applying this draft would require a restart, not the host's current status.
+pub fn Settings.needs_restart(s: Settings) -> bool {
+    for row in s.entries.values_view() {
+        if row.field.mode is .Restart && row.field.value != row.accepted { return true }
+    }
+    false
+}
+
+/// The writer must validate and accept the entire batch or reject it without
+/// side effects. On rejection the complete draft remains available for retry.
+pub fn Settings.apply(mut s: Settings, write: [SettingChange] -> Result<(), str>) -> Result<AppliedSettings, str> from { write } {
+    let changes = Vec.new<SettingChange>()
+    for row in s.entries.values_view() {
+        if row.field.value == row.accepted { continue }
+        changes.push(SettingChange { key: row.field.key.clone(), previous: row.accepted.clone(), value: row.field.value.clone() })
+    }
+    if changes.is_empty() { return .Ok(.Unchanged) }
+    write(changes.view_of())?
+    let restart = s.needs_restart()
+    let rows = s.entries.values_view_mut()
+    for row in mut rows {
+        if row.field.value != row.accepted { row.accepted = row.field.value.clone() }
+    }
+    if restart { .Ok(.RestartNeeded) } else { .Ok(.Applied) }
+}

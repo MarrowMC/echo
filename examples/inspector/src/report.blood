@@ -1,0 +1,210 @@
+namespace inspector
+
+// A consumer, not part of Echo. Changing either the queries or the content
+// needs no new hook or registration in this module.
+priv fn read_asset(name: str) -> Option<str> needs { marrow.Assets } {
+    let bytes = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+    let n = marrow.Assets.read_asset(echo.marrow_asset_hash(name)?, mut bytes.view_of_mut())
+    if n < 0 || n.to_u64() > bytes.len() { return .None }
+    (try std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()])).ok()
+}
+
+@derive(Copy)
+priv enum Style { Subject, Path, Warning }
+
+priv struct Row {
+    id: str
+    label: str
+    style: Style
+}
+
+priv const MAX_ROWS: u64 = 12
+
+priv struct Report {
+    name: str
+    status: str
+    title: str
+    rows: Vec<Row>
+    row_height: u64 = 13
+}
+
+// An invalid first load has no previous view. Once active, a failed reload
+// keeps the whole session and changes only its diagnostic.
+priv enum Inspector {
+    Unavailable { reason: str }
+    Active { session: echo.Session<Report>, warning: Option<str> }
+}
+
+priv fn show_branch(snapshot: echo.Snapshot, root: echo.Ref, mut rows: Vec<Row>) -> Result<(), str> {
+    // Reserve one row for the subject. A single excess leaf rejects the report,
+    // so don't build paths or copy the rest of an oversized branch.
+    let count = 0u64
+    let leaves = Vec.new<echo.Ref>()
+    let walk = snapshot.visit_descendants(root, { key, _, leaf =>
+        count += 1
+        if leaf { leaves.push(key.clone()) }
+        if rows.len() + leaves.len() >= MAX_ROWS { .Stop } else { .Continue }
+    })
+    if walk is .Err(error) { return .Err(error.describe()) }
+    if rows.len() + leaves.len() >= MAX_ROWS { return .Err("Too many results; narrow the queried subjects") }
+    rows.push(Row { id: root.id.clone(), label: "${root.id}  /  $count contributions", style: .Subject })
+    for leaf in move leaves {
+        let label = ""
+        let path = snapshot.visit_path(leaf, { key =>
+            if !label.is_empty() { label.push(" / ") }
+            label.push(key.id)
+            .Continue
+        })
+        if path is .Err(error) { return .Err(error.describe()) }
+        rows.push(Row { id: move leaf.id, label: move label, style: .Path })
+    }
+    .Ok(())
+}
+
+priv fn build_report(publication: echo.Snapshot, name: str) -> Result<Report, str> needs { marrow.Assets } {
+    let .Some(input) = read_asset("inspector:queries.json") else {
+        return .Err("Cannot read queries")
+    }
+    let .Ok(queries) = try std.json.decode<Vec<echo.Ref>>(input) else {
+        return .Err("Invalid queries")
+    }
+    if queries.len() > 8 { return .Err("Inspector accepts at most 8 queries") }
+    let rows = Vec.new<Row>()
+    for query in queries {
+        show_branch(publication, query, mut rows)?
+    }
+    // Unresolved branches are intentionally absent from successful discovery.
+    for notice in publication.read().diagnostics() {
+        if rows.len() >= MAX_ROWS { return .Err("Too many results; inspect the importer diagnostics") }
+        let reason = match notice.issue {
+            .Incompatible { id, .. } => "incompatible $id",
+            _ => notice.issue.describe(),
+        }
+        rows.push(Row { id: notice.owner.id.clone(), label: "${notice.owner.id} / $reason", style: .Warning })
+    }
+    let paths: u64 = 0
+    let issues: u64 = 0
+    for row in rows {
+        if row.style is .Path { paths += 1 }
+        if row.style is .Warning { issues += 1 }
+    }
+    let path_word = if paths == 1 { "path" } else { "paths" }
+    let issue_word = if issues == 1 { "issue" } else { "issues" }
+    let title = "Echo  /  Extension explorer    $paths $path_word    $issues $issue_word"
+    .Ok(Report { name: name.clone(), status: "Active catalog: $name", title: move title, rows: move rows })
+}
+
+priv fn draw(report: Report, status: str, failed: bool) needs { marrow.Ui } {
+    let (width, height) = marrow.Ui.viewport()
+    let panel_w = marrow.Ui.measure_text(report.title, 0, 1.0f32, 0) + 16.0f32
+    for row in report.rows {
+        let w = marrow.Ui.measure_text(row.label, 0, 1.0f32, 0) + 23.0f32
+        if w > panel_w { panel_w = w }
+    }
+    let status_w = marrow.Ui.measure_text(status, 0, 1.0f32, 0) + 16.0f32
+    if status_w > panel_w { panel_w = status_w }
+    let spacing = report.row_height.to_f32()
+    let panel_h = 37.0f32 + report.rows.len().to_f32() * spacing
+    let panel = echo.Panel { width: panel_w, height: panel_h, min_height: panel_h }
+    let safe = echo.Insets { left: 8.0f32, top: 30.0f32, right: 8.0f32 }
+    let .Some(r) = panel.place(width, height, safe) else { return }
+    let bounds = marrow.rect(r.x, r.y, r.w, r.h)
+    marrow.Ui.surface(bounds, marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: 0x111922EEu32, rgba1: 0x49626CFFu32,
+        radius_px: 0, border_half_px: 2, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: marrow.SURF_FLAG_BORDER
+    })
+    marrow.Ui.push_clip(bounds)
+    marrow.Ui.glyph_run("title", report.title, r.x + 8.0f32, r.y + 7.0f32, 0, 1.0f32, 0x89EBCAFFu32, marrow.GLYPH_FLAG_SHADOW)
+    let y = r.y + 22.0f32
+    for row in report.rows {
+        let (x, color) = match row.style {
+            .Subject => (r.x + 8.0f32, 0xB3CFFFFFu32),
+            .Path => (r.x + 15.0f32, 0xF0F4F6FFu32),
+            .Warning => (r.x + 8.0f32, 0xFFBE75FFu32),
+        }
+        marrow.Ui.glyph_run(row.id, row.label, x, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+        y += spacing
+    }
+    let color = if failed { 0xFFBE75FFu32 } else { 0x9BB4C8FFu32 }
+    marrow.Ui.glyph_run("status", status, r.x + 8.0f32, y + 1.0f32, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.pop_clip()
+}
+
+priv fn draw_inspector(inspector: Inspector) needs { marrow.Ui } {
+    match inspector {
+        .Active { session, warning } => {
+            let report = session.state()
+            match warning {
+                .Some(reason) => draw(report, reason, true),
+                .None => draw(report, report.status, false),
+            }
+        },
+        .Unavailable(reason) => {
+            marrow.Ui.glyph_run("status", reason, 16.0f32, 37.0f32, 0, 1.0f32, 0xFFBE75FFu32, marrow.GLYPH_FLAG_SHADOW)
+        },
+    }
+}
+
+priv fn install(move inspector: Inspector) -> u64 needs { marrow.Core } {
+    let .Ok(handle) = std.hot.try_box_new_shared<Inspector>(move inspector) else { return 0 }
+    marrow.Core.state_handle_set(handle)
+    if marrow.Core.state_handle_get() == handle { return handle }
+    let _ = std.hot.try_box_drop<Inspector>(handle)
+    0
+}
+
+/// Either a HUD frame or a reload can open the inspector first.
+priv fn hud(open: () -> Inspector) from { open } needs { marrow.Core, marrow.Ui } {
+    let handle = marrow.Core.state_handle_get()
+    if handle == 0 {
+        let inspector = open()
+        draw_inspector(inspector)
+        let _ = install(move inspector)
+        return
+    }
+    match std.hot.try_box_claim<Inspector>(handle) {
+        .Claimed { value } => {
+            draw_inspector(value)
+            let _ = std.hot.try_box_put<Inspector>(handle, move value)
+        },
+        .Invalid => marrow.Core.state_handle_set(0),
+        .Busy => (),
+    }
+}
+
+// Anchor the pre-edit report before a reload can save a next-launch catalog.
+priv fn update(open: () -> Inspector, change: (move echo.Session<Report>, move Option<str>) -> Inspector) from { open, change } needs { marrow.Core } {
+    let handle = marrow.Core.state_handle_get()
+    loop {
+        let fresh = handle == 0
+        if fresh {
+            handle = install(open())
+            if handle == 0 { return }
+        }
+        match std.hot.try_box_claim<Inspector>(handle) {
+            .Claimed { value } => {
+                let current = if !fresh && value is .Unavailable(_) { open() } else { move value }
+                let next: Inspector = match move current {
+                    .Active { session, warning } => change(move session, move warning),
+                    .Unavailable(reason) => .Unavailable(move reason),
+                }
+                let _ = std.hot.try_box_put<Inspector>(handle, move next)
+                return
+            },
+            .Busy => return,
+            .Invalid => {
+                marrow.Core.state_handle_set(0)
+                if fresh { return }
+                handle = 0
+            },
+        }
+    }
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    let handle = marrow.Core.state_handle_get()
+    if handle != 0 {
+        marrow.Core.state_handle_set(0)
+        let _ = std.hot.try_box_drop<Inspector>(handle)
+    }
+}

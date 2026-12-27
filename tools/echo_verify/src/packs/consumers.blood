@@ -1,0 +1,123 @@
+namespace echo_verify
+
+priv const DEFAULT_CLIENT_NAMES: [str; 3] = ["fieldguide", "inspector", "station"]
+
+priv fn valid_client(name: str) -> bool {
+    for client in DEFAULT_CLIENT_NAMES { if name == client { return true } }
+    name == "wayfinder"
+}
+
+priv fn client_target(policy: Policy, name: str) -> Result<str, str> {
+    if !valid_client(name) { return .Err("unknown client: $name") }
+    .Ok(mod_directory(policy, name))
+}
+
+priv fn default_clients(root: str, policy: Policy, client: Option<str>) -> Result<Vec<str>, str> {
+    if client is .Some(name) {
+        return .Ok([std.path.join(root, client_target(policy, name)?)])
+    }
+    let paths: Vec<str> = []
+    for name in DEFAULT_CLIENT_NAMES {
+        paths.push(std.path.join(root, mod_directory(policy, name)))
+    }
+    .Ok(move paths)
+}
+
+// SDK packages can be nested. Use slash-separated member names on every host.
+priv fn client_members(dir: str, rel: str, mut members: Vec<str>) -> Result<(), str> needs { std.sys.Fs } {
+    let .Ok(listing) = try std.sys.Fs.list_lossless(dir) else { return .Err("cannot list $dir") }
+    if !listing.invalid.is_empty() { return .Err("invalid SDK filename in $dir") }
+    for entry in listing.entries {
+        let name = entry.name
+        if entry.kind == .Dir {
+            let child = if rel == "" { name.clone() } else { "$rel/$name" }
+            client_members(std.path.join(dir, name), child, mut members)?
+        } else if entry.kind != .File {
+            return .Err("unexpected SDK entry: $dir/$name")
+        } else if name == "package.blood" {
+            members.push(rel.clone())
+        }
+    }
+    .Ok(())
+}
+
+// Only the installed SDK treats these external mods as workspace members.
+priv fn sdk_package(target: str, text: str) -> Result<str, str> {
+    let .Some(name) = std.path.file_name_view_in(std.path.host_flavor(), target) else { return .Err("Invalid SDK member: $target") }
+    let field = binding_field(text, "unloaded")?
+    let paths = client_exclusions(field, name)?
+    let qualified: Vec<str> = []
+    for path in paths { qualified.push("$target/$path") }
+    .Ok(replace_binding_field(text, field, std.json.encode(qualified)))
+}
+
+priv fn install_clients(root: str, rt: Runtime, sources: Vec<str>, targets: Vec<str>, sdk: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    if kind(sdk)? != .Missing { return .Err("SDK destination already exists: $sdk") }
+    let packages: Vec<str> = []
+    for i in 0..sources.len() {
+        let source = sources[i]
+        let .Some(name) = std.path.file_name_view_in(std.path.host_flavor(), source) else { return .Err("invalid client path: $source") }
+        check_hook_files(source, name)?
+        let path = std.path.join(source, "package.blood")
+        if kind(path)? != .File { return .Err("Missing or linked package: $path") }
+        packages.push(sdk_package(targets[i], read_text(path)?)?)
+    }
+    run([rt.cli.clone(), "sdk", "install", "--from", rt.sdk.clone(), "--dest", sdk.clone()], root)?
+    if kind(sdk)? != .Directory { return .Err("SDK not installed at $sdk") }
+    for i in 0..sources.len() {
+        let dest = std.path.join(sdk, targets[i])
+        copy_sources(sources[i], dest)?
+        write_text(std.path.join(dest, "package.blood"), packages[i])?
+    }
+    copy_sources(std.path.join(root, ECHO_PACKAGE), std.path.join(sdk, ECHO_PACKAGE))?
+
+    let members: Vec<str> = []
+    client_members(sdk, "", mut members)?
+    if !members.contains(ECHO_PACKAGE) { return .Err("missing $ECHO_PACKAGE/package.blood") }
+    for target in targets {
+        if !members.contains(target) { return .Err("missing $target/package.blood") }
+    }
+    members.sort()
+    let quoted: Vec<str> = []
+    for member in members { quoted.push(std.json.encode(member)) }
+    let list = std.text.join(quoted, ", ")
+    write_text(std.path.join(sdk, "workspace.blood"), "Workspace { members: [$list] }\n")
+}
+
+priv fn test_clients(rt: Runtime, sdk: str, db: str, targets: Vec<str>) -> Result<(), str> needs { std.sys.Process, std.sys.Env } {
+    let tests: Vec<str> = ["blood", "--db", db.clone(), "test", "--release"]
+    let lint: Vec<str> = ["blood", "--db", db.clone(), "lint"]
+    for target in targets {
+        tests.push(target.clone())
+        lint.push(target.clone())
+    }
+    let env = compiler_env(rt.pins.release.blood)
+    env.insert("BLOOD_NO_VERDICT_CACHE", "1")
+    run_env(tests, sdk, env)?
+    run_env(lint, sdk, env)
+}
+
+priv fn check_clients(root: str, policy: Policy, rt: Runtime, sources: Vec<str>, temp: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if sources.len() == 0 { return .Err("no clients selected") }
+    let targets: Vec<str> = []
+    for source in sources {
+        let .Some(name) = std.path.file_name_view_in(std.path.host_flavor(), source) else {
+            return .Err("invalid client path: $source")
+        }
+        let target = client_target(policy, name)?
+        if targets.contains(target) { return .Err("duplicate client: $name") }
+        targets.push(move target)
+    }
+    let sdk = std.path.join(temp, "sdk")
+    install_clients(root, rt, sources, targets, sdk)?
+    let shared: Option<str> = match rt.store {
+        .Some(base) => .Some(std.path.join(base, "clients")),
+        .None => .None,
+    }
+    // Hold only the client database, across both commands, even on a hot rerun.
+    let claim = claim_store(shared, std.path.join(temp, "db"))?
+    let checked = test_clients(rt, sdk, claim.db, targets)
+    release_store(claim)?
+    checked?
+    check_source(rt)
+}

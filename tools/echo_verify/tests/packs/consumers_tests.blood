@@ -1,0 +1,215 @@
+namespace echo_verify
+
+// Only the process boundary is synthetic. The installer leaves a real workspace
+// and nested SDK packages; the checker must replace that workspace, not append.
+priv layer ClientTools(log: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Command>>>, revision: str, fault: str): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(log) { mut calls => calls.push(cmd.clone()) }
+        let step = if cmd.program == "blood" { cmd.args[2] } else { cmd.args[0] }
+        let output = ""
+        if step == "sdk" && fault != "sdk" {
+            let sdk = cmd.args[5]
+            std.sys.Fs.make_dir_all("$sdk/packages/core/prim")?
+            std.sys.Fs.make_dir_all("$sdk/packages/sdk")?
+            std.sys.Fs.write("$sdk/packages/core/prim/package.blood", std.bytes.of_str("prim"))?
+            std.sys.Fs.write("$sdk/packages/sdk/package.blood", std.bytes.of_str("sdk"))?
+            std.sys.Fs.write("$sdk/workspace.blood", std.bytes.of_str("old membership"))?
+        } else if step == "rev-parse" {
+            output = "$revision\n"
+        } else if step == "status" && fault == "dirty" {
+            output = " M packages/sdk/lib.blood\n"
+        }
+        let code: u8 = if fault == step { 1 } else { 0 }
+        std.sys.Output { status: .Code { code }, stdout: move output, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "consumer-test" }
+    fn pid() -> u32 { 42 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) { assert false }
+}
+
+priv fn client_fixture(root: str) -> Result<(Policy, Runtime), str> needs { std.sys.Fs } {
+    let raw = read_text("versions.json")?
+    let .Ok(policy) = try std.json.decode<Policy>(raw) else { return .Err("invalid fixture policy") }
+    let pins = Pins { release: policy.latest.clone(), track: "latest", channel: "stable" }
+    mkdirs("$root/marrow/.git")?
+    for path in ["packages/echo", "examples/fieldguide", "examples/inspector", "examples/station", "tests/wayfinder", "tests/waypoint"] {
+        copy_new("$path/package.blood", "$root/$path/package.blood")?
+    }
+    for name in ["fieldguide", "inspector"] {
+        let dir = "examples/$name/src/hooks"
+        let .Ok(files) = try std.sys.Fs.list(dir) else { return .Err(dir.clone()) }
+        for file in files { copy_new("$dir/${file.name}", "$root/$dir/${file.name}")? }
+    }
+    .Ok((move policy, Runtime { sdk: "$root/marrow", cli: "$root/cli", pins: move pins }))
+}
+
+priv fn exercise_clients(root: str, policy: Policy, rt: Runtime, sources: Vec<str>, temp: str, fault: str = "") -> Vec<std.sys.Command> needs { std.sys.Fs, std.sys.Env } {
+    let log = std.sync.Shared.new_mutex<Vec<std.sys.Command>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    assert mkdirs(temp) is .Ok
+    provide { ClientTools(log, rt.pins.release.revision, fault) } {
+        let result = check_clients(root, policy, rt, sources, temp)
+        assert (result is .Ok) == (fault == "")
+    }
+    let calls = std.sync.Shared.with_mutex(log) { mut entries => entries.clone() }
+    if fault == "invalid" { assert calls.len() == 0; return move calls }
+    let sdk = std.path.join(temp, "sdk")
+    let install: Vec<str> = ["sdk", "install", "--from", rt.sdk.clone(), "--dest", sdk.clone()]
+    assert calls[0].program == rt.cli && calls[0].args == install
+    if fault == "sdk" { assert calls.len() == 1; return move calls }
+    assert calls[1].program == "blood" && calls[1].cwd == sdk
+    assert calls[1].args[0] == "--db" && calls[1].args[2] == "test" && calls[1].args[3] == "--release"
+    let .Some(env) = calls[1].env else { assert false; return [] }
+    assert env.contains("BLOOD_NO_VERDICT_CACHE=1")
+    assert env.contains("BLOOD_TOOLCHAIN=${rt.pins.release.blood}")
+    if fault == "test" { assert calls.len() == 2; return move calls }
+    assert calls[2].program == "blood" && calls[2].cwd == sdk
+    assert calls[2].env == calls[1].env
+    assert calls[2].args[0] == "--db" && calls[2].args[1] == calls[1].args[1] && calls[2].args[2] == "lint"
+    if fault == "lint" { assert calls.len() == 3; return move calls }
+    assert calls.len() == 5
+    assert calls[3].program == "git" && calls[3].cwd == rt.sdk && calls[3].args[0] == "rev-parse"
+    assert calls[4].program == "git" && calls[4].cwd == rt.sdk && calls[4].args[0] == "status"
+    move calls
+}
+
+priv fn manifest_paths(text: str, key: str, expected: Vec<str>) -> bool {
+    let .Ok(field) = binding_field(text, key) else { return false }
+    let .Ok(paths) = try std.json.decode<Vec<str>>(field.value) else { return false }
+    paths.sort()
+    paths == expected
+}
+
+// Inspect what the compiler would load, independent of the selector's path helper.
+priv fn prepared_hook(client: str, temp: str, target: str, active: str) needs { std.sys.Fs, std.sys.Env } {
+    let root = "$temp/sdk-$active"
+    let .Ok((policy, rt)) = client_fixture(root) else { assert false; return }
+    let before = read_text("$client/package.blood")
+    let calls = exercise_clients(root, policy, rt, [client.clone()], "$root/work")
+    let sdk = calls[1].cwd
+    let .Ok(text) = read_text("$sdk/$target/package.blood") else { assert false; return }
+    let .Ok(field) = binding_field(text, "unloaded") else { assert false; return }
+    let .Ok(excluded) = try std.json.decode<Vec<str>>(field.value) else { assert false; return }
+    let .Ok(files) = try std.sys.Fs.list("$sdk/$target/src/hooks") else { assert false; return }
+    assert excluded.contains("$target/marrow.blood") && excluded.len() == files.len()
+    let loaded: Vec<str> = []
+    for file in files {
+        if !excluded.contains("$target/src/hooks/${file.name}") { loaded.push(file.name.clone()) }
+    }
+    assert loaded == ["$active.blood"]
+    assert read_text("$sdk/$target/marrow.blood") == read_text("$client/marrow.blood")
+    assert read_text("$client/package.blood") == before
+}
+
+test "SDK prepares waypoint like any other external member without rewriting Echo" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("echo-waypoint")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let .Ok((_, rt)) = client_fixture(root) else { assert false; return }
+        let log = std.sync.Shared.new_mutex<Vec<std.sys.Command>>([])
+        defer std.sync.Shared.release_mutex(move log)
+        let sdk = "$root/sdk"
+        provide { ClientTools(log, rt.pins.release.revision, "") } {
+            assert install_clients(root, rt, ["$root/tests/waypoint"], ["tests/waypoint"], sdk) is .Ok(())
+        }
+        assert manifest_paths(std.sys.Fs.read_text("$sdk/tests/waypoint/package.blood")?, "unloaded", ["tests/waypoint/marrow.blood"])
+        assert manifest_paths(std.sys.Fs.read_text("$root/tests/waypoint/package.blood")?, "unloaded", ["marrow.blood"])
+        assert read_text("$sdk/packages/echo/package.blood") == read_text("packages/echo/package.blood")
+    }
+}
+
+test "default clients share one fresh distributed SDK, release test and lint" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("echo-clients")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let .Ok((policy, rt)) = client_fixture(root) else { assert false; return }
+        let .Ok(selected) = default_clients(root, policy, .None) else { assert false; return }
+        let calls = exercise_clients(root, policy, rt, selected, "$root/work")
+        let db = std.path.join("$root/work", "db")
+        let tests: Vec<str> = ["--db", db.clone(), "test", "--release", "examples/fieldguide", "examples/inspector", "examples/station"]
+        let lint: Vec<str> = ["--db", db.clone(), "lint", "examples/fieldguide", "examples/inspector", "examples/station"]
+        assert calls[1].args == tests && calls[2].args == lint
+        let sdk = calls[1].cwd
+        assert read_text("$sdk/workspace.blood") == .Ok("Workspace { members: [\"examples/fieldguide\", \"examples/inspector\", \"examples/station\", \"packages/core/prim\", \"packages/echo\", \"packages/sdk\"] }\n")
+        assert read_text("$sdk/packages/echo/package.blood") == read_text("packages/echo/package.blood")
+        assert manifest_paths(std.sys.Fs.read_text("$sdk/examples/station/package.blood")?, "unloaded", ["examples/station/marrow.blood"])
+        assert manifest_paths(std.sys.Fs.read_text("$sdk/examples/inspector/package.blood")?, "unloaded", ["examples/inspector/marrow.blood", "examples/inspector/src/hooks/settings_entry.blood"])
+        assert kind("$root/.blood") is .Ok(.Missing)
+        assert default_clients(root, policy, .Some("reader")) is .Err
+        let _empty = exercise_clients(root, policy, rt, [], "$root/empty", "invalid")
+        let _other = exercise_clients(root, policy, rt, ["$root/tests/reader"], "$root/other", "invalid")
+        let _stale = exercise_clients(root, policy, rt, selected, "$root/work", "invalid")
+        let _duplicate = exercise_clients(root, policy, rt, [selected[0].clone(), selected[0].clone()], "$root/duplicate", "invalid")
+        assert mkdirs("$root/out/station") is .Ok
+        let _missing = exercise_clients(root, policy, rt, ["$root/out/station"], "$root/missing", "invalid")
+        for bad in ["examples/station/marrow.blood", "../marrow.blood", "marrow.blood\", \"marrow.blood"] {
+            assert write_text("$root/examples/station/package.blood", "unloaded: [\"$bad\"]") is .Ok
+            let _invalid = exercise_clients(root, policy, rt, selected, "$root/rejected", "invalid")
+            assert kind("$root/rejected/sdk") is .Ok(.Missing)
+        }
+    }
+}
+
+test "a staged binding wins over checkout sources but keeps its workspace path" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("echo-staged")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let .Ok((policy, rt)) = client_fixture(root) else { assert false; return }
+        for name in ["fieldguide", "inspector", "station", "wayfinder"] {
+            let target = if name == "wayfinder" { "tests/wayfinder" } else { "examples/$name" }
+            let .Ok(one) = default_clients(root, policy, .Some(name.clone())) else { assert false; return }
+            assert one.len() == 1 && one[0] == std.path.join(root, target)
+            let staged = "$root/out/mods/$name"
+            assert copy_sources("$root/$target", staged) is .Ok
+            let original = std.sys.Fs.read_text("$root/$target/package.blood")?
+            let bound = "// bound $name; unloaded: [\"marrow.blood\"]\n$original"
+            assert write_text("$staged/package.blood", bound) is .Ok
+            let calls = exercise_clients(root, policy, rt, [staged.clone()], "$root/check-$name")
+            assert calls[1].args.len() == 5 && calls[1].args[4] == target
+            assert calls[2].args.len() == 4 && calls[2].args[3] == target
+            let sdk = calls[1].cwd
+            let installed = std.sys.Fs.read_text("$sdk/$target/package.blood")?
+            assert installed.starts_with("// bound $name; unloaded: [\"marrow.blood\"]\n")
+            assert installed.contains("\"$target/marrow.blood\"")
+            assert read_text("$root/$target/package.blood") == .Ok(original)
+            assert read_text("$staged/package.blood") == .Ok(bound)
+            assert read_text("$sdk/packages/echo/package.blood") == read_text("packages/echo/package.blood")
+        }
+    }
+}
+
+test "hot checks see edits, avoid a busy client store, release it on failure and recheck the SDK" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("echo-hot")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let .Ok((policy, rt)) = client_fixture(root) else { assert false; return }
+        let hot = Runtime { store: .Some("$root/cache"), ..rt }
+        let .Ok(one) = default_clients(root, policy, .Some("station")) else { assert false; return }
+        let first = exercise_clients(root, policy, hot, one, "$root/first")
+        let db = first[1].args[1]
+        let shared = std.path.join("$root/cache", "clients")
+        assert db.starts_with(shared)
+        let .Ok(held) = claim_store(.Some(shared), "$root/private") else { assert false; return }
+        assert held.db == db
+        let overlap = exercise_clients(root, policy, hot, one, "$root/concurrent")
+        assert overlap[1].args[1] == std.path.join("$root/concurrent", "db")
+        assert release_store(held) is .Ok
+        for fault in ["sdk", "test", "lint", "dirty"] {
+            let failed = exercise_clients(root, policy, hot, one, "$root/failure-$fault", fault)
+            if fault != "sdk" { assert failed[1].args[1] == db }
+        }
+        let original = std.sys.Fs.read_text("$root/examples/station/package.blood")?
+        assert write_text("$root/examples/station/package.blood", "// edited\n$original") is .Ok
+        let again = exercise_clients(root, policy, hot, one, "$root/again")
+        assert again[1].args[1] == db && again[1].cwd != first[1].cwd
+        let prior = std.sys.Fs.read_text("${first[1].cwd}/examples/station/package.blood")?
+        assert !prior.contains("// edited")
+        assert read_text("${again[1].cwd}/examples/station/package.blood") == .Ok("// edited\n$prior")
+    }
+}

@@ -1,0 +1,92 @@
+namespace echo
+
+/// Bound the initial, in-memory catalog. Hosts must also cap reads before allocating.
+pub const ASSET_LIMIT: u64 = 65536
+
+pub const SOURCE_LIMIT: u64 = 64
+
+/// Translate a logical publisher:path into the key Marrow's packer gives
+/// assets/publisher/path. Only the SDK adapter needs this; indexes keep their IDs.
+@budget(max_heap_allocs: 0)
+pub fn marrow_asset_hash(name: str) -> Option<u64> {
+    if !qualified(name, false) { return .None }
+    let bytes: [u8] = name
+    let prefix: [u8] = "assets/"
+    let path: [u8; 263] = [0u8; 263] // Seven prefix bytes plus one qualified name.
+    if prefix.len() + bytes.len() > path.len() { return .None }
+    for i in 0..prefix.len() { path[i] = prefix[i] }
+    let start = 0u64
+    for i in 0..bytes.len() + 1 {
+        let end = i == bytes.len()
+        if end || bytes[i] == ':' || bytes[i] == '/' {
+            if start == 0 && !end && bytes[i] == '/' { return .None }
+            let part = bytes[start..i]
+            if part.is_empty() || std.bytes.eq(part, ".") || std.bytes.eq(part, "..") { return .None }
+            if end { break }
+            path[prefix.len() + i] = '/'
+            start = i + 1
+        } else {
+            if bytes[i] == '\\' { return .None }
+            path[prefix.len() + i] = bytes[i]
+        }
+    }
+    .Some(std.hash.xxh64(path[0..prefix.len() + bytes.len()], 0))
+}
+
+priv fn segment(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") { return false }
+    for c in name.chars() {
+        if c >= 'a' && c <= 'z' { continue }
+        if c >= '0' && c <= '9' { continue }
+        if c != '_' && c != '-' && c != '.' { return false }
+    }
+    true
+}
+
+// Keep authored records closed so typos cannot silently drop an optional
+// attachment. Extension payloads and dictionaries retain their own contracts.
+priv fn named_field(names: [str], key: str) -> bool {
+    for name in names { if name == key { return true } }
+    false
+}
+
+priv fn check_fields(cursor: std.json.Cursor, path: str, required: [str], optional: [str]) -> Option<str> fails { std.json.Bad } {
+    if cursor.kind()? != .Object { return .Some("Expected an object for $path") }
+    let it = cursor
+    let seen = Set.new<str>()
+    loop {
+        let .Some(field) = it.next_field()? else { break }
+        let key = field.key_str()?
+        if !fits_line(key, ASSET_LIMIT) { return .Some("Invalid field name in $path") }
+        if !seen.insert(key.clone()) { return .Some("Duplicate field $path$key") }
+        // The values dictionary has open keys, not a schema of its own.
+        if required.is_empty() && optional.is_empty() { continue }
+        if named_field(required, key) || named_field(optional, key) { continue }
+        let names = required.to_vec()
+        for name in optional { names.push(name.clone()) }
+        return .Some("Unknown field $path$key. Expected: ${std.text.join(names, ", ")}")
+    }
+    for name in required {
+        if !seen.contains(name) { return .Some("Missing field $path$name") }
+    }
+    .None
+}
+
+// Validate a closed record array, optionally with one nested public reference.
+priv fn check_rows(rows: std.json.Cursor, path: str, required: [str], optional: [str], reference: str = "") -> Option<str> fails { std.json.Bad } {
+    if rows.kind()? != .Array { return .Some("Expected an array for $path") }
+    let items = rows
+    let i = 0u64
+    loop {
+        let .Some(row) = items.next_elem()? else { break }
+        let here = "$path[$i]."
+        let issue = check_fields(row, here, required, optional)?
+        if issue.is_some() { return move issue }
+        if !reference.is_empty() && row.opt_field(reference)? is .Some(key) && key.kind()? != .Null {
+            let problem = check_fields(key, "$here$reference.", ["id", "kind", "version"], [])?
+            if problem.is_some() { return move problem }
+        }
+        i += 1
+    }
+    .None
+}

@@ -1,0 +1,28 @@
+namespace benchmarks
+
+// Same 32 cells at the far end. Increase the number of represented cells and
+// then the number of indexed runs independently, without timing publication.
+priv fn blueprint_window(mut b: std.perf.Bencher, rows: u32, width: u32) -> u64 {
+    let runs = Vec.with_capacity<echo.BlockRun>(rows.to_u64())
+    for z in 0..rows.to_u64() {
+        runs.push(echo.BlockRun { x: 0, y: 0, z: z.to_i32(), part: 0, length: width })
+    }
+    let spec = echo.BlueprintSpec {
+        name: "Platform", palette: [echo.BlockPart { state: "works:support" }], runs: move runs
+    }
+    let .Ok(model) = echo.Blueprint.compile(move spec) else { assert false; return 0 }
+    let stop = rows.to_u64() * width.to_u64()
+    let sum = 0u64
+    while b.step() {
+        let next = model.visit(stop - 32, 32, { cell =>
+            sum += cell.pos.x.to_u64() + cell.pos.z.to_u64()
+            .Continue
+        })
+        assert next == stop
+    }
+    sum
+}
+
+pub fn bench_blueprint_32(mut b: std.perf.Bencher) -> u64 { blueprint_window(mut b, 1, 32) }
+pub fn bench_blueprint_million_one_run(mut b: std.perf.Bencher) -> u64 { blueprint_window(mut b, 1, 1000000) }
+pub fn bench_blueprint_million_1000_runs(mut b: std.perf.Bencher) -> u64 { blueprint_window(mut b, 1000, 1000) }

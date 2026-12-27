@@ -1,0 +1,36 @@
+namespace echo_verify
+
+test "commands honor explicit channels and reject ambiguous launches before any tooling" {
+    let .Ok(defaults) = parse_options(["check"], .None) else { assert false; return }
+    assert defaults.channel == "stable" && defaults.track == "latest" && defaults.mode == .Check
+    let .Ok(guide) = parse_options(["guide", "--planner", "--inspect", "--prepare", "--out=a=b", "--channel", "stable"], .Some("nightly")) else { assert false; return }
+    assert guide.persistent && guide.inspect && guide.mode == .Prepare && !guide.extended
+    assert guide.out == .Some("a=b") && guide.channel == "stable"
+    let .Ok(saved) = parse_options(["versions", "--incremental", "one.clot", "--world", "old save"], .Some("nightly")) else { assert false; return }
+    assert saved.incremental && saved.channel == "nightly" && saved.pack == .Some("one.clot") && saved.world == .Some("old save")
+    let .Ok(escaped) = parse_options(["guide", "--out=-x", "--pack-only"], .None) else { assert false; return }
+    assert escaped.out == .Some("-x")
+    let .Ok(map) = parse_options(["atlas", "--out", "dist/architecture", "--incremental"], .None) else { assert false; return }
+    assert map.mode == .Check && map.out == .Some("dist/architecture") && map.incremental
+    let invalid_args: Vec<Vec<str>> = [
+        ["atlas"], ["atlas", "--out", "report", "--prepare"], ["atlas", "--world-save", "--out", "new"],
+        ["guide", "--out", "-h"], ["guide", "--out", "-x"], ["guide", "--out", "--help"],
+        ["pack", "--include-wayfinder", "--case", "wayfinder"], ["pack", "--case", "typo"],
+        ["pack", "--pack-only", "--prepare"], ["pack", "--incremental"], ["pack", "--track", "latest", "--track", "lts"],
+        ["guide", "--out", "x", "--content", "mine"], ["guide", "--out", "x", "--pack-only", "--content", "mine", "--extended"],
+        ["guide", "--out", "--prepare"], ["guide", "--out", "x", "--world-save", "--planner"], ["station", "--inspect"],
+        ["station"], ["versions"], ["versions", "a", "b"], ["audit", "--incremental"], ["exports", "--out", "a"],
+        ["check", "--client", "waypoint"], ["check", "--channel", "beta"], ["check", "--incremental=false"], ["unknown"],
+    ]
+    for invalid in invalid_args { assert parse_options(invalid, .None).is_err() }
+}
+
+test "the ordinary pack matrix excludes fixture and settings bindings" {
+    let .Ok(base) = parse_options(["pack"], .None) else { assert false; return }
+    assert base.mode == .Live
+    assert pack_cases(base) == ["baseline", "reordered", "missing", "restored", "extended", "mismatch", "reload"]
+    let .Ok(extended) = parse_options(["pack", "--include-wayfinder", "--prepare"], .None) else { assert false; return }
+    assert pack_cases(extended) == ["baseline", "reordered", "missing", "restored", "extended", "mismatch", "reload", "wayfinder"]
+    let .Ok(single) = parse_options(["pack", "--pack-only", "--case=settings"], .None) else { assert false; return }
+    assert single.mode == .Pack && pack_cases(single) == ["settings"]
+}

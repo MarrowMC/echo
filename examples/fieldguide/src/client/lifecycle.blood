@@ -1,0 +1,203 @@
+namespace fieldguide
+
+priv struct HudBinding {
+    scope: SaveScope
+    data: Result<Dashboard, HudRetry>
+}
+
+priv enum Screen {
+    Closed
+    Guide { app: App }
+    OpenLayout { scope: SaveScope }
+    Layout { editor: HudEditor }
+    Invalid { error: str }
+}
+
+priv struct Client {
+    screen: Screen = .Closed
+    hud: Option<HudBinding> = .None
+    return_to: Option<App> = .None
+    paused: bool = false
+    owns_screen: bool = false
+}
+
+priv const GUIDE_SCREEN: u16 = 0xEC01u16
+
+priv fn modal(client: Client) -> bool {
+    !(client.screen is .Closed) || client.return_to.is_some()
+}
+
+// The host close operation also closes vanilla containers. An id alone never
+// establishes ownership, and a menu takes precedence over a stale screen id.
+priv fn owns_screen(client: Client) -> bool needs { marrow.Ui } {
+    client.owns_screen && marrow.Ui.gui_screen_id() == GUIDE_SCREEN.to_u32() && marrow.Ui.menu_info().is_none()
+}
+
+// One native screen covers the entire stack, including deferred returns.
+// Keep a refused close alive for retry without consuming further input.
+priv fn sync_screen(mut client: Client) needs { marrow.Ui } {
+    if modal(client) {
+        if !client.owns_screen {
+            client.owns_screen = marrow.Ui.open_local_screen(GUIDE_SCREEN)
+            if !client.owns_screen { close_all(mut client) }
+        }
+    } else if client.owns_screen {
+        client.owns_screen = owns_screen(client) && !marrow.Ui.close_local_screen()
+    }
+}
+
+// One owner across input, ticks and rendering. A claimed box must be returned
+// before it can be dropped, even if the callback closed the last screen.
+priv fn with_client(create: bool, run: (mut Client) -> ()) from { run } needs { marrow.Core, marrow.Ui } {
+    let h = marrow.Core.state_handle_get()
+    let existing = h != 0
+    if !existing {
+        if !create { return }
+        // A passive draw may have no world or be hidden. Build on the stack;
+        // publish only retained state, before opening any native screen.
+        let first = Client {}
+        run(mut first)
+        if !modal(first) && first.hud.is_none() { return }
+        let .Ok(handle) = std.hot.try_box_new_shared<Client>(move first) else { return }
+        marrow.Core.state_handle_set(handle)
+        if marrow.Core.state_handle_get() != handle {
+            let _ = std.hot.try_box_drop<Client>(handle)
+            return
+        }
+        h = handle
+    }
+    match std.hot.try_box_claim<Client>(h) {
+        .Claimed { value } => {
+            if existing { run(mut value) }
+            sync_screen(mut value)
+            let release = !value.owns_screen && value.hud.is_none()
+            let _ = std.hot.try_box_put<Client>(h, move value)
+            if release {
+                marrow.Core.state_handle_set(0)
+                let _ = std.hot.try_box_drop<Client>(h)
+            }
+        },
+        .Invalid => marrow.Core.state_handle_set(0),
+        .Busy => (),
+    }
+}
+
+pub fn on_shutdown() needs { marrow.Core, marrow.Ui } {
+    with_client(false, |mut client: Client| {
+        close_all(mut client)
+        client.hud = .None
+    })
+}
+
+priv fn dismiss(mut client: Client) needs { marrow.Ui } {
+    if client.screen is .Closed { return }
+    if owns_screen(client) { marrow.Ui.set_focus(0) }
+    client.paused = true
+    client.screen = .Closed
+    if client.hud is .Some(hud) && hud.data is .Ok(board) && !board.persistent && board.lens.slot.is_none() && board.profile.is_empty() {
+        client.hud = .None
+    }
+}
+
+// Defer returning to the reader until the next draw, as for the HUD editor.
+// A single Escape may also be visible on the client tick.
+priv fn escape_screen(mut client: Client) needs { marrow.Ui } {
+    if client.screen is .Guide(active) && (active.view is .OpenSettings(_) || active.view is .Settings(_)) {
+        if std.mem.replace(mut client.screen, Screen.Closed) is .Guide(app) {
+            app.view = .Reading
+            client.return_to = .Some(move app)
+            marrow.Ui.set_focus(0)
+        }
+        return
+    }
+    dismiss(mut client)
+}
+
+// A host screen, a hidden HUD or a scope change retires the entire stack.
+// Escape, in contrast, only dismisses the top layer.
+priv fn close_all(mut client: Client) needs { marrow.Ui } {
+    client.return_to = .None
+    client.paused = true
+    dismiss(mut client)
+}
+
+// Ticks can see a disconnect while the host has suspended HUD draws. A
+// reconnect to the same directory must not revive the previous binding.
+priv fn retire_dashboard(mut client: Client, scope: SaveScope) needs { marrow.Ui } {
+    if client.screen is .OpenLayout(requested) && requested != scope { close_all(mut client) }
+    if client.hud is .Some(old) && old.scope != scope {
+        client.hud = .None
+        if client.screen is .Layout(_) { close_all(mut client) }
+    }
+}
+
+priv fn hidden(client: Client) -> bool needs { marrow.Core, marrow.Ui } {
+    if modal(client) {
+        if !owns_screen(client) { return true }
+    } else if marrow.Ui.gui_screen_open() { return true }
+    hud_hidden()
+}
+
+// The native screen isolates gameplay. In Marrow 0.3.7 cancelling an input
+// event also discards the pending text or click, so only intercept Escape.
+pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui } {
+    with_client(false, |mut client: Client| {
+        if !modal(client) { return }
+        if hidden(client) { close_all(mut client); return }
+        if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) {
+            marrow.Core.cancel_event()
+            escape_screen(mut client)
+        }
+    })
+}
+
+// Capture the last displayed subject when opening the guide. Never follow
+// automatically, and never carry a target across a world or profile change.
+priv fn inspection_link(client: Client, reader: echo.Reader) -> Option<Inspected> needs { marrow.Core } {
+    if client.paused { return .None }
+    let .Some(hud) = client.hud else { return .None }
+    let .Ok(board) = hud.data else { return .None }
+    if !board.lens.displayed { return .None }
+    let .Some(card) = board.lens.card else { return .None }
+    if hud.scope != current_scope() || !reader.can_follow(card.subject) { return .None }
+    .Some(Inspected { label: "About: ${card.title}", target: card.subject.clone(), site: board.lens.site })
+}
+
+priv fn open_screen(client: Client, action: ShortcutAction) -> Screen needs { marrow.Assets, marrow.Core } {
+    if action is .Layout { return .OpenLayout(current_scope()) }
+    match open_desk() {
+        .Ok(desk) => {
+            desk.inspected = inspection_link(client, desk.reader)
+            .Guide(App { desk: move desk })
+        },
+        .Err(reason) => .Invalid(move reason),
+    }
+}
+
+/// Ticks own key edges. HUD frames can repeat or miss an entire tap.
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    let requested = shortcut()
+    with_client(requested.is_some(), |mut client: Client| {
+        if client.hud.is_some() || client.screen is .OpenLayout(_) {
+            retire_dashboard(mut client, current_scope())
+        }
+        if !modal(client) {
+            if !client.owns_screen && requested is .Some(action) { client.screen = open_screen(client, action) }
+            return
+        }
+        if hidden(client) { close_all(mut client); return }
+        if client.screen is .Closed { return }
+        // Injected taps can reach a tick without a physical input hook.
+        if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) {
+            marrow.Core.cancel_event()
+            escape_screen(mut client)
+            return
+        }
+        let screen = std.mem.replace(mut client.screen, Screen.Closed)
+        client.screen = match move screen {
+            .Guide(app) => { handle_keys(mut app); .Guide(move app) },
+            .Layout(editor) => { hud_keys(mut editor); .Layout(move editor) },
+            other => move other,
+        }
+    })
+}

@@ -1,0 +1,76 @@
+namespace echo_verify
+
+@derive(std.Json, Eq)
+priv struct Release {
+    mc: str
+    mc_code: u64
+    marrow: str
+    host: str
+    blood: str
+    host_abi: u64
+    bmod_abi: u64
+    sdk_schema_hash: str
+    world_data_version: u64
+    revision: str
+}
+
+@derive(std.Json)
+priv struct Policy {
+    latest: Release
+    lts: Option<Release>
+    nightly_blood: str
+    mods: Map<str, str>
+    test_mods: Map<str, str>
+    sdk: str
+}
+
+@derive(Eq)
+priv struct Pins { release: Release, track: str, channel: str }
+
+priv struct Runtime {
+    sdk: str
+    cli: str
+    pins: Pins
+    native: Option<str> = .None
+    store: Option<str> = .None
+}
+
+priv struct Binding {
+    name: str
+    caps: Vec<str>
+    entry: Option<str> = .None
+    extra: Vec<str> = []
+}
+
+@derive(Copy, Eq)
+priv enum Mode { Check, Pack, Prepare, Live }
+
+priv struct Options {
+    command: str
+    mode: Mode = .Check
+    track: str = "latest"
+    channel: str = "stable"
+    incremental: bool = false
+    out: Option<str> = .None
+    client: Option<str> = .None
+    pack: Option<str> = .None
+    world: Option<str> = .None
+    selected_case: Option<str> = .None
+    include_wayfinder: bool = false
+    extended: bool = false
+    persistent: bool = false
+    inspect: bool = false
+    content: Option<str> = .None
+}
+
+priv struct Scenario { json: str, replay: Option<str> = .None }
+
+priv const STANDARD_CASES: [str; 7] = ["baseline", "reordered", "missing", "restored", "extended", "mismatch", "reload"]
+
+priv struct Verifier {
+    root: str
+    policy: Policy
+    rt: Runtime
+    mode: Mode
+    temp: str
+}

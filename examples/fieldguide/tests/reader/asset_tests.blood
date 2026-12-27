@@ -1,0 +1,114 @@
+namespace fieldguide
+
+test "guide reads reuse one bounded buffer and return only the current UTF-8 bytes" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/demo/full", 0), Vec.filled<u8>(echo.ASSET_LIMIT, 65))
+        st.assets.insert(std.hash.xxh64("assets/demo/short", 0), [195u8, 169u8])
+        st.assets.insert(std.hash.xxh64("assets/demo/empty", 0), Vec.new<u8>())
+        st.assets.insert(std.hash.xxh64("assets/demo/invalid", 0), [195u8])
+        st.assets.insert(std.hash.xxh64("assets/demo/over", 0), Vec.filled<u8>(echo.ASSET_LIMIT + 1, 66))
+    })
+    let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+    provide { marrow.SimHost(sim) } {
+        let .Some(full) = read_asset("demo:full", mut data) else { assert false; return }
+        assert full.len() == echo.ASSET_LIMIT && data[echo.ASSET_LIMIT - 1] == 65
+        let original = std.hash.xxh64(full, 0)
+        assert read_asset("demo:short", mut data) is .Some("é")
+        assert data[0] == 195 && std.hash.xxh64(full, 0) == original
+        for key in ["demo:invalid", "demo:empty", "demo:missing", "demo:over"] {
+            assert read_asset(key, mut data).is_none()
+        }
+        assert read_asset("demo:short", mut data) is .Some("é")
+    }
+}
+
+test "a card-only guide needs no sample shortcut list or diagram atlas" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    install_card(sim)
+    provide { marrow.SimHost(sim) } {
+        let .Ok(desk) = open_desk() else { assert false; return }
+        assert desk.book.shortcuts.is_empty() && desk.art.diagrams.is_empty()
+        bind_world(sim, "sample")
+        marrow.sim_tap_key(sim, marrow.KEY_F7)
+        assert keyboard(desk) is .Idle
+        assert render(mut desk) is .Idle && shown(sim, "result.0")
+        assert !shown(sim, "language") && !shown(sim, "links")
+        desk.book.locales.push("es_es")
+        desk.book.shortcuts.push(Shortcut { label: "Build", target: echo.Ref { id: "demo:timber", kind: "minecraft:block", version: 1 } })
+        marrow.sim_advance_frame(sim)
+        assert render(mut desk) is .Idle && shown(sim, "language") && shown(sim, "links")
+        marrow.sim_tap_key(sim, marrow.KEY_F7)
+        assert keyboard(desk) is .Language
+        assert desk.reader.count() == 1 && desk.reader.enter(0)
+        assert desk.reader.current() is .Some(page) && page.anchor.id == "trees:logs#page"
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/book.json", 0), [123u8])
+        })
+        assert open_desk() is .Err("Invalid guide asset: fieldguide:book.json")
+    }
+}
+
+test "a language change rereads the catalog and preserves the reader on failure" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = reading_fixture()?
+    desk.book.locales.push("es_es")
+    desk.reader.search("signal")
+    provide { marrow.SimHost(sim) } {
+        apply(mut desk, .Language)
+        assert desk.message == "Missing Echo catalog"
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), [123u8, 125u8])
+        })
+        apply(mut desk, .Language)
+        assert desk.message == "Missing Echo lesson index"
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), [255u8])
+        })
+        apply(mut desk, .Language)
+        assert desk.message == "Missing Echo catalog"
+        assert desk.language == 0 && desk.reader.query() == "signal" && desk.reader.count() == 1
+        install_card(sim)
+        apply(mut desk, .Language)
+        assert desk.message.is_empty() && desk.language == 1
+        assert desk.reader.query() == "signal" && desk.reader.count() == 0
+        desk.reader.search("beam")
+        assert desk.reader.result(0) is .Some(page) && page.anchor.id == "trees:logs#page"
+    }
+}
+
+test "diagram art rejects each malformed tile before a pixel is indexed" {
+    assert check_art(one_tile_art("0101............")).is_ok()
+    for height in [15u64, 17] {
+        assert check_art(one_tile_art("0101............", height)) is .Err("Expected 16 pixel rows")
+    }
+    for (row, problem) in [
+        ("...............", "Expected 16 columns"), (".................", "Expected 16 columns"),
+        ("...............2", "Invalid diagram palette index"), ("...............x", "Invalid diagram palette index")
+    ] { assert check_art(one_tile_art(row)) is .Err(reason) && reason == problem }
+    for (left, right) in [("gone", "lamp"), ("lamp", "gone")] {
+        let art = one_tile_art("0101............")
+        art.diagrams.insert("lamp:off", Diagram { left: left.clone(), right: right.clone(), link: false })
+        assert check_art(art) is .Err("Missing tile in fieldguide:diagrams.json")
+    }
+}
+
+test "a tile draws one scaled rectangle per run of colored pixels" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let art = one_tile_art("0011.........1..")
+    let .Some(tile) = art.tiles.get_view("lamp") else { assert false; return }
+    provide { marrow.SimHost(sim) } { stamp(tile, 10.0f32, 20.0f32, 3.0f32) }
+    let drawn = std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| {
+        let runs = ""
+        for (_, r, style) in st.surfaces {
+            let ink = if style.rgba0 == INK { "ink" } else if style.rgba0 == GOLD { "gold" } else { "other" }
+            runs = "$runs$ink ${r.x.to_i32()},${r.y.to_i32()} ${r.w.to_i32()}x${r.h.to_i32()}; "
+        }
+        move runs
+    })
+    assert drawn == "ink 10,65 6x3; gold 16,65 6x3; gold 49,65 3x3; "
+}

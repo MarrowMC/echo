@@ -1,0 +1,128 @@
+namespace echo
+
+/// A stable public name plus the contract required to use it.
+@derive(std.Json, Eq, Hash)
+pub struct Ref {
+    pub id: str
+    pub kind: str
+    pub version: u32
+}
+
+@derive(std.Json)
+pub struct Contribution {
+    pub key: Ref
+    pub target: Option<Ref>
+}
+
+/// Maximum UTF-8 bytes in a lesson frame or saved project step ID.
+pub const STEP_ID_LIMIT: u64 = 256
+
+// C0, DEL, C1 (including NEXT LINE), LINE SEPARATOR and PARAGRAPH SEPARATOR.
+priv fn line_control(ch: u32) -> bool {
+    ch < 32 || (ch >= 127 && ch <= 159) || ch == 0x2028 || ch == 0x2029
+}
+
+/// Check a UTF-8 byte budget and reject line breaks and control characters.
+/// Empty text is valid; the caller decides whether a value is required.
+pub fn fits_line(text: str, max_bytes: u64) -> bool {
+    if text.len() > max_bytes { return false }
+    for ch in text.chars() {
+        if line_control(ch) { return false }
+    }
+    true
+}
+
+/// Maximum encoded size of one owner's document, in bytes.
+pub const SAVE_LIMIT: u64 = 65536
+
+priv fn valid_owner(owner: str) -> bool {
+    fits_line(owner, 128) && !owner.trim().is_empty()
+}
+
+// A reader must never offer a bookmark that the notebook cannot save.
+priv fn valid_step_id(id: str) -> bool {
+    fits_line(id, STEP_ID_LIMIT) && !id.trim().is_empty()
+}
+
+/// Names are publisher:path with an optional stable #part, never list positions.
+priv fn qualified(name: str, allow_part: bool) -> bool {
+    if name.is_empty() || name.len() > 256 { return false }
+    let colon = false
+    let part = false
+    let empty = true
+    for ch in name.chars() {
+        if ch == ':' {
+            if empty || colon { return false }
+            colon = true
+            empty = true
+        } else if ch == '#' {
+            if empty || !colon || part || !allow_part { return false }
+            part = true
+            empty = true
+        } else {
+            if ch == 32 || line_control(ch) { return false }
+            empty = false
+        }
+    }
+    colon && !empty
+}
+
+/// Check syntax and version without requiring the publisher to be installed.
+pub fn Ref.valid(r: Ref) -> bool {
+    r.version != 0 && qualified(r.id, true) && qualified(r.kind, false)
+}
+
+/// A visitor can stop the walk without turning a successful read into an error.
+@derive(Copy, Eq)
+pub enum Visit { Continue, Stop }
+
+/// A zero-based index in a published JSON array. Not part of identity.
+pub struct Origin {
+    pub asset: str
+    pub index: u64
+}
+
+pub enum Issue {
+    Invalid { id: str }
+    InvalidRecipe { id: str }
+    InvalidExtension { id: str, origin: Option<Origin>, reason: str }
+    UnsupportedFormat { version: u32 }
+    Malformed { asset: str }
+    Unreadable { asset: str }
+    TooLarge { asset: str }
+    WrongPublisher { asset: str, id: str }
+    Missing { id: str }
+    Unavailable { target: str, kind: str, version: u32, requested: Option<str> }
+    Ambiguous { target: str, kind: str, version: u32, candidates: Vec<str> }
+    Duplicate { id: str }
+    Cycle { id: str }
+    Incompatible { id: str, expected: Ref, actual: Ref }
+}
+
+pub fn Issue.describe(issue: Issue) -> str {
+    match issue {
+        .Missing(id) => "missing $id",
+        .Cycle(id) => "cycle at $id; remove a required link",
+        .Invalid(id) => "invalid reference $id",
+        .InvalidRecipe(id) => "invalid recipe $id; supply a name and unique, unchecked item references with positive quantities",
+        .InvalidExtension { id, origin, reason } => {
+            let at = if origin is .Some(o) { "${o.asset}[${o.index}] " } else { "" }
+            "${at}$id: $reason"
+        },
+        .Duplicate(id) => "duplicate $id; give each definition a unique name",
+        .Incompatible { id, expected, actual } => "$id expected ${expected.kind}@${expected.version}, found ${actual.kind}@${actual.version}; update the reference or install a compatible definition",
+        .Unavailable { target, kind, version, requested } => {
+            let choice = requested.clone() ?? "any"
+            "no $kind@$version for $target (choice: $choice)"
+        },
+        .Ambiguous { target, kind, version, candidates } => {
+            let options = std.text.join(candidates, ", ")
+            "$target has multiple $kind@$version offers; choose one of: $options"
+        },
+        .UnsupportedFormat(v) => "unsupported catalog format $v",
+        .WrongPublisher { asset, id } => "$asset cannot publish $id; use the source namespace",
+        .Unreadable(asset) => "unreadable $asset",
+        .TooLarge(asset) => "catalog limit exceeded by $asset",
+        .Malformed(asset) => "malformed $asset",
+    }
+}

@@ -1,0 +1,93 @@
+namespace fieldguide
+
+// SimHost's plain text measurement is additive. Fit whole prefixes, then
+// search backwards for a space, independently of wrap's glyph accumulator.
+priv fn check_rows(text: view str, w: f32) needs { marrow.Ui } {
+    let body = Paragraph {}
+    wrap(mut body, text, w)
+    let row: u64 = 0
+    let start: u64 = 0
+    while start < text.len() {
+        let end = start
+        while end < text.len() {
+            let next = end + std.text.decode_char(text, end).len
+            if end > start && width(text[start..next]) > w {
+                let space = end
+                while space > start && text.byte(space) != ' ' { space -= 1 }
+                if space > start { end = space }
+                break
+            }
+            end = next
+            if text.byte(end - 1) == '\n' { break }
+        }
+        assert row < body.rows.len()
+        assert body.rows[row] == text[start..end].trim()
+        row += 1
+        start = end
+        while start < text.len() && text.byte(start) == ' ' { start += 1 }
+    }
+    assert row == body.rows.len()
+}
+
+test "paragraph wraps match whole-prefix fits at and between glyph boundaries" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        check_rows("", 1.0f32)
+        let i: u64 = 1
+        while i <= 32 {
+            let w = width("a") * i.to_f32() / 2.0f32
+            check_rows("  one   two  three \n\n a\r\nb\r\n\tend  ", w)
+            check_rows("日本語한글🙂δεδομέναé中日🙂e\u{301}日本語한글", w)
+            check_rows("a ab abcdefghij  k\n\r\n", w)
+            i += 1
+        }
+    }
+}
+
+test "paragraph keeps scroll on redraw and resets on narrow resize and replacement" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let body = Paragraph {}
+    provide { marrow.SimHost(sim) } {
+        let text = "abcdefghi"
+        let w = width("ab")
+        lines(mut body, "p", text, 0.0f32, 0.0f32, w, 12.0f32, INK)
+        marrow.Ui.set_scroll_offset("body", 12.0f32)
+        marrow.sim_advance_frame(sim)
+        lines(mut body, "p", text, 0.0f32, 0.0f32, w, 12.0f32, INK)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs.len() == 1 && st.glyphs[0].content == "cd"
+        })
+        marrow.sim_advance_frame(sim)
+        lines(mut body, "p", text, 0.0f32, 0.0f32, 1.0f32, 12.0f32, INK)
+        assert body.rows.len() == text.len()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs.len() == 1 && st.glyphs[0].content == "a"
+        })
+        marrow.Ui.set_scroll_offset("body", 12.0f32)
+        marrow.sim_advance_frame(sim)
+        lines(mut body, "p", "xyz", 0.0f32, 0.0f32, 1.0f32, 12.0f32, INK)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs.len() == 1 && st.glyphs[0].content == "x"
+        })
+    }
+}
+
+test "paragraph 64 KiB repeated prose" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let text = std.text.repeat("the quick brown ", 4096)
+    assert text.len() == 65536
+    let body = Paragraph {}
+    provide { marrow.SimHost(sim) } {
+        let pair = "the quick brown the quick brown"
+        lines(mut body, "p", text, 0.0f32, 0.0f32, width(pair), 12.0f32, INK)
+        assert body.rows.len() == 2048
+        for row in body.rows { assert row == pair }
+        let single = "the quick brown"
+        lines(mut body, "p", text, 0.0f32, 0.0f32, width(single), 12.0f32, INK)
+        assert body.rows.len() == 4096
+        for row in body.rows { assert row == single }
+    }
+}

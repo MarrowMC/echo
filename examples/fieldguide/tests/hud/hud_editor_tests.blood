@@ -1,0 +1,170 @@
+namespace fieldguide
+
+test "HUD anchors stop at edges and resizing clamps without changing visibility" {
+    let board = test_dashboard(false)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    let _ = hud_command(mut editor, board, .Anchor(4))
+    let middle = hud_widget(editor, board, 0)
+    assert middle.horizontal is .Center && middle.vertical is .Center
+    for i in 0..6 {
+        let _ = hud_command(mut editor, board, .Left)
+        let _ = hud_command(mut editor, board, .Up)
+        let _ = hud_command(mut editor, board, .Shrink)
+    }
+    let first = hud_widget(editor, board, 0)
+    assert first.horizontal is .Start && first.vertical is .Start
+    assert first.scale == 75 && !first.visible
+    let _ = hud_command(mut editor, board, .Grow)
+    assert hud_widget(editor, board, 0).scale == 100
+    for i in 0..6 {
+        let _ = hud_command(mut editor, board, .Right)
+        let _ = hud_command(mut editor, board, .Down)
+        let _ = hud_command(mut editor, board, .Grow)
+    }
+    let last = hud_widget(editor, board, 0)
+    assert last.horizontal is .End && last.vertical is .End
+    assert last.scale == 200 && !last.visible
+    let _ = hud_command(mut editor, board, .Next)
+    assert editor.selected == 1
+    let _ = hud_command(mut editor, board, .Next)
+    assert editor.selected == 0
+}
+
+priv fn spoken(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> str {
+    std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| {
+        for node in st.tree { if node.id == id { return node.label.clone() } }
+        ""
+    })
+}
+
+test "each HUD key and its visible control make the same change" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(false)?
+    let start = echo.Widget { horizontal: .Center, vertical: .Center }
+    provide { marrow.SimHost(sim) } {
+        for (key, control, expected) in [
+            (marrow.KEY_LEFT, "anchor.3", echo.Widget { horizontal: .Start, ..start }),
+            (marrow.KEY_RIGHT, "anchor.5", echo.Widget { horizontal: .End, ..start }),
+            (marrow.KEY_UP, "anchor.1", echo.Widget { vertical: .Start, ..start }),
+            (marrow.KEY_DOWN, "anchor.7", echo.Widget { vertical: .End, ..start }),
+            (marrow.KEY_SPACE, "hud_toggle", echo.Widget { visible: true, ..start }),
+            (45u32, "hud_shrink", echo.Widget { scale: 75, ..start }),
+            (61u32, "hud_grow", echo.Widget { scale: 125, ..start }),
+            (marrow.KEY_R, "hud_reset", board.meters[0].fallback)
+        ] {
+            for click in [false, true] {
+                let editor = HudEditor { draft: board.profile.clone() }
+                assert editor.draft.set(board.meters[0].signal.key(), start).is_ok()
+                assert edit_hud(mut editor, board) is .Stay && hud_widget(editor, board, 0) == start
+                marrow.sim_advance_frame(sim)
+                if click { marrow.sim_click(sim, control) } else {
+                    marrow.sim_tap_key(sim, key)
+                    hud_keys(mut editor)
+                }
+                assert edit_hud(mut editor, board) is .Stay
+                assert hud_widget(editor, board, 0) == expected
+                marrow.sim_advance_frame(sim)
+            }
+        }
+    }
+}
+
+test "minimum HUD panel edits the third widget and resets only its override" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let board = test_dashboard(true)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_SPACE)
+        hud_keys(mut editor)
+        assert edit_hud(mut editor, board) is .Stay
+        assert hud_widget(editor, board, 0).visible
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "widget.2")
+        assert edit_hud(mut editor, board) is .Stay
+        assert editor.selected == 2
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "anchor.8")
+        assert edit_hud(mut editor, board) is .Stay
+        let corner = hud_widget(editor, board, 2)
+        assert corner.horizontal is .End && corner.vertical is .End
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "hud_toggle")
+        assert edit_hud(mut editor, board) is .Stay
+        assert spoken(sim, "anchor.8") == "Bottom right, selected" && spoken(sim, "anchor.6") == "Bottom left"
+        assert hud_widget(editor, board, 2).visible
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_R)
+        hud_keys(mut editor)
+        assert edit_hud(mut editor, board) is .Stay
+        assert hud_widget(editor, board, 2) == board.meters[2].fallback
+        assert hud_widget(editor, board, 0).visible
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_TAB)
+        hud_keys(mut editor)
+        assert edit_hud(mut editor, board) is .Stay
+        assert editor.selected == 0
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+        hud_keys(mut editor)
+        assert edit_hud(mut editor, board) is .Apply
+        assert editor.pending is .Idle
+    }
+}
+
+test "a compact HUD discards queued changes and cannot apply on resize" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let board = test_dashboard(false)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 240
+        st.viewport_h = 160
+    })
+    provide { marrow.SimHost(sim) } {
+        editor.pending = .Toggle
+        assert edit_hud(mut editor, board) is .Stay
+        assert editor.pending is .Idle && editor.draft.is_empty()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+        hud_keys(mut editor)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.viewport_w = 640
+            st.viewport_h = 360
+        })
+        // This click was aimed at whatever the compact window drew here.
+        marrow.sim_click(sim, "close")
+        assert edit_hud(mut editor, board) is .Stay
+        for control in ["close", "hud_cancel"] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, control)
+            assert edit_hud(mut editor, board) is .Cancel
+        }
+        assert editor.draft.is_empty()
+    }
+}
+
+test "the compact close control cancels the HUD editor" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let board = test_dashboard(false)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 240
+        st.viewport_h = 160
+    })
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay && shown(sim, "close")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "close")
+        assert edit_hud(mut editor, board) is .Cancel
+    }
+}

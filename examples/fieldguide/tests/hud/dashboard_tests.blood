@@ -1,0 +1,78 @@
+namespace fieldguide
+
+test "the frame clock measures actual HUD intervals and invalidates readings after a gap" {
+    let clock = FrameClock {}
+    assert interval(mut clock, 0).is_none()
+    assert interval(mut clock, 16000000) is .Some(.Millis(16))
+    assert interval(mut clock, 16000000).is_none()
+    assert interval(mut clock, 15000000).is_none()
+    // One second is still a slow frame; anything longer is a pause.
+    assert interval(mut clock, 1015000000) is .Some(.Millis(1000))
+    assert interval(mut clock, 2015000001).is_none()
+    assert interval(mut clock, 2020000001) is .Some(.Millis(5))
+}
+
+test "the screen and HUD share one formatted sample; absence clears the last value" {
+    let board = test_dashboard(true)?
+    assert board.meters.len() == 3
+    let meter = board.meters[2]
+    update_meter(mut meter, 0, .Some(.Materials { ready: 2, total: 4 }))
+    assert meter.text == "2 / 4 ready"
+    let before = std.perf.heap_allocs()
+    for frame in 1u64..101u64 {
+        update_meter(mut meter, frame, .Some(.Materials { ready: 2, total: 4 }))
+        assert meter.signal.read(frame) is .Some(.Materials { ready: 2, total: 4 })
+        assert meter.text == "2 / 4 ready"
+    }
+    assert std.perf.heap_allocs() == before
+    update_meter(mut meter, 101, .None)
+    assert meter.signal.read(101).is_none() && meter.text == "Unavailable"
+    update_meter(mut meter, 102, .Some(.Materials { ready: 0, total: 0 }))
+    assert meter.text == "0 / 0 ready"
+}
+
+test "steady HUD sampling performs no heap work and rereads plans only after invalidation" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(true)?
+    let reads = 0u64
+    provide { marrow.SimHost(sim) } {
+        sample_dashboard(mut board, false, { _ => assert false; .Ok(.None) })
+        assert !board.visible
+        for meter in board.meters {
+            assert board.profile.set(meter.signal.key(), echo.Widget { visible: true }).is_ok()
+        }
+        resolve_widgets(mut board)
+        assert board.visible
+        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        assert reads == 1 && board.meters[2].text == "0 / 0 ready"
+        marrow.sim_set_monotonic_ns(sim, 5000000u64)
+        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        let before = std.perf.heap_allocs()
+        for frame in 2u64..130u64 {
+            marrow.sim_set_monotonic_ns(sim, frame * 5000000u64)
+            sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+            assert board.meters[0].signal.read(board.frame) is .Some(.Millis(5))
+            assert board.meters[1].signal.read(board.frame) is .Some(.Seconds(0))
+        }
+        assert std.perf.heap_allocs() == before
+        assert reads == 1 && board.meters[0].text == "5 ms" && board.meters[1].text == "0:00"
+        marrow.sim_set_monotonic_ns(sim, 61000000000u64)
+        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        assert board.meters[0].text == "Unavailable" && board.meters[1].text == "1:01"
+        board.plans_retry = .Now
+        sample_dashboard(mut board, false, { _ => reads += 1; .Err(.Unavailable) })
+        // The same counter sees the heap work of a reread.
+        assert std.perf.heap_allocs() > before
+        assert reads == 2 && board.meters[2].text == "Unavailable"
+        overlay(mut board)
+        assert !shown(sim, "hud.materials") && shown(sim, "hud.timer")
+        board.meters[2].widget.visible = false
+        marrow.sim_set_monotonic_ns(sim, 61001000000u64)
+        sample_dashboard(mut board, false, { _ => assert false; .Ok(.None) })
+        board.meters[2].widget.visible = true
+        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        assert reads == 3 && board.meters[2].text == "0 / 0 ready"
+    }
+}

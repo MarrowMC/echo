@@ -1,0 +1,117 @@
+namespace reader
+
+priv fn item(id: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: "extension:arbitrary_public_kind", version: 1 }
+}
+
+test "published reads preserve sort order, invalid paths and existing ownership" {
+    let root = item("sample:target")
+    let a = item("a:note")
+    let b = item("b:note")
+    let bad = item("z:bad")
+    let cycle = item("z:cycle")
+    let c = echo.Catalog.new()
+    assert c.add(b, .Some(root.clone())).is_ok()
+    assert c.add(bad, .Some(echo.Ref { version: 2, ..root.clone() })).is_ok()
+    assert c.add(cycle, .Some(cycle.clone())).is_ok()
+    assert c.add(a, .Some(root.clone())).is_ok()
+    assert c.add(root, .None).is_ok()
+    let .Ok(owned) = c.discover(root) else { assert false; return }
+    let snapshot = echo.Catalog.publish(move c)
+    let .Ok(sorted) = snapshot.discover_view(root) else { assert false; return }
+    assert sorted.len() == 2 && sorted[0] == a && sorted[1] == b
+    assert sorted[0] == owned[0] && sorted[1] == owned[1]
+    assert snapshot.discover_view(a) is .Ok(empty) && empty.len() == 0
+    assert snapshot.discover_view(bad) is .Err(.Incompatible { .. })
+    assert snapshot.discover_view(cycle) is .Err(.Cycle("z:cycle"))
+    assert snapshot.discover_view(item("missing:root")) is .Err(.Missing("missing:root"))
+    let reader = snapshot.read()
+    let problems = reader.diagnostics()
+    assert problems.len() == 2 && problems[0].owner == bad && problems[1].owner == cycle
+    let .Err(.Ambiguous { candidates, .. }) = reader.select_view(root, a.kind, 1, .None) else { assert false; return }
+    assert std.text.join(candidates, ",") == "a:note,b:note"
+
+    // A new draft may be edited, but it cannot reuse the old traversal index.
+    let edit = reader.to_owned()
+    let early = item("a:earlier")
+    assert edit.add(early, .Some(root.clone())).is_ok()
+    let .Ok(updated) = edit.discover(root) else { assert false; return }
+    assert updated.len() == 3 && updated[0] == early
+    assert edit.discover(early).is_ok()
+    assert reader.trace(early) is .Err(.Missing("a:earlier"))
+    assert sorted.len() == 2 && sorted[0] == a
+}
+
+test "borrowed reads on a deep published branch allocate nothing" {
+    let c = echo.Catalog.new()
+    let parent = item("public:first")
+    assert c.add(parent, .None).is_ok()
+    for i in 0u64..2048u64 {
+        let key = item("public:step_$i")
+        assert c.add(key, .Some(parent.clone())).is_ok()
+        parent = move key
+    }
+    let key = item("extension:the_final_public_contribution")
+    let choice: Option<str> = .Some(key.id.clone())
+    assert c.add(key, .Some(parent.clone())).is_ok()
+    let snapshot = echo.Catalog.publish(move c)
+    let reader = snapshot.read()
+    let start = std.perf.heap_allocs()
+    let links = snapshot.discover_view(parent)
+    let named = reader.select_view(parent, key.kind, 1, choice)
+    let implicit = reader.select_view(parent, key.kind, 1, .None)
+    let cost = std.perf.heap_allocs() - start
+    assert links is .Ok(list) && list.len() == 1 && list[0] == key
+    assert named is .Ok(n) && n.id == key.id
+    assert implicit is .Ok(v) && v.id == key.id
+    assert cost == 0
+}
+
+priv fn chain(depth: u64) -> (echo.Catalog, echo.Ref, echo.Ref) {
+    let draft = echo.Catalog.new()
+    let root = item("extension:the_first_public_contribution")
+    assert draft.add(root, .None).is_ok()
+    let tail = root.clone()
+    for i in 0..depth {
+        let point = item("extension:public_step_with_a_long_name_$i")
+        assert draft.add(point, .Some(tail)).is_ok()
+        tail = move point
+    }
+    (move draft, move root, move tail)
+}
+
+priv fn publication_allocations(depth: u64) -> u64 {
+    let (draft, _, parent) = chain(depth)
+    let start = std.perf.heap_allocs()
+    let snapshot = echo.Catalog.publish(move draft)
+    let cost = std.perf.heap_allocs() - start
+    assert snapshot.read().require_path(parent).is_ok()
+    cost
+}
+
+test "publishing a chain reserves its traversal index once" {
+    assert publication_allocations(1024) == publication_allocations(16)
+}
+
+test "published walkers visit a deep chain without allocating a stack or result list" {
+    let (draft, root, tail) = chain(2048)
+    let snapshot = echo.Catalog.publish(move draft)
+    let up = 0u64
+    let down = 0u64
+    let start = std.perf.heap_allocs()
+    let path = snapshot.visit_path(tail, { key =>
+        up += 1
+        if up == 2049 { assert key == root }
+        .Continue
+    })
+    let branch = snapshot.visit_descendants(root, { key, depth, leaf =>
+        down += 1
+        assert depth == down && leaf == (down == 2048)
+        if leaf { assert key == tail }
+        .Continue
+    })
+    let allocations = std.perf.heap_allocs() - start
+    assert path.is_ok() && branch.is_ok()
+    assert up == 2049 && down == 2048
+    assert allocations == 0
+}

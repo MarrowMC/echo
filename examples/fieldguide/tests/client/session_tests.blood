@@ -1,0 +1,37 @@
+namespace fieldguide
+
+test "default guide keeps project edits until close and writes no world data" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = reading_fixture()?
+    assert desk.reader.enter(0)
+    provide { marrow.SimHost(sim) } {
+        let app = App { desk: move desk, view: .Opening(current_scope()) }
+        assert session_frame(mut app) && app.view is .Editing(_)
+        let ids = input_ids(sim)
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert(ids[0].clone(), "For this opening only")
+        })
+        app.pending = .Save
+        assert session_frame(mut app)
+        app.pending = .Back
+        assert session_frame(mut app) && app.view is .Reading
+        assert app.desk.reader.back()
+        app.view = .Opening(current_scope())
+        assert session_frame(mut app)
+        assert app.view is .Editing(e) && e.draft.note == "For this opening only"
+        let .Ok(journal) = load_plans() else { assert false; return }
+        assert journal.book.entries().is_empty()
+        app.pending = .Back
+        assert session_frame(mut app)
+        bind_world(sim, "other")
+        app.view = .Opening(current_scope())
+        assert session_frame(mut app) && app.view is .Notice("World or profile changed. Reopen the guide.")
+        bind_world(sim, "pier")
+        app.view = .Opening(current_scope())
+        assert session_frame(mut app)
+        assert app.view is .Editing(e) && e.draft.note == "For this opening only"
+    }
+}

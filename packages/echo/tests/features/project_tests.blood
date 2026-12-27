@@ -1,0 +1,237 @@
+namespace echo
+
+priv fn dock(version: u32) -> Ref {
+    Ref { id: "skiff:landing#west", kind: "skiff:route", version }
+}
+
+priv fn project() -> Plan {
+    Plan {
+        anchor: dock(1), step: .Some("footing"), note: "Línea 3, north \"pier\"",
+        materials: [Material { name: "Oak slab", quantity: 12, ready: true }]
+    }
+}
+
+test "a project survives a save without a guide or catalog, including versions and material choices" {
+    let .Ok(book) = Projects.open("player", .None) else { assert false; return }
+    assert book.entries().is_empty()
+    let saved = ""
+    let pin = project()
+    assert book.put(pin, { bytes => saved = bytes.clone(); true }).is_ok()
+    let .Ok(restored) = Projects.open("player", .Some(saved)) else { assert false; return }
+    assert restored.entries().len() == 1 && restored.entries()[0] == pin
+    assert restored.index(dock(2)).is_none()
+    assert restored.index(dock(1)) == .Some(0)
+    assert restored.put(pin, { _ => false }).is_ok()
+}
+
+test "a malformed, future or foreign document is never a new book" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let saved = ""
+    assert book.put(project(), { bytes => saved = bytes.clone(); true }).is_ok()
+    assert Projects.open("guest", .Some(saved.clone())) is .Err(.WrongOwner)
+    assert Projects.open("owner", .Some(saved.replace("\"format\":1", "\"format\":3"))) is .Err(.Unsupported)
+    assert Projects.open("owner", .Some("")) is .Err(.Malformed)
+    assert Projects.open("owner", .Some(saved.replace("skiff:route", "unqualified"))) is .Err(.InvalidTarget)
+    assert Projects.open("owner", .Some(saved.replace("\"quantity\":12", "\"quantity\":0"))) is .Err(.InvalidMaterial)
+    assert Projects.open("   ", .None) is .Err(.WrongOwner)
+}
+
+test "invalid edits are rejected before the storage callback sees them" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let pin = project()
+    let called = false
+    pin.materials[0].quantity = 0
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidMaterial)
+    pin.materials[0].quantity = 1
+    pin.materials[0].name = "Oak\u{2028}slab"
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidMaterial)
+    pin.materials[0].name = "0123456789012345678901234567890123456789012345é!"
+    assert pin.materials[0].name.len() == NAME_LIMIT + 1
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidMaterial)
+    pin.materials[0].name = "  "
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidMaterial)
+    pin.materials.clear()
+    pin.step = .Some("")
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidTarget)
+    pin.step = .None
+    pin.note = "Two\u{0085}lines"
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidNote)
+    pin.note = ""
+    pin.anchor.id = "skiff:two\u{2029}lines"
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidTarget)
+    pin.anchor = dock(1)
+    pin.anchor.version = 0
+    assert book.put(pin, { _ => called = true; true }) is .Err(.InvalidTarget)
+    assert !called && book.entries().is_empty()
+}
+
+test "unavailable storage preserves the last accepted note and all rows" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let pin = project()
+    let saved = ""
+    assert book.put(pin, { bytes => saved = bytes.clone(); true }).is_ok()
+    pin.note = "New dock"
+    assert book.put(pin, { _ => false }) is .Err(.Rejected)
+    assert book.entries().len() == 1 && book.entries()[0] == project()
+    assert book.put(pin, { bytes => saved = bytes.clone(); true }).is_ok()
+    let .Ok(after) = Projects.open("owner", .Some(saved)) else { assert false; return }
+    assert after.entries().len() == 1 && after.entries()[0] == pin
+}
+
+test "updates at capacity are allowed and checks use encoded bytes, not character counts" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let pin = project()
+    pin.note = ""
+    for _ in 0..NOTE_LIMIT / 2 { pin.note.push("é") }
+    for i in 0..PIN_LIMIT {
+        pin.anchor = dock((i + 1).to_u32())
+        assert book.put(pin, { _ => true }).is_ok()
+    }
+    pin.note.push("a")
+    assert book.put(pin, { _ => true }) is .Err(.InvalidNote)
+    pin.note = "updated"
+    assert book.put(pin, { _ => true }).is_ok()
+    pin.anchor = dock(99)
+    assert book.put(pin, { _ => true }) is .Err(.Full)
+    // Edit an existing pin: a new one would be refused for the pin limit alone.
+    pin.anchor = dock(1)
+    let row = Material { name: "Oak", quantity: 2 }
+    pin.materials = Vec.filled<Material>(MATERIAL_LIMIT + 1, row)
+    assert book.put(pin, { _ => true }) is .Err(.Full)
+    let huge = ""
+    for _ in 0..SAVE_LIMIT + 1 { huge.push(" ") }
+    assert Projects.open("owner", .Some(huge)) is .Err(.TooLarge)
+}
+
+test "duplicate or surplus saved anchors are not silently collapsed" {
+    let saved = Document { format: 1, owner: "owner", entries: [project(), project()] }
+    assert Projects.open("owner", .Some(std.json.encode(saved))) is .Err(.Duplicate)
+    saved.entries = Vec.filled<Plan>(PIN_LIMIT + 1, project())
+    assert Projects.open("owner", .Some(std.json.encode(saved))) is .Err(.Full)
+}
+
+test "reading a full project list does not copy notes or allocate" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let pin = project()
+    for i in 0..PIN_LIMIT {
+        pin.anchor = dock((i + 1).to_u32())
+        assert book.put(pin, { _ => true }).is_ok()
+    }
+    let key = dock(PIN_LIMIT.to_u32())
+    let before = std.perf.heap_allocs()
+    for _ in 0..512 {
+        let .Some(i) = book.index(key) else { assert false; return }
+        assert book.entries()[i].materials[0].ready
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "unpin removes only that version and a rejected unpin preserves ordering" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let saved = ""
+    let index = project()
+    assert book.put(index, { _ => true }).is_ok()
+    index.anchor = dock(2)
+    assert book.put(index, { _ => true }).is_ok()
+    assert book.remove(dock(1), { _ => false }) is .Err(.Rejected)
+    assert book.entries()[0] == project() && book.entries()[1] == index
+    assert book.remove(dock(1), { bytes => saved = bytes.clone(); true }).is_ok()
+    assert book.remove(dock(1), { _ => false }).is_ok()
+    let .Ok(after) = Projects.open("owner", .Some(saved)) else { assert false; return }
+    assert after.entries().len() == 1 && after.entries()[0] == index
+}
+
+test "a no-op edit needs no serialization or storage write" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let pin = project()
+    assert book.put(pin, { _ => true }).is_ok()
+    let before = std.perf.heap_allocs()
+    assert book.put(pin, { _ => false }).is_ok()
+    let cost = std.perf.heap_allocs() - before
+    assert cost == 0
+}
+
+// Construct the input independently of the current writer. Older saves predate
+// recipe and item; a writer may also omit the schema's other defaults.
+priv fn full_project_save(omit_defaults: bool) -> str {
+    let rows = "["
+    for i in 0..32 {
+        if i > 0 { rows.push(",") }
+        if omit_defaults {
+            rows.push("{\"name\":\"abcdefghijklmnopqrstuvwxyz0123456789\",\"quantity\":1}")
+        } else {
+            rows.push("{\"name\":\"abcdefghijklmnopqrs\",\"quantity\":1,\"ready\":false}")
+        }
+    }
+    rows.push("]")
+    let raw = "{\"format\":1,\"owner\":\"owner\",\"entries\":["
+    for i in 0..32 {
+        if i > 0 { raw.push(",") }
+        raw.push("{\"anchor\":{\"id\":\"a:")
+        if i < 10 { raw.push("0") }
+        raw.push(std.json.encode(i))
+        raw.push("\",\"kind\":\"a:b\",\"version\":1},")
+        if !omit_defaults { raw.push("\"step\":null,\"note\":\"\",") }
+        raw.push("\"materials\":")
+        raw.push(rows)
+        raw.push("}")
+    }
+    raw.push("]}")
+    raw
+}
+
+test "a 62184 byte legacy project save can unpin without expanding absent fields" {
+    let raw = full_project_save(false)
+    assert raw.len() == 62184
+    let .Ok(book) = Projects.open("owner", .Some(raw)) else { assert false; return }
+    let anchor = book.entries()[12].anchor.clone()
+    let saved = ""
+    assert book.remove(anchor, { bytes => saved = bytes.clone(); true }).is_ok()
+    assert saved.len() < 62184 && saved.contains("\"format\":1")
+    let .Ok(after) = Projects.open("owner", .Some(saved)) else { assert false; return }
+    assert after.entries().len() == 31 && after.index(anchor).is_none()
+    assert after.entries()[12].anchor.id == "a:13" && after.entries()[12].materials.len() == 32
+}
+
+test "a compact save may fill all 65536 bytes and one more byte leaves it unchanged" {
+    let .Ok(book) = Projects.open("owner", .Some(full_project_save(true))) else { assert false; return }
+    let pin = book.entries()[0].clone()
+    for _ in 0..NOTE_LIMIT { pin.note.push("x") }
+    // Four full notes leave 176 bytes: ten of syntax and a 166 byte note.
+    for i in 0..4 {
+        pin.anchor = book.entries()[i].anchor.clone()
+        assert book.put(pin, { _ => true }).is_ok()
+    }
+    pin.anchor = book.entries()[4].anchor.clone()
+    pin.note = ""
+    for _ in 0..166 { pin.note.push("x") }
+    let saved = ""
+    assert book.put(pin, { bytes => saved = bytes.clone(); true }).is_ok()
+    assert saved.len() == 65536
+    let .Ok(restored) = Projects.open("owner", .Some(saved.clone())) else { assert false; return }
+    assert restored.entries().len() == 32 && restored.entries()[4] == pin
+    assert Projects.open("owner", .Some("$saved ")) is .Err(.TooLarge)
+    let accepted = pin.clone()
+    pin.note.push("x")
+    assert restored.put(pin, { _ => assert false; false }) is .Err(.TooLarge)
+    assert restored.entries()[4] == accepted
+}
+
+test "a document too large to persist leaves all previously accepted pins intact" {
+    let .Ok(book) = Projects.open("owner", .None) else { assert false; return }
+    let pin = project()
+    let name = ""
+    for _ in 0..NAME_LIMIT { name.push("x") }
+    pin.materials = Vec.filled<Material>(MATERIAL_LIMIT, Material { name: move name, quantity: 32 })
+    let rejected: u64 = 0
+    let writes: u64 = 0
+    for i in 0..PIN_LIMIT {
+        pin.anchor = dock((i + 1).to_u32())
+        if book.put(pin, { _ => writes += 1; true }) is .Err(.TooLarge) {
+            rejected = i
+            break
+        }
+    }
+    assert rejected > 0 && writes == rejected && book.entries().len() == rejected
+    assert book.index(pin.anchor).is_none()
+}

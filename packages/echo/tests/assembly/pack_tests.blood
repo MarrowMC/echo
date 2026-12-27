@@ -1,0 +1,98 @@
+namespace echo
+
+priv const PACK: str = """
+{"format":1,"subjects":[{"id":"sea:channel","kind":"sea:route","version":1}],
+ "sources":["pulse:data.json","song:data.json"]}
+"""
+
+priv fn read_source(name: str) -> Option<str> {
+    if name == "song:data.json" {
+        return .Some("""
+        [{"key":{"id":"song:verse","kind":"music:cue","version":1},
+          "target":{"id":"sea:channel","kind":"sea:route","version":1}}]
+        """)
+    }
+    if name == "pulse:data.json" {
+        return .Some("""
+        [{"key":{"id":"pulse:flash","kind":"display:effect","version":1},
+          "target":{"id":"song:verse","kind":"music:cue","version":1}}]
+        """)
+    }
+    .None
+}
+
+test "an index links separate sources, including extensions of extensions" {
+    let .Ok(c) = Catalog.load(PACK, read_source) else { assert false; return }
+    let .Ok(path) = c.trace(Ref { id: "pulse:flash", kind: "display:effect", version: 1 }) else { assert false; return }
+    assert std.text.join(path, "/") == "pulse:flash/song:verse/sea:channel"
+}
+
+test "a failed read or invalid source rejects the staged catalog" {
+    assert Catalog.load(PACK, { _ => .None }) is .Err(.Unreadable("pulse:data.json"))
+    assert Catalog.load(PACK, { _ => .Some("?") }) is .Err(.Malformed("pulse:data.json"))
+    assert Catalog.load("not JSON", read_source) is .Err(.Malformed("index"))
+    assert Catalog.load(PACK.replace("format\":1", "format\":2"), read_source) is .Err(.UnsupportedFormat(2))
+}
+
+test "a source may point at another publisher but cannot define its names" {
+    assert Catalog.load(PACK, { _ => read_source("song:data.json") })
+        is .Err(.WrongPublisher { asset: "pulse:data.json", id: "song:verse" })
+    let .Some(source) = read_source("song:data.json") else { assert false; return }
+    let lookalike = source.replace("song:verse", "songbook:verse")
+    let index = index_json([], ["song:data.json"])
+    assert Catalog.load(index, { _ => .Some(lookalike.clone()) })
+        is .Err(.WrongPublisher { asset: "song:data.json", id: "songbook:verse" })
+}
+
+test "only an explicit null target declares a root" {
+    let index = index_json([], ["song:data.json"])
+    let source = """
+    [{"key":{"id":"song:verse","kind":"music:cue","version":1},"target":null}]
+    """
+    let .Ok(c) = Catalog.load(index, { _ => .Some(source.clone()) }) else { assert false; return }
+    let .Ok(path) = c.trace(Ref { id: "song:verse", kind: "music:cue", version: 1 }) else { assert false; return }
+    assert std.text.join(path, "/") == "song:verse"
+    for broken in [source.replace(",\"target\":null", ""), source.replace("target", "targte")] {
+        assert Catalog.load(index, { _ => .Some(broken.clone()) }) is .Err(.Malformed("song:data.json"))
+    }
+}
+
+test "a missing file is not the same as a deliberately absent addon" {
+    let partial = PACK.replace("\"pulse:data.json\",", "")
+    let .Ok(c) = Catalog.load(partial, read_source) else { assert false; return }
+    let .Ok(path) = c.trace(Ref { id: "song:verse", kind: "music:cue", version: 1 }) else { assert false; return }
+    assert std.text.join(path, "/") == "song:verse/sea:channel"
+    assert c.trace(Ref { id: "pulse:flash", kind: "display:effect", version: 1 }) is .Err(.Missing("pulse:flash"))
+}
+
+// The limits are a published format contract, so spell them out here.
+priv fn padded(json: str) -> str {
+    let text = json.clone()
+    while text.len() < 65536 { text.push(" ") }
+    text
+}
+
+test "the index and each source may fill their byte limit but not exceed it" {
+    let index = padded(PACK)
+    assert Catalog.load(index, read_source).is_ok()
+    index.push(" ")
+    assert Catalog.load(index, read_source) is .Err(.TooLarge("index"))
+    let source = padded("[]")
+    assert Catalog.load(PACK, { _ => .Some(source.clone()) }).is_ok()
+    source.push(" ")
+    assert Catalog.load(PACK, { _ => .Some(source.clone()) }) is .Err(.TooLarge("pulse:data.json"))
+}
+
+test "a full source list is read completely, but an oversized or unqualified one is rejected unread" {
+    let names = Vec.new<str>()
+    for i in 0..64 { names.push("addon:part_$i.json") }
+    let read = Vec.new<str>()
+    assert Catalog.load(index_json([], names), { name => read.push(name.clone()); .Some("[]") }).is_ok()
+    // Each listed source is read exactly once, in any order.
+    names.sort()
+    read.sort()
+    assert std.text.join(read, ",") == std.text.join(names, ",")
+    names.push("addon:one_too_many.json")
+    assert Catalog.load(index_json([], names), { _ => assert false; .None }) is .Err(.TooLarge("index"))
+    assert Catalog.load(index_json([], ["data.json"]), { _ => assert false; .None }) is .Err(.Invalid("data.json"))
+}

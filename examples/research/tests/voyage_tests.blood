@@ -1,0 +1,41 @@
+namespace research
+
+test "a new voyage at the same stop has separate continuity" {
+    let .Ok(rows) = evaluate("""
+    {"minimum_knots":7, "ticks":2, "samples":[
+        {"tick":50,"leg":{"route":"west","stop":1},"knots":8},
+        {"tick":51,"leg":{"route":"east","stop":1},"knots":9},
+        {"tick":51,"leg":{"route":"east","stop":1},"knots":9},
+        {"tick":52,"leg":{"route":"east","stop":1},"knots":7}]}
+    """) else { assert false; return }
+    assert rows == [
+        "50  west stop 1  1/2 ticks: counting",
+        "51  east stop 1  1/2 ticks: restarted for a different subject",
+        "51  east stop 1  ignored stale or duplicate tick",
+        "52  east stop 1  2/2 ticks: met",
+    ]
+}
+
+test "a missing reading, a lull and a skipped tick each explain why the voyage restarted" {
+    let .Ok(rows) = evaluate("""
+    {"minimum_knots":7, "ticks":2, "samples":[
+        {"tick":1,"leg":{"route":"west","stop":1},"knots":7},
+        {"tick":2,"leg":{"route":"west","stop":1},"knots":null},
+        {"tick":3,"leg":{"route":"west","stop":1},"knots":6},
+        {"tick":4,"leg":{"route":"west","stop":1},"knots":7},
+        {"tick":6,"leg":{"route":"west","stop":1},"knots":7}]}
+    """) else { assert false; return }
+    assert rows == [
+        "1  west stop 1  1/2 ticks: counting",
+        "2  west stop 1  0/2 ticks: no observation",
+        "3  west stop 1  0/2 ticks: condition failed",
+        "4  west stop 1  1/2 ticks: counting",
+        "6  west stop 1  1/2 ticks: restarted after a gap",
+    ]
+}
+
+test "an unusable study is refused with its cause" {
+    assert evaluate("{\"minimum_knots\":7,\"ticks\":0,\"samples\":[]}") is .Err("ticks must be positive")
+    assert evaluate("{\"minimum_knots\":-1,\"ticks\":2,\"samples\":[]}") is .Err("invalid study JSON")
+    assert evaluate("{\"minimum_knots\":7,\"ticks\":2}") is .Err("invalid study JSON")
+}

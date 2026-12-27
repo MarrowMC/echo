@@ -1,0 +1,34 @@
+namespace fieldguide
+
+priv const OPEN_GUIDE: str = "open_guide"
+priv const EDIT_HUD: str = "edit_hud"
+
+// Only the example supplies defaults. Marrow registers these in Minecraft's
+// Key Binds screen and owns the player's selection, including an unbound key.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    for (action, key) in [(OPEN_GUIDE, marrow.KEY_G), (EDIT_HUD, marrow.KEY_H)] {
+        pack.add_keybind("fieldguide", action, "fieldguide:echo", content.KeybindDef {
+            id_hash: 0, name_off: 0, name_len: 0, category_off: 0, category_len: 0,
+            default_key: key.to_u16(), mod_mask: 0, context: content.KEYCTX_INGAME
+        })
+    }
+}
+
+@derive(Copy)
+priv enum ShortcutAction { Guide, Layout }
+
+priv fn shortcut() -> Option<ShortcutAction> needs { marrow.Core, marrow.Input, marrow.Ui } {
+    let guide = marrow.Input.keybind_just_pressed(content.id_hash("fieldguide", OPEN_GUIDE))
+    let layout = marrow.Input.keybind_just_pressed(content.id_hash("fieldguide", EDIT_HUD))
+    if guide == layout || marrow.Ui.gui_screen_open() || hud_hidden() { return .None }
+    // Never steal an already-held gameplay action. Use the host's actual
+    // bindings, not a scan of every possible keyboard code.
+    for action in 0u32..marrow.ACTION_COUNT {
+        if marrow.Input.action_raw_down(action) { return .None }
+    }
+    .Some(if guide { .Guide } else { .Layout })
+}
+
+priv fn hud_hidden() -> bool needs { marrow.Core } {
+    bcfg.parse_bool_scalar(marrow.Core.cfg_get_str("hud.hidden", "false")) is .Some(true)
+}

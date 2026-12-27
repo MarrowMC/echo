@@ -1,0 +1,116 @@
+namespace echo
+
+/// A preview transform, never a request to place blocks. Reflection precedes
+/// clockwise quarter-turns seen from above. Registry properties stay literal.
+@derive(Copy, Eq)
+pub struct BlueprintPose {
+    pub origin: BlockPos = BlockPos {}
+    pub turns: u8 = 0
+    pub mirror_x: bool = false
+}
+
+// Widen before subtraction and reflection: even -i32.MIN is representable here.
+priv fn position(x: i64, y: i64, z: i64) -> Option<BlockPos> {
+    for n in [x, y, z] { if n < -2147483648i64 || n > 2147483647i64 { return .None } }
+    .Some(BlockPos { x: x.to_i32(), y: y.to_i32(), z: z.to_i32() })
+}
+
+priv fn rotate_xz(x: i64, z: i64, turns: u8) -> (i64, i64) {
+    match turns % 4u8 {
+        0 => (x, z), 1 => (-z, x), 2 => (-x, -z), _ => (z, -x)
+    }
+}
+
+/// A camera can draw every local point, even when the rotated offset would
+/// not fit into a world coordinate. This operation does not add the origin.
+@budget(max_heap_allocs: 0)
+pub fn BlueprintPose.offset_xz(pose: BlueprintPose, local: BlockPos) -> (i64, i64) {
+    let dx = local.x.to_i64()
+    rotate_xz(if pose.mirror_x { -dx } else { dx }, local.z.to_i64(), pose.turns)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BlueprintPose.project(pose: BlueprintPose, local: BlockPos) -> Option<BlockPos> {
+    let (x, z) = pose.offset_xz(local)
+    position(pose.origin.x.to_i64() + x, pose.origin.y.to_i64() + local.y.to_i64(), pose.origin.z.to_i64() + z)
+}
+
+/// Map a changed world position back to one local requirement, without a rebuild.
+@budget(max_heap_allocs: 0)
+pub fn BlueprintPose.local(pose: BlueprintPose, world: BlockPos) -> Option<BlockPos> {
+    let dx = world.x.to_i64() - pose.origin.x.to_i64()
+    let dz = world.z.to_i64() - pose.origin.z.to_i64()
+    let (x, z) = rotate_xz(dx, dz, 4u8 - pose.turns % 4u8)
+    position(if pose.mirror_x { -x } else { x }, world.y.to_i64() - pose.origin.y.to_i64(), z)
+}
+
+/// A caller supplies only what the host actually observed. Empty is positive
+/// evidence of free space, never the default for an unloaded section.
+pub enum BlockSample { Unknown, Empty, Loaded { state: BlockState } }
+
+@derive(Copy, Eq)
+pub enum BlockMatch { Unspecified, Unknown, Missing, Different, Matches }
+
+/// Compare only authored properties. A proven difference outweighs a missing
+/// property, independent of the order in which those properties were declared.
+@budget(max_heap_allocs: 0)
+pub fn Blueprint.compare(b: Blueprint, local: BlockPos, sample: BlockSample) -> BlockMatch {
+    let .Some(part) = b.part_at(local) else { return .Unspecified }
+    compare_part(b.expected[part.to_u64()], sample)
+}
+
+priv fn compare_part(expected: BlockState, sample: BlockSample) -> BlockMatch {
+    match sample {
+        .Unknown => .Unknown,
+        .Empty => .Missing,
+        .Loaded(actual) => {
+            if actual.subject() != expected.subject() { return .Different }
+            let result = BlockMatch.Matches
+            let keys = expected.properties.keys_view()
+            let values = expected.properties.values_view()
+            for i in 0..keys.len() {
+                if actual.property(keys[i]) is .Some(value) {
+                    if value != values[i] { return .Different }
+                } else { result = .Unknown }
+            }
+            result
+        }
+    }
+}
+
+/// Resolve the same public block identity used by inspection, never a runtime ID.
+pub fn Blueprint.subject_at(b: Blueprint, local: BlockPos) -> Option<view Ref> from { b } {
+    let part = b.part_at(local)?
+    .Some(b.expected[part.to_u64()].subject())
+}
+
+/// Evidence for one requested window, not a claim about the whole machine.
+@derive(Copy, Eq)
+pub struct BlockCheck {
+    pub matches: u64 = 0
+    pub missing: u64 = 0
+    pub different: u64 = 0
+    pub unknown: u64 = 0
+}
+
+/// A consumer controls the read service and its budget. Only specified cells
+/// reach the callback; positions outside i32 contribute unknown, never missing.
+pub fn Blueprint.compare_window(
+    b: Blueprint, pose: BlueprintPose, start: u64, limit: u64, read: BlockPos -> BlockSample
+) -> BlockCheck from { read } {
+    let result = BlockCheck {}
+    let _ = b.visit(start, limit, { cell =>
+        let status = if pose.project(cell.pos) is .Some(world) {
+            compare_part(b.expected[cell.part.to_u64()], read(world))
+        } else { BlockMatch.Unknown }
+        match status {
+            .Matches => { result.matches += 1 },
+            .Missing => { result.missing += 1 },
+            .Different => { result.different += 1 },
+            .Unknown => { result.unknown += 1 },
+            .Unspecified => {},
+        }
+        .Continue
+    })
+    result
+}

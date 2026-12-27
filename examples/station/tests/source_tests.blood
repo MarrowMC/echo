@@ -1,0 +1,183 @@
+namespace station
+
+// Independent SDK controls exercise the reader, not live vanilla simulation.
+test "the probe reads real SDK fields at the exact block and signed chunk" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let site = Position { dimension: 0, x: -17, y: 80, z: 32 }
+    assert chunk_of(-17) == -2 && chunk_of(-16) == -1 && chunk_of(-1) == -1
+    assert chunk_of(0) == 0 && chunk_of(15) == 0 && chunk_of(16) == 1
+    marrow.sim_set_chunk_loaded(sim, 0, -2, 2, true)
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0, -17, 80, 32, 71)
+        marrow.WorldWrite.redstone_set(0, -17, 80, 32, 12)
+        let observed = read_mirror(site)
+        assert observed.loaded && observed.block == 71 && observed.signal == 12
+        let next = read_mirror(Position { x: -16, ..site })
+        assert !next.loaded && next.block == 0 && next.signal == 0
+        let other = read_mirror(Position { dimension: -1, ..site })
+        assert !other.loaded && other.block == 0 && other.signal == 0
+    }
+}
+
+test "the mirror distinguishes positive, zero, unavailable and inconsistent samples without fixed block IDs" {
+    assert mirror_state(Mirror { loaded: true, block: 404, signal: 13 }) == "positive"
+    assert mirror_state(Mirror { loaded: true, block: 9, signal: 0 }) == "zero"
+    assert mirror_state(Mirror { loaded: false, block: 0, signal: 0 }) == "unavailable"
+    assert mirror_state(Mirror { loaded: false, block: 9, signal: 15 }) == "inconsistent"
+    assert mirror_state(Mirror { loaded: true, block: 0, signal: 0 }) == "inconsistent"
+    assert mirror_state(Mirror { loaded: true, block: 9, signal: 16 }) == "inconsistent"
+}
+
+// Chunk 32, 22: unequal coordinates expose swapped axes.
+priv const TARGET: str = "{\"dimension\":0,\"x\":520,\"y\":80,\"z\":360}"
+
+priv fn put_target(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, content: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/station/target.json", 0), std.bytes.of_str(content))
+    })
+}
+
+test "a server refresh delivers the sampled values to the diagnostic view but not to timed progression" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    put_target(sim, TARGET)
+    marrow.sim_set_chunk_loaded(sim, 0, 32, 22, true)
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0, 520, 80, 360, 404)
+        marrow.WorldWrite.redstone_set(0, 520, 80, 360, 13)
+        let .Some(probe) = open_probe() else { assert false; return }
+        server_step(mut probe)
+        assert probe.report is .Some(a) && a.raw == "SDK mirror: loaded=true  block=404  override=13"
+        assert probe.report is .Some(result) && result.sample == "Request 0 / SDK: positive"
+        assert probe.meter.latest() is .Some(.Unsupported(_))
+        marrow.sim_advance_frame(sim)
+        server_step(mut probe)
+        assert !probe.diverged
+        probe.pending = .Some(9)
+        server_step(mut probe)
+        assert probe.diverged
+        assert probe.report is .Some(b) && b.event == "Request 9  /  Last chunk event: none"
+        assert probe.report is .Some(c) && c.clock == "Clock: Core.tick diverged from ServerTick callbacks"
+        assert probe.meter.latest() is .Some(.Unsupported(_))
+    }
+}
+
+test "a skipped server tick is reported as divergence" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    put_target(sim, TARGET)
+    provide { marrow.SimHost(sim) } {
+        let .Some(probe) = open_probe() else { assert false; return }
+        server_step(mut probe)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_advance_frame(sim)
+        server_step(mut probe)
+        assert probe.diverged
+    }
+}
+
+priv fn drawn_text(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> Option<str> needs { marrow.Core, marrow.Ui } {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.glyphs.clear() })
+    on_hud_2d()
+    std.sync.Shared.with_mutex<marrow.SimState, Option<str>>(sim, |mut st: marrow.SimState| {
+        for glyph in st.glyphs { if glyph.id == id { return .Some(glyph.content.clone()) } }
+        .None
+    })
+}
+
+priv fn request_sample(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, number: str) needs { marrow.Core } {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert("station.request", number.clone())
+    })
+    on_config_reload()
+}
+
+test "an unloaded chunk retires a positive reading only when a server tick samples it again" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    put_target(sim, TARGET)
+    marrow.sim_set_chunk_loaded(sim, 0, 32, 22, true)
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0, 520, 80, 360, 404)
+        marrow.WorldWrite.redstone_set(0, 520, 80, 360, 13)
+        on_server_tick()
+        assert drawn_text(sim, "sample") == .Some("Request 0 / SDK: positive")
+        assert drawn_text(sim, "outcome") == .Some("Signal unsupported: zero may mean no reading")
+
+        let here = marrow.EventContext { hook_id: 1, dim: 0, cx: 32, cz: 22, ..marrow.event_context_empty() }
+        marrow.sim_set_event_context(sim, here)
+        on_chunk_load()
+        request_sample(sim, "1")
+        marrow.sim_advance_frame(sim)
+        on_server_tick()
+        assert drawn_text(sim, "event") == .Some("Request 1  /  Last chunk event: load")
+
+        on_chunk_unload()
+        // Neither other chunks nor a missing event context may replace the station's event.
+        for other in [
+            marrow.EventContext { cx: 31, ..here }, marrow.EventContext { cz: 23, ..here },
+            marrow.EventContext { dim: 1, ..here }, marrow.EventContext { hook_id: 0, ..here }
+        ] {
+            marrow.sim_set_event_context(sim, other)
+            on_chunk_load()
+        }
+        // The simulated mirror keeps its bytes after the chunk is gone.
+        marrow.sim_set_chunk_loaded(sim, 0, 32, 22, false)
+        request_sample(sim, "9")
+        assert drawn_text(sim, "sample") == .Some("Request 1 / SDK: positive")
+        marrow.sim_advance_frame(sim)
+        on_server_tick()
+        assert drawn_text(sim, "sample") == .Some("Request 9 / SDK: inconsistent")
+        assert drawn_text(sim, "event") == .Some("Request 9  /  Last chunk event: unload")
+        assert drawn_text(sim, "clock") == .Some("Clock: not verified")
+
+        marrow.WorldWrite.set_block(0, 520, 80, 360, 0)
+        marrow.WorldWrite.redstone_set(0, 520, 80, 360, 0)
+        for malformed in ["", "next", "-1"] {
+            request_sample(sim, malformed)
+            on_server_tick()
+            assert drawn_text(sim, "sample") == .Some("Request 9 / SDK: inconsistent")
+        }
+        request_sample(sim, "10")
+        on_server_tick()
+        assert drawn_text(sim, "sample") == .Some("Request 10 / SDK: unavailable")
+        on_shutdown()
+    }
+}
+
+test "only a complete Overworld target within the byte limit opens a probe" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let padding = std.text.repeat(" ", 512 - TARGET.len())
+    provide { marrow.SimHost(sim) } {
+        put_target(sim, "$TARGET$padding")
+        assert open_probe() is .Some(probe) && probe.site == Position { dimension: 0, x: 520, y: 80, z: 360 }
+        for bad in [
+            "", "{", "{\"dimension\":0,\"x\":520,\"y\":80}",
+            "{\"dimension\":-1,\"x\":520,\"y\":80,\"z\":520}", "$TARGET$padding "
+        ] {
+            put_target(sim, bad)
+            assert open_probe() is .None
+        }
+    }
+}
+
+test "a missing station is cached until world load, and shutdown retires the handle" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        on_server_tick()
+        assert marrow.Core.state_handle_get() != 0
+        put_target(sim, TARGET)
+        on_server_tick()
+        assert drawn_text(sim, "station_error") == .Some("Echo: cannot read station:target.json")
+        on_world_load()
+        assert marrow.Core.state_handle_get() == 0
+        on_server_tick()
+        assert drawn_text(sim, "station_error") is .None
+        assert drawn_text(sim, "station") == .Some("Station: Overworld / 520 80 360")
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
+    }
+}

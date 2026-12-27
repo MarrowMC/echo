@@ -1,0 +1,241 @@
+namespace echo_verify
+
+// Deliberately unequal axes: the shipped asset alone would not catch x/z swaps.
+priv const STATION_SITE: str = "{\"dimension\":0,\"x\":520,\"y\":80,\"z\":522}"
+
+priv fn station_controls() -> Vec<str> {
+    [
+        "ECHO_CONTROL_AWAY_BEGIN", "ECHO_CONTROL_AWAY_END",
+        "ECHO_CONTROL_DARK_BEGIN", "ECHO_CONTROL_DARK_END",
+        "ECHO_CONTROL_POWERED_BEGIN", "ECHO_CONTROL_POWERED_END",
+        "ECHO_CONTROL_GONE_BEGIN", "ECHO_CONTROL_GONE_END",
+        "ECHO_CONTROL_RETURN_BEGIN", "ECHO_CONTROL_RETURN_END",
+        "ECHO_CONTROL_NEAR_BEGIN", "ECHO_CONTROL_NEAR_END",
+        "ECHO_CONTROL_OFF_BEGIN", "ECHO_CONTROL_OFF_END",
+    ]
+}
+
+test "station independently brackets every SDK sample and never awards credit" {
+    let .Ok((plan, markers)) = station_scenario(STATION_SITE, "test") else { assert false; return }
+    let expected = station_controls()
+    assert markers == expected
+    assert plan.replay is .None
+    let doc = std.json.Value.parse(plan.json)?
+    assert doc.get("mc_versions")?.at(0)?.as_str() is .Some("test")
+    let actions = doc.get("steps")?
+    assert actions.len() == 108
+    for i in 0..2 {
+        let ready = actions.at(i)?
+        assert ready.get("method")?.as_str() is .Some("POST")
+        assert ready.get("path")?.as_str() is .Some("/wait")
+    }
+    assert actions.at(0)?.get("body")?.get("splash_done")?.as_bool() is .Some(true)
+    let state = actions.at(1)?.get("body")?.get("state_eq")?
+    assert state.get("field")?.as_str() is .Some("in_world") && state.get("value")?.as_bool() is .Some(true)
+
+    let changes: Vec<(u64, str)> = [
+        (15, "/forceload add 520 522"),
+        (17, "/setblock 520 80 522 minecraft:redstone_lamp"),
+        (31, "/setblock 521 80 522 minecraft:redstone_block"),
+        (45, "/forceload remove 520 522"), (46, "/tick sprint 1200t"),
+        (61, "/forceload add 520 522"),
+        (76, "/fill 516 78 516 524 78 526 minecraft:smooth_stone"),
+        (77, "/fill 520 79 522 521 79 522 minecraft:stone_bricks"),
+        (78, "/tp @p 520.5 79 518.5 0 0"),
+        (93, "/setblock 521 80 522 minecraft:air"),
+    ]
+    for (index, command) in changes {
+        let change = actions.at(index)?
+        assert change.get("type")?.as_str() is .Some("cmd")
+        assert change.get("text")?.as_str() is .Some(text) && text == command
+    }
+    let pauses: Vec<u64> = [16, 47, 62, 79]
+    for index in pauses {
+        let pause = actions.at(index)?
+        assert pause.get("type")?.as_str() is .Some("wait")
+        assert pause.get("frames")?.as_i64() is .Some(frames) && frames > 0
+    }
+
+    let absent = "unless loaded 520 80 522"
+    let dark = "if loaded 520 80 522 if block 520 80 522 minecraft:redstone_lamp[lit=false] if block 521 80 522 minecraft:air"
+    let powered = "if loaded 520 80 522 if block 520 80 522 minecraft:redstone_lamp[lit=true] if block 521 80 522 minecraft:redstone_block"
+    let nearby = "if entity @a[x=520,y=79,z=518,dx=0,dy=1,dz=0]"
+    let phases: Vec<(u64, str, str, str)> = [
+        (2, absent.clone(), "unavailable", "away.png"), (18, dark.clone(), "zero", "dark.png"),
+        (32, powered.clone(), "positive", "powered.png"), (48, absent, "unavailable", "gone.png"),
+        (63, powered.clone(), "positive", "return.png"), (80, "$powered $nearby", "positive", "near.png"),
+        (94, "$dark $nearby", "zero", "off.png"),
+    ]
+    for i in 0..phases.len() {
+        let (start, condition, reading, file) = phases[i]
+        let waits: Vec<u64> = [0, 2, 4, 12]
+        for offset in waits {
+            let pause = actions.at(start + offset)?
+            assert pause.get("type")?.as_str() is .Some("wait")
+            assert pause.get("frames")?.as_i64() is .Some(frames) && frames > 0
+            assert pause.get("timeout_ms")?.as_i64() is .Some(45000)
+        }
+        for edge in 0..2 {
+            let cmd = actions.at(start + 1 + 10 * edge)?
+            let announced = "/execute $condition run say ${expected[2 * i + edge]}"
+            assert cmd.get("type")?.as_str() is .Some("cmd")
+            assert cmd.get("text")?.as_str() is .Some(text) && text == announced
+        }
+        let request = actions.at(start + 3)?
+        assert request.len() == 3 && request.get("type")?.as_str() is .Some("config")
+        assert request.get("key")?.as_str() is .Some("station.request")
+        assert request.get("value")?.as_str() is .Some(value) && value == "${i + 1}"
+        assert actions.at(start + 5)?.get("type")?.as_str() is .Some("tree")
+        for offset in 6..10 {
+            let node = actions.at(start + offset)?
+            assert node.get("type")?.as_str() is .Some("tree_has")
+            assert node.get("role")?.as_str() is .Some("Text")
+            assert node.get("nonzero_bounds")?.as_bool() is .Some(true)
+        }
+        assert actions.at(start + 6)?.get("label")?.as_str() is .Some("Station: Overworld / 520 80 522")
+        let sample = actions.at(start + 7)?
+        assert sample.get("id")?.as_str() is .Some("mod:station/sample")
+        assert sample.get("label")?.as_str() is .Some(label) && label == "Request ${i + 1} / SDK: $reading"
+        assert actions.at(start + 8)?.get("id")?.as_str() is .Some("mod:station/raw")
+        assert actions.at(start + 9)?.get("label")?.as_str() is .Some("Signal unsupported: zero may mean no reading")
+        let picture = actions.at(start + 10)?
+        assert picture.get("type")?.as_str() is .Some("screenshot") && picture.get("stage")?.as_str() is .Some("final")
+        assert picture.get("save")?.as_str() is .Some(name) && name == file
+        assert picture.get("non_blank")?.as_bool() is .Some(true)
+    }
+    let clock = actions.at(107)?
+    assert clock.get("type")?.as_str() is .Some("tree_has") && clock.get("role")?.as_str() is .Some("Text")
+    assert clock.get("id")?.as_str() is .Some("mod:station/clock") && clock.get("nonzero_bounds")?.as_bool() is .Some(true)
+}
+
+test "station requires a healthy game and an integer Overworld target" {
+    let .Ok((plan, _)) = station_scenario(STATION_SITE, "test") else { assert false; return }
+    let checks = std.json.Value.parse(plan.json)?.get("assertions")?
+    assert checks.len() == 3
+    let fields: Vec<str> = ["in_world", "trap_count", "quarantined_count"]
+    for i in 0..3 {
+        let check = checks.at(i)?
+        assert check.get("type")?.as_str() is .Some("state_eq")
+        assert check.get("field")?.as_str() is .Some(field) && field == fields[i]
+        if i == 0 { assert check.get("value")?.as_bool() is .Some(true) }
+        else { assert check.get("value")?.as_i64() is .Some(0) }
+    }
+    let changes: Vec<(str, str)> = [
+        (":0,", ":1,"), (":0,", ":false,"), (":0,", ":0.0,"), ("520", "520.0"),
+        ("80", "true"), ("522", "\"522\""), ("\"y\"", "\"other\""),
+    ]
+    for (original, replacement) in changes {
+        let bad = std.text.replace(STATION_SITE, original, replacement)
+        assert station_scenario(bad, "test") is .Err(message) && message.contains("integer Overworld")
+    }
+}
+
+test "station matches the target reader at its 512 byte boundary" {
+    let padding = std.text.repeat(" ", 512 - STATION_SITE.len())
+    assert station_scenario("$STATION_SITE$padding", "test") is .Ok(_)
+    assert station_scenario("$STATION_SITE$padding ", "test") is .Err(message) && message.contains("512")
+}
+
+test "station platform fits at both signed chunk boundaries and not one block farther" {
+    let edges: Vec<(i32, i32, str, str)> = [
+        (516, 518, "512 78 512 520 78 522", "516.5 79 514.5"),
+        (523, 523, "519 78 517 527 78 527", "523.5 79 519.5"),
+        (-12, -10, "-16 78 -16 -8 78 -6", "-11.5 79 -13.5"),
+        (-5, -5, "-9 78 -11 -1 78 -1", "-4.5 79 -8.5"),
+    ]
+    for (x, z, floor, view) in edges {
+        let target = "{\"dimension\":0,\"x\":$x,\"y\":80,\"z\":$z}"
+        let .Ok((plan, _)) = station_scenario(target, "test") else { assert false; return }
+        assert plan.json.contains("/fill $floor minecraft:smooth_stone")
+        assert plan.json.contains("/tp @p $view 0 0")
+        assert plan.json.contains("/fill $x 79 $z ${x + 1} 79 $z minecraft:stone_bricks")
+    }
+    let outside: Vec<(i32, i32)> = [(515, 522), (524, 522), (520, 517), (520, 524), (-13, 522), (-5, -4)]
+    for (x, z) in outside {
+        let target = "{\"dimension\":0,\"x\":$x,\"y\":80,\"z\":$z}"
+        assert station_scenario(target, "test") is .Err(message) && message.contains("inside one chunk")
+    }
+}
+
+priv const SERVER_HEADER: str = "[21:54:23] [Server thread/INFO]: "
+priv const CHAT_HEADER: str = "[21:54:23] [Render thread/INFO]: [System] [CHAT] "
+
+test "only complete server announcements count, not quoted, malformed or client messages" {
+    let marker = "ECHO_CONTROL_DARK_BEGIN"
+    let server = "${SERVER_HEADER}[Not Secure] [Server] "
+    assert server_marker("$server$marker") is .Some(found) && found == marker
+    assert server_marker("${SERVER_HEADER}[Server] $marker") is .Some(found) && found == marker
+    let invalid: Vec<str> = [
+        "${CHAT_HEADER}[Server] $marker", "$CHAT_HEADER$server$marker", "${SERVER_HEADER}<Player> $server$marker",
+        "${SERVER_HEADER}[Player] $marker", "[21:54:23] [Render thread/INFO]: [Server] $marker", "[Server] $marker",
+        "[xx:54:23] [Server thread/INFO]: [Server] $marker", " $server$marker", "$server$marker failed",
+        "$server${marker}1", "$server${marker}x", "${server}ECHO_CONTROL_", "${server}OTHER_BEGIN",
+    ]
+    for line in invalid { assert server_marker(line) is .None }
+}
+
+priv fn station_test_log(markers: Vec<str>) -> str {
+    let log = ""
+    for marker in markers { log.push("${SERVER_HEADER}[Not Secure] [Server] $marker\r\n") }
+    move log
+}
+
+test "station saves only genuine controls and cannot hide driver failure behind complete evidence" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let markers = station_controls()
+        let prefix = "${CHAT_HEADER}private\n${CHAT_HEADER}[Server] ${markers[0]}\n"
+        std.sys.Fs.make_dir_all("game/opencode/marrow-e2e-1")?
+        std.sys.Fs.make_dir_all("work")?
+        std.sys.Fs.write_atomic("game/opencode/marrow-e2e-1/stdout.log", "$prefix${station_test_log(markers)}")?
+        assert station_evidence("game", "work", markers, .Ok(())) is .Ok(())
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "Confirmed 14 vanilla controls. Quest credit remains disabled.\n"
+        let expected = std.text.join(markers, "\n")
+        assert std.sys.Fs.read_text("work/vanilla-checks.txt")? == "$expected\n"
+        std.sys.Fs.remove("work/vanilla-checks.txt")?
+        assert station_evidence("game", "work", markers, .Err("driver failed")) is .Err("driver failed")
+        assert std.sys.Fs.read_text("work/vanilla-checks.txt")? == "$expected\n"
+        assert std.sys.Fs.list("work")?.len() == 1
+    }
+}
+
+test "station rejects incomplete, reordered, duplicate and unexpected controls even when the driver also failed" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let begin = "ECHO_CONTROL_AWAY_BEGIN"
+        let end = "ECHO_CONTROL_AWAY_END"
+        let expected: Vec<str> = [begin.clone(), end.clone()]
+        let sequences: Vec<Vec<str>> = [
+            [], [begin.clone()], [end.clone(), begin.clone()],
+            [begin.clone(), end.clone(), end.clone()], [begin, "ECHO_CONTROL_EXTRA", end],
+        ]
+        std.sys.Fs.make_dir_all("game/opencode/marrow-e2e-2")?
+        std.sys.Fs.make_dir_all("work")?
+        for actual in sequences {
+            std.sys.Fs.write_atomic("game/opencode/marrow-e2e-2/stdout.log", station_test_log(actual))?
+            assert station_evidence("game", "work", expected, .Ok(())) is .Err(problem) && problem.contains("Vanilla")
+            let failed = station_evidence("game", "work", expected, .Err("driver failed"))
+            assert failed is .Err(reason) && reason.contains("Vanilla") && reason.contains("driver failed")
+            let saved = std.sys.Fs.read_text("work/vanilla-checks.txt")?
+            assert std.text.lines(saved) == actual
+        }
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == ""
+    }
+}
+
+test "absent or ambiguous station logs never produce evidence or mask a driver failure" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("work")?
+        let expected = station_controls()
+        for count in 0..2 {
+            if count == 1 {
+                for i in 0..2 {
+                    let run = "game/opencode/marrow-e2e-$i"
+                    std.sys.Fs.make_dir_all(run)?
+                    std.sys.Fs.write_atomic("$run/stdout.log", station_test_log(expected))?
+                }
+            }
+            assert station_evidence("game", "work", expected, .Ok(())) is .Err(problem) && problem.contains("exactly one")
+            assert station_evidence("game", "work", expected, .Err("driver failed")) is .Err("driver failed")
+            assert std.sys.Fs.list("work")?.is_empty()
+        }
+    }
+}

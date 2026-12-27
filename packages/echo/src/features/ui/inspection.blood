@@ -1,0 +1,140 @@
+namespace echo
+
+/// All linked providers of one inspection contract. Owns only validated bindings;
+/// callers can discard the source snapshot after preparing this index.
+pub struct Inspectors<T, I, D, V> {
+    priv groups: Map<Ref, Vec<Binding<T, I, D, V>>>
+}
+
+/// Bind every direct, compatible contribution in public ID order per subject.
+/// Unresolved subjects produce no rows. Invalid matching data rejects this index.
+pub fn Snapshot.inspectors<T: std.Json + Extension<I, D, V>, I, D, V>(s: Snapshot) -> Result<Inspectors<T, I, D, V>, Issue> {
+    let (kind, version) = Extension.contract<T>()
+    let groups = Map.new<Ref, Vec<Binding<T, I, D, V>>>()
+    let targets = s.data.incoming.keys_view()
+    let offers = s.data.incoming.values_view()
+    for i in 0..targets.len() {
+        let target = targets[i]
+        let bindings = Vec.new<Binding<T, I, D, V>>()
+        for key in offers[i] {
+            if key.kind != kind || key.version != version { continue }
+            // Only a matching group needs a path lookup. Never decode an orphan.
+            if bindings.is_empty() && !s.has_path(target) { break }
+            bindings.push(bind_definition<T, I, D, V>(s, target, key)?)
+        }
+        if !bindings.is_empty() { groups.insert(target.clone(), move bindings) }
+    }
+    .Ok(Inspectors { groups: move groups })
+}
+
+priv fn binding_definition<T, I, D, V>(binding: Binding<T, I, D, V>) -> view T { binding.definition }
+
+/// Visit a target's validated definitions in public ID order, without taking
+/// a sample or constructing an owned view model. Stop skips remaining offers.
+pub fn Inspectors.visit_definitions<T, I, D, V>(
+    index: Inspectors<T, I, D, V>, target: Ref, emit: (Ref, T) -> Visit
+) from { emit } {
+    let .Some(bindings) = index.groups.get_view(target) else { return }
+    for binding in bindings.view_of() {
+        if emit(binding.key(), binding_definition(binding)) is .Stop { return }
+    }
+}
+
+/// Supply the current reading, not a cached result from the previous subject.
+pub fn Inspectors.visit<T: Extension<I, D, V>, I, D, V>(
+    index: Inspectors<T, I, D, V>, target: Ref, input: I, emit: (Ref, V) -> Visit
+) from { emit } {
+    index.visit_definitions(target, { key, rule => emit(key, rule.present(rule.evaluate(input))) })
+}
+
+/// A pack's echo:block_detail v1 contribution: a note or one observed property.
+/// Optional translations are exact matches, not a fallback for missing data.
+@derive(std.Json)
+pub struct BlockDetail {
+    pub label: str
+    pub property: Option<str> = .None
+    pub text: Option<str> = .None
+    pub values: Option<Map<str, str>> = .None
+}
+
+priv fn valid_line(text: str) -> bool { fits_line(text, 128) && !text.trim().is_empty() }
+
+// Send the relevant text straight from the owned rule or sampled state.
+// Unknown properties and translations produce no line, never a guessed value.
+priv fn visit_block_value(rule: BlockDetail, state: BlockState, emit: str -> Visit) -> Visit from { emit } {
+    if rule.text is .Some(text) { return emit(text) }
+    let .Some(name) = rule.property else { return .Continue }
+    let .Ok(i) = try state.properties.index_of_str(name) else { return .Continue }
+    let raw = state.properties.values_view()[i]
+    if rule.values is .Some(labels) {
+        let .Ok(j) = try labels.index_of_str(raw) else { return .Continue }
+        return emit(labels.values_view()[j])
+    }
+    emit(raw)
+}
+
+/// Owned presentation for a single bound detail. Use BlockDetails.visit to borrow text.
+pub struct BlockLine { pub label: str, pub value: str }
+
+impl Extension<BlockState, Option<str>, Option<BlockLine>> for BlockDetail {
+    fn contract() -> (str, u32) { ("echo:block_detail", 1) }
+
+    fn validate(rule: BlockDetail, target: Ref) -> Result<(), str> {
+        if target.kind != "minecraft:block" || target.version != 1 || !valid_block_id(target.id) {
+            return .Err("Expected a block v1 with a registry ID")
+        }
+        if !valid_line(rule.label) { return .Err("Invalid inspection label") }
+        if rule.property.is_some() == rule.text.is_some() { return .Err("Select text or property") }
+        if rule.text is .Some(text) && (!valid_line(text) || rule.values.is_some()) { return .Err("Invalid static text") }
+        if rule.property is .Some(name) && !property_token(name) { return .Err("Invalid property name") }
+        if rule.values is .Some(labels) {
+            if labels.is_empty() { return .Err("Supply at least one property value") }
+            for raw in labels.keys_view() {
+                if !property_token(raw) { return .Err("Invalid property value") }
+            }
+            for value in labels.values_view() {
+                if !valid_line(value) { return .Err("Invalid property label") }
+            }
+        }
+        .Ok(())
+    }
+
+    fn evaluate(rule: BlockDetail, state: BlockState) -> Option<str> {
+        let result: Option<str> = .None
+        let _ = visit_block_value(rule, state, { value => result = .Some(value.clone()); .Stop })
+        move result
+    }
+
+    fn present(rule: BlockDetail, value: Option<str>) -> Option<BlockLine> {
+        let .Some(text) = value else { return .None }
+        .Some(BlockLine { label: rule.label.clone(), value: text.clone() })
+    }
+}
+
+/// An owned index of all compatible block details in a published catalog.
+pub struct BlockDetails {
+    priv index: Inspectors<BlockDetail, BlockState, Option<str>, Option<BlockLine>>
+}
+
+/// Decode and validate once, before the first target is displayed.
+pub fn Snapshot.block_details(s: Snapshot) -> Result<BlockDetails, Issue> {
+    let index = s.inspectors<BlockDetail, BlockState, Option<str>, Option<BlockLine>>()?
+    .Ok(BlockDetails { index: move index })
+}
+
+/// Browse validated definitions without claiming an observed state. Each block's
+/// rules are in contribution ID order, and the visitor can stop at any rule.
+pub fn BlockDetails.visit_rules(details: BlockDetails, emit: (Ref, Ref, BlockDetail) -> Visit) from { emit } {
+    for group in details.index.groups.values_view() {
+        for binding in group.view_of() {
+            if emit(binding.target(), binding.key(), binding.definition) is .Stop { return }
+        }
+    }
+}
+
+/// Emit only known facts. The renderer controls formatting, layout and row count.
+pub fn BlockDetails.visit(details: BlockDetails, block: BlockState, emit: (Ref, str, str) -> Visit) from { emit } {
+    details.index.visit_definitions(block.subject(), { source, rule =>
+        visit_block_value(rule, block, { value => emit(source, rule.label, value) })
+    })
+}

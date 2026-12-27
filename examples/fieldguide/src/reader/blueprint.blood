@@ -1,0 +1,219 @@
+namespace fieldguide
+
+@derive(Copy)
+priv struct Glaze { cap: u32, left: u32, right: u32 }
+
+priv fn glaze(slot: u64) -> Glaze {
+    match slot {
+        0 => Glaze { cap: 0x98E8DAFF, left: 0x45AAABFF, right: 0x27747EFF },
+        1 => Glaze { cap: 0xFFD88DFF, left: 0xE9964AFF, right: 0xA55633FF },
+        2 => Glaze { cap: 0xCAD7FFFF, left: 0x829BDAFF, right: 0x515E9DFF },
+        3 => Glaze { cap: 0xFFADADFF, left: 0xDB666AFF, right: 0x973F54FF },
+        4 => Glaze { cap: 0xCEF397FF, left: 0x8AC257FF, right: 0x538543FF },
+        5 => Glaze { cap: 0xE3BCFFFF, left: 0xAF78CBFF, right: 0x7D4D99FF },
+        6 => Glaze { cap: 0xF4F5E8FF, left: 0xAFBFC4FF, right: 0x64798AFF },
+        _ => Glaze { cap: 0x9DCEFFFF, left: 0x3A9FDFFF, right: 0x2865A0FF },
+    }
+}
+
+@derive(Copy)
+priv struct Voxel { u: i64, v: i64, depth: i64, slot: u64 }
+
+// Camera looks down (1,1,1). Widen before rotating: a view can always turn
+// i32.MIN even though that coordinate would not fit back into the world.
+priv fn project_voxel(p: echo.BlockPos, turns: u64, slot: u64) -> Voxel {
+    let pose = echo.BlueprintPose { turns: turns.to_u8() }
+    let (x, z) = pose.offset_xz(p)
+    let y = p.y.to_i64()
+    Voxel { u: 2 * (x - z), v: x + z - 2 * y, depth: x + y + z, slot }
+}
+
+@derive(Copy)
+priv struct Swatch { part: u32, slot: u64, count: u32 = 0 }
+
+priv struct Drawing {
+    // Inline storage bounds geometry work on every draw, including a moving camera.
+    voxels: [Voxel; 32] = [Voxel { u: 0, v: 0, depth: 0, slot: 0 }; 32]
+    shown: u64 = 0
+    swatches: [Swatch; 8] = [Swatch { part: 0, slot: 0 }; 8]
+    colors: u64 = 0
+    left: i64 = 0
+    right: i64 = 0
+    top: i64 = 0
+    bottom: i64 = 0
+}
+
+// Bound both the amount of work and the projected span. A distant outlier
+// starts another page rather than shrinking every cube to a fraction of a pixel.
+@budget(max_heap_allocs: 0)
+priv fn drawing(model: echo.Blueprint, pose: PlanView, first: u64, remaining: u64, w: f32, h: f32) -> Drawing {
+    let page = Drawing {}
+    let used: [bool; 8] = [false; 8]
+    let _ = model.visit(first, std.num.min(remaining, page.voxels.len()), { cell =>
+        let v = project_voxel(cell.pos, pose.turns, cell.part.to_u64() % 8)
+        if page.shown == 0 {
+            page.left = v.u; page.right = v.u; page.top = v.v; page.bottom = v.v
+        }
+        let left = std.num.min(page.left, v.u)
+        let right = std.num.max(page.right, v.u)
+        let top = std.num.min(page.top, v.v)
+        let bottom = std.num.max(page.bottom, v.v)
+        if right - left + 4 > w.to_i64() || bottom - top + 4 > h.to_i64() { return .Stop }
+        let color = for i in 0..page.colors {
+            if page.swatches[i].part == cell.part { break i }
+        } else { page.colors }
+        if color == page.colors {
+            if page.colors == page.swatches.len() { return .Stop }
+            while used[v.slot] { v.slot = (v.slot + 1) % 8 }
+            used[v.slot] = true
+            page.swatches[page.colors] = Swatch { part: cell.part, slot: v.slot }
+            page.colors += 1
+        }
+        v.slot = page.swatches[color].slot
+        page.swatches[color].count += 1
+        page.left = left; page.right = right; page.top = top; page.bottom = bottom
+        page.voxels[page.shown] = v
+        page.shown += 1
+        .Continue
+    })
+    // The view direction, not screen Y or build order, determines occlusion.
+    std.slice.sort_unstable_by(mut page.voxels[0..page.shown], { a, b => a.depth.cmp(b.depth) })
+    move page
+}
+
+// Two-pixel stairs give a 2:1 diamond. Keep seams on single-material roofs
+// and stacked walls, without spending commands on subpixel features.
+priv fn cube(x: f32, y: f32, s: f32, paint: Glaze) needs { marrow.Ui } {
+    for i in 0..s.to_u64() {
+        let k = i.to_f32()
+        let a = x - 2.0f32 * (s - k)
+        let b = x + 2.0f32 * (s - k - 1.0f32)
+        let top = y - s - k - 1.0f32
+        let height = 2.0f32 * (s + k) + 1.0f32
+        fill(a, top, 2.0f32, height, paint.left)
+        fill(b, top, 2.0f32, height, paint.right)
+        let lip = if s > 1.0f32 { 1.0f32 } else { 0.0f32 }
+        fill(a, top + lip, 2.0f32, 2.0f32 * k + 1.0f32 - lip, paint.cap)
+        fill(b, top + lip, 2.0f32, 2.0f32 * k + 1.0f32 - lip, paint.cap)
+        if s >= 3.0f32 {
+            fill(a, y + s + k - 1.0f32, 2.0f32, 1.0f32, 0x08203666u32)
+            fill(b, y + s + k - 1.0f32, 2.0f32, 1.0f32, 0x08203666u32)
+        }
+    }
+    if s >= 3.0f32 {
+        fill(x - 1.0f32, y - 1.0f32, 1.0f32, s, paint.cap)
+        fill(x - 2.0f32, y - 2.0f32 * s + 1.0f32, 4.0f32, 1.0f32, 0xFFFFFF88u32)
+    }
+}
+
+priv fn paint_plan(page: Drawing, x: f32, y: f32, w: f32, h: f32) needs { marrow.Ui } {
+    if page.shown == 0 { return }
+    let span = (page.right - page.left + 4).to_f32()
+    let rise = (page.bottom - page.top + 4).to_f32()
+    // Six surface runs per scale step; reserve the rest of the UI budget for the reader.
+    let limit = std.num.min(11.0f32, 108.0f32 / page.shown.to_f32())
+    let scale = std.f32.floor(std.num.min(limit, std.num.min(w / span, h / rise)))
+    let ox = x + std.f32.floor((w - span * scale) / 2.0f32)
+    let oy = y + std.f32.floor((h - rise * scale) / 2.0f32)
+    marrow.Ui.push_clip(marrow.rect(x, y, w, h))
+    for col in 1..(w / 12.0f32).to_u64() {
+        fill(x + col.to_f32() * 12.0f32, y, 1.0f32, h, 0x1C303FFFu32)
+    }
+    for row in 1..(h / 12.0f32).to_u64() {
+        fill(x, y + row.to_f32() * 12.0f32, w, 1.0f32, 0x1C303FFFu32)
+    }
+    fill(ox, oy + rise * scale - 1.0f32, span * scale, 1.0f32, 0x0C1822FFu32)
+    for v in page.voxels[0..page.shown] {
+        cube(ox + (v.u - page.left + 2).to_f32() * scale, oy + (v.v - page.top + 2).to_f32() * scale, scale, glaze(v.slot))
+    }
+    marrow.Ui.pop_clip()
+}
+
+priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w: f32, can_check: bool = false) -> Action needs { marrow.Ui } {
+    let action: Action = .Idle
+    let layers = model.layers()
+    let first = 0u64
+    let total = model.count()
+    let scope = "All"
+    if pose.layer > 0 && pose.layer <= layers.len() {
+        let layer = layers[pose.layer - 1]
+        first = layer.first
+        total = layer.count
+        scope = "Y ${layer.y}"
+    }
+    let start = if pose.start < total { pose.start } else { 0u64 }
+    let compact = w < 207.0f32
+    let rail = if compact { 74.0f32 } else { std.num.min(143.0f32, std.f32.floor(w / 2.0f32)) }
+    let rx = x + w - rail - 4.0f32
+    let canvas = rx - x - 9.0f32
+    let height = if compact { 40.0f32 } else { 62.0f32 }
+    let page = drawing(model, pose, first + start, total - start, canvas, height)
+    let shown = page.shown
+    let paged = start != 0 || shown < total
+    bevel(x, y, w, 82.0f32, 0x12202BFFu32, 0x0B131AFFu32, 0x435865FFu32)
+    paint_plan(page, x + 3.0f32, y + 3.0f32, canvas, height)
+    // Never truncate a numeric denominator into a different, plausible total.
+    let check_width = if can_check { 42.0f32 } else { 0.0f32 }
+    if can_check {
+        let box = marrow.rect(x + 4.0f32, y + height + 4.0f32, 38.0f32, 13.0f32)
+        let event = marrow.Ui.sense("blueprint.check", .Button, "Check", box)
+        fill(box.x, box.y, box.w, box.h, if event.hovered { 0x367D74FFu32 } else { 0x24554FFFu32 })
+        centered("blueprint.check.text", "Check", box.x, box.y + 2.0f32, box.w, INK)
+        if event.clicked {
+            action = .Inspect(PlanView { survey: .Requested { first: first + start, count: shown }, ..pose })
+        }
+    }
+    let count = "$shown/$total"
+    if width(count) > canvas - check_width { count = "$shown shown" }
+    let count_x = x + 3.0f32 + check_width + std.num.max(0.0f32, std.f32.floor((canvas - check_width - width(count)) / 2.0f32))
+    clipped("blueprint.count", count, count_x, y + height + 6.0f32, rx - count_x - 4.0f32, MUTED)
+    fill(rx - 4.0f32, y + 4.0f32, 1.0f32, height + 11.0f32, 0x395360FFu32)
+    let title_w = rail
+    if paged {
+        let offset = "#${start + 1}"
+        let size = width(offset)
+        if size < rail - 12.0f32 {
+            title_w -= size + 3.0f32
+            label("blueprint.offset", offset, rx + rail - size, y + 4.0f32, MUTED)
+        }
+    }
+    clipped("blueprint.name", model.name(), rx, y + 4.0f32, title_w, GOLD)
+    clipped("blueprint.view", "$scope / ${pose.turns * 90}", rx, y + 16.0f32, rail, MINT)
+    let colors = page.colors
+    let legend = if pose.legend < colors { pose.legend } else { 0u64 }
+    let room = if colors > 3 { rail - 21.0f32 } else { rail }
+    let parts = model.parts()
+    for row in 0..std.num.min(3u64, colors - legend) {
+        let entry = page.swatches[legend + row]
+        let paint = glaze(entry.slot)
+        let part = parts[entry.part.to_u64()]
+        let ty = y + 28.0f32 + row.to_f32() * 10.0f32
+        fill(rx, ty, 7.0f32, 7.0f32, paint.left)
+        fill(rx, ty, 7.0f32, 2.0f32, paint.cap)
+        fill(rx + 5.0f32, ty + 2.0f32, 2.0f32, 5.0f32, paint.right)
+        let amount = "x${entry.count}"
+        let end = room - width(amount)
+        clipped("blueprint.part.$row", if part.name.is_empty() { part.state } else { part.name }, rx + 10.0f32, ty, end - 13.0f32, INK)
+        label("blueprint.quantity.$row", amount, rx + end, ty, MUTED)
+    }
+    if colors > 3 && button("blueprint.legend", "+", rx + rail - 17.0f32, y + 31.0f32, 17.0f32, false) {
+        let legend = if legend + 3 < colors { legend + 3 } else { 0u64 }
+        action = .Inspect(PlanView { legend, ..pose })
+    }
+    let bx = if compact { x + 4.0f32 } else { rx }
+    let by = y + 58.0f32
+    let room_px = x + w - 4.0f32 - bx - if paged { 21.0f32 } else { 0.0f32 }
+    let half = std.f32.floor((room_px - 3.0f32) / 2.0f32)
+    if button("blueprint.rotate", "Rotate", bx, by, half, false) {
+        action = .Inspect(PlanView { turns: (pose.turns + 1) % 4, survey: .Idle, ..pose })
+    }
+    if button("blueprint.layer", "Layer", bx + half + 3.0f32, by, room_px - half - 3.0f32, pose.layer != 0) {
+        let layer = (pose.layer + 1) % (layers.len() + 1)
+        action = .Inspect(PlanView { layer, turns: pose.turns })
+    }
+    if paged && button("blueprint.page", ">", x + w - 22.0f32, by, 18.0f32, true) {
+        let offset = if start + shown < total { start + shown } else { 0u64 }
+        action = .Inspect(PlanView { start: offset, legend: 0, survey: .Idle, ..pose })
+    }
+    move action
+}

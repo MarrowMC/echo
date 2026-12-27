@@ -1,0 +1,56 @@
+namespace echo
+
+/// A broken edge, not a copy of the same failure for each downstream consumer.
+pub struct Diagnostic {
+    pub owner: Ref
+    pub origin: Option<Origin>
+    pub expected: Ref
+    pub issue: Issue
+}
+
+pub fn Diagnostic.describe(d: Diagnostic) -> str {
+    let location = match d.origin {
+        .Some(o) => "${o.asset}[${o.index}] ",
+        .None => "",
+    }
+    let message = d.issue.describe()
+    let prefix = "$location${d.owner.id}: $message"
+    if d.issue is .Missing(_) {
+        return "$prefix; restore ${d.expected.kind}@${d.expected.version} or change the target"
+    }
+    prefix
+}
+
+/// Walk each required edge at most once. A second visit from the same start
+/// closes a loop; a visit from another start joins a path already checked.
+pub fn Catalog.diagnostics(c: Catalog) -> Vec<Diagnostic> {
+    let ids = c.entries.keys()
+    ids.sort()
+    let visited = Map.new<str, u64>()
+    let problems = Vec.new<Diagnostic>()
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        while !visited.contains(id) {
+            visited.insert(id.clone(), i)
+            let .Some(entry) = c.entries.get_view(id) else { break }
+            let .Some(target) = entry.target else { break }
+            let issue: Issue = match resolve_slot(c, target) {
+                .Err(error) => move error,
+                .Ok(_) => {
+                    if visited.lookup(target.id) == .Some(i) {
+                        .Cycle(target.id.clone())
+                    } else {
+                        id = target.id.clone()
+                        continue
+                    }
+                },
+            }
+            problems.push(Diagnostic {
+                owner: entry.key.clone(), origin: c.origins.lookup(id), expected: target.clone(), issue: move issue
+            })
+            break
+        }
+    }
+    problems.sort_by { a, b => a.owner.id.cmp(b.owner.id) }
+    problems
+}

@@ -1,0 +1,149 @@
+namespace echo
+
+/// The pack declares external public subjects, not gameplay state or authority.
+@derive(std.Json)
+priv struct Index {
+    subjects: Vec<Ref>
+    sources: Vec<str>
+    format: u32
+}
+
+// Only the contribution key and target declare identity. Payloads cannot
+// supply a second, conflicting recipe ID or bypass publisher validation.
+@derive(std.Json)
+priv struct RecipeData {
+    name: str
+    materials: Vec<Material>
+}
+
+// The decoder reads an absent Option field as None. This wrapper makes the field
+// required, so a misspelled target cannot silently turn a link into a root.
+@derive(std.Json)
+@std.Json(transparent)
+priv struct ExplicitTarget { parent: Option<Ref> }
+
+@derive(std.Json)
+priv struct Declaration {
+    key: Ref
+    target: ExplicitTarget
+    recipe: Option<RecipeData> = .None
+    payload: Option<std.json.Value> = .None
+}
+
+/// Emit the format-1 manifest. Canonical order does not change the caller's inputs.
+/// Validate the returned index and all source documents together with Catalog.load.
+pub fn index_json(subjects: Vec<Ref>, sources: Vec<str>) -> str {
+    let roots = subjects.clone()
+    roots.sort_by { a, b => a.id.cmp(b.id) }
+    let assets = sources.clone()
+    assets.sort()
+    std.json.encode(Index { format: 1, subjects: move roots, sources: move assets })
+}
+
+/// Assemble a fresh catalog in isolation. A listed source is required, but a
+/// reference to an absent contribution only fails when its path is requested.
+pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Issue> from { read } {
+    if index.len() > ASSET_LIMIT { return .Err(.TooLarge("index")) }
+    let .Ok(spec) = try std.json.decode<Index>(index) else { return .Err(.Malformed("index")) }
+    if spec.format != 1 { return .Err(.UnsupportedFormat(spec.format)) }
+    let (catalog, cards) = read_sources(spec, read)?
+    for source in cards {
+        if !catalog.entries.contains(source.card.block) {
+            return .Err(invalid_card(source.name, "Unlisted block ${source.card.block}; rebuild the catalog index"))
+        }
+        register_card(mut catalog, source)?
+    }
+    .Ok(move catalog)
+}
+
+/// Assemble an author's folder in memory. Only the pack builder may declare
+/// a new external block. A runtime asset cannot extend the approved root list.
+pub fn index_content(subjects: Vec<Ref>, assets: Map<str, str>) -> Result<(str, Catalog), Issue> {
+    let names = assets.keys()
+    names.sort()
+    let spec = Index { format: 1, subjects: subjects.clone(), sources: move names }
+    let (catalog, cards) = read_sources(spec, { name => assets.lookup(name) })?
+    for source in cards {
+        let inferred = !catalog.entries.contains(source.card.block)
+        register_card(mut catalog, source)?
+        if inferred { spec.subjects.push(block_ref(source.card.block.clone())) }
+    }
+    spec.subjects.sort_by { a, b => a.id.cmp(b.id) }
+    let index = std.json.encode(spec)
+    if index.len() > ASSET_LIMIT { return .Err(.TooLarge("index")) }
+    .Ok((move index, move catalog))
+}
+
+// Resolve explicit declarations first, regardless of source order. Each asset
+// is read just once; cards are small owned definitions, not a second file list.
+priv fn read_sources(spec: Index, read: str -> Option<str>) -> Result<(Catalog, Vec<CardSource>), Issue> from { read } {
+    if spec.sources.len() > SOURCE_LIMIT { return .Err(.TooLarge("index")) }
+    let c = Catalog.new()
+    for subject in spec.subjects {
+        c.add(subject, .None)?
+    }
+    let seen = Set.new<str>()
+    let cards = Vec.new<CardSource>()
+    for name in spec.sources {
+        if !seen.insert(name.clone()) { return .Err(.Duplicate(name.clone())) }
+        if !qualified(name, false) { return .Err(.Invalid(name.clone())) }
+        let .Some(raw) = read(name) else { return .Err(.Unreadable(name.clone())) }
+        if raw.len() > ASSET_LIMIT { return .Err(.TooLarge(name.clone())) }
+        if is_card(raw) {
+            cards.push(read_card(name, raw)?)
+            continue
+        }
+        // A bounded child cursor keeps large geometry out of the general
+        // declaration record. Only the selected payload is decoded as a model.
+        let entries = std.json.Cursor.new(raw)
+        let .Ok(colon) = try name.find(":") else { return .Err(.Invalid(name.clone())) }
+        let prefix: str = name[0..colon + 1]
+        let i = 0u64
+        loop {
+            let .Ok(next) = try entries.next_elem() else { return .Err(.Malformed(name.clone())) }
+            let .Some(row) = next else { break }
+            let .Ok(entry) = try std.json.Cursor.decode<Declaration>(row) else { return .Err(.Malformed(name.clone())) }
+            if !entry.key.id.starts_with(prefix) {
+                return .Err(.WrongPublisher { asset: name.clone(), id: entry.key.id.clone() })
+            }
+            let id = entry.key.id.clone()
+            let origin = Origin { asset: name.clone(), index: i }
+            let .Ok(fields) = try check_fields(row, "", ["key", "target"], ["recipe", "blueprint", "payload"]) else {
+                return .Err(.Malformed(name.clone()))
+            }
+            if fields is .Some(reason) {
+                return .Err(.InvalidExtension { id: move id, origin: .Some(move origin), reason: move reason })
+            }
+            let .Ok(model) = try row.opt_field("blueprint") else { return .Err(.Malformed(name.clone())) }
+            if model is .Some(data) {
+                if entry.payload.is_none() && entry.recipe.is_none() && entry.target.parent is .Some(anchor) {
+                    let shape = read_blueprint(data).map_err { move reason =>
+                        Issue.InvalidExtension { id: id.clone(), origin: .Some(origin.clone()), reason: move reason }
+                    }?
+                    register_blueprint(mut c, entry.key, anchor, move shape, .Some(origin.clone()))?
+                } else {
+                    return .Err(.InvalidExtension {
+                        id: move id, origin: .Some(move origin),
+                        reason: "blueprint requires a target and cannot also define a payload or recipe"
+                    })
+                }
+            } else if entry.payload is .Some(data) {
+                if entry.recipe.is_none() && entry.target.parent is .Some(parent) {
+                    c.add_payload(entry.key, parent, data)?
+                } else {
+                    return .Err(.InvalidExtension {
+                        id: move id, origin: .Some(move origin),
+                        reason: "payload requires a target and cannot also define a recipe"
+                    })
+                }
+            } else if entry.recipe is .Some(data) {
+                let .Some(anchor) = entry.target.parent else { return .Err(.InvalidRecipe(move id)) }
+                register_recipe(mut c, anchor, Recipe { key: move entry.key, name: move data.name, materials: move data.materials })?
+            } else { c.add(entry.key, entry.target.parent)? }
+            c.origins.insert(move id, move origin)
+            i += 1
+        }
+        if !entries.at_end() { return .Err(.Malformed(name.clone())) }
+    }
+    .Ok((move c, move cards))
+}

@@ -14,11 +14,22 @@
   {
     "key": {"id":"harbor:direct","kind":"build:recipe","version":1},
     "target": {"id":"harbor:signal#test","kind":"guide:step","version":1},
-    "recipe": {
+    "blueprint": {
       "name": "Direct power",
-      "materials": [
-        {"item":{"id":"minecraft:redstone_lamp","kind":"minecraft:item","version":1},"name":"Redstone lamp","quantity":1},
-        {"item":{"id":"minecraft:redstone_block","kind":"minecraft:item","version":1},"name":"Redstone block","quantity":1}
+      "as_recipe": true,
+      "palette": [
+        {"state":"minecraft:redstone_lamp[lit=true]","name":"Redstone lamp","item":{"id":"minecraft:redstone_lamp","kind":"minecraft:item","version":1}},
+        {"state":"minecraft:redstone_block","name":"Redstone block","item":{"id":"minecraft:redstone_block","kind":"minecraft:item","version":1}},
+        {"state":"minecraft:stone_bricks","name":"Stone bricks","item":{"id":"minecraft:stone_bricks","kind":"minecraft:item","version":1}}
+      ],
+      "runs": [
+        {"x":-1,"y":-2,"z":-1,"part":2,"length":3},
+        {"x":-1,"y":-2,"z":0,"part":2,"length":3},
+        {"x":-1,"y":-2,"z":1,"part":2,"length":3},
+        {"x":-1,"y":-1,"z":-1,"part":2,"length":2},
+        {"x":-1,"y":-1,"z":0,"part":2,"length":2},
+        {"x":-1,"y":0,"z":0,"part":1},
+        {"x":0,"y":0,"z":0,"part":0}
       ]
     }
   },

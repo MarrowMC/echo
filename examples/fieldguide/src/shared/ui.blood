@@ -1,0 +1,180 @@
+namespace fieldguide
+
+priv const INK: u32 = 0xEDF3F6FF
+priv const MUTED: u32 = 0xA9BCC7FF
+priv const GOLD: u32 = 0xFFD17FFF
+priv const MINT: u32 = 0x8DE5C9FF
+priv const EDGE: u32 = 0x10171FFF
+priv const SLATE: u32 = 0x263540FF
+
+priv fn fill(x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.Ui } {
+    if w <= 0.0f32 || h <= 0.0f32 { return }
+    marrow.Ui.surface(marrow.rect(x, y, w, h), marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: color, rgba1: 0,
+        radius_px: 0, border_half_px: 0, uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: 0
+    })
+}
+
+priv fn bevel(x: f32, y: f32, w: f32, h: f32, face: u32, upper: u32, lower: u32) needs { marrow.Ui } {
+    fill(x, y, w, h, face)
+    fill(x, y, w, 1.0f32, upper)
+    fill(x, y, 1.0f32, h, upper)
+    fill(x, y + h - 1.0f32, w, 1.0f32, lower)
+    fill(x + w - 1.0f32, y, 1.0f32, h, lower)
+}
+
+priv fn label(id: str, text: str, x: f32, y: f32, color: u32) needs { marrow.Ui } {
+    marrow.Ui.glyph_run(id, text, x, y, 0, 1.0f32, color, marrow.GLYPH_FLAG_SHADOW)
+}
+
+priv fn clipped(id: str, text: str, x: f32, y: f32, w: f32, color: u32) needs { marrow.Ui } {
+    marrow.Ui.push_clip(marrow.rect(x, y, w, 11.0f32))
+    label(id, text, x, y, color)
+    marrow.Ui.pop_clip()
+}
+
+priv fn width(text: str) -> f32 needs { marrow.Ui } {
+    marrow.Ui.measure_text(text, 0, 1.0f32, 0)
+}
+
+priv fn centered(id: str, text: str, x: f32, y: f32, w: f32, color: u32) needs { marrow.Ui } {
+    label(id, text, x + std.f32.floor((w - width(text)) / 2.0f32), y, color)
+}
+
+priv fn button(id: str, text: str, x: f32, y: f32, w: f32, primary: bool) -> bool needs { marrow.Ui } {
+    let r = marrow.rect(x, y, w, 20.0f32)
+    let event = marrow.Ui.sense(id, .Button, text, r)
+    let face = if primary { 0x226650FFu32 } else { 0x3A4B5AFFu32 }
+    let edge = if primary { 0x65BC98FFu32 } else { 0x627884FFu32 }
+    fill(x - 1.0f32, y - 1.0f32, w + 2.0f32, 22.0f32, if event.hovered { INK } else { EDGE })
+    bevel(x, y, w, 20.0f32, if event.hovered { edge } else { face }, edge, EDGE)
+    marrow.Ui.push_clip(r)
+    centered("${id}.text", text, x, y + 6.0f32, w, INK)
+    marrow.Ui.pop_clip()
+    event.clicked
+}
+
+// Only one paragraph is visible at a time. Keep the wrapped lines across
+// frames, and remeasure only when the text or the available width changes.
+priv struct Paragraph {
+    text: str = ""
+    width_px: f32 = 0.0f32
+    rows: Vec<str> = []
+}
+
+priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32) needs { marrow.Ui } {
+    if paragraph.text != text { paragraph.text = text.to_owned() }
+    paragraph.width_px = w
+    paragraph.rows.clear()
+    // Widths belong to this font context only. ASCII has dedicated slots;
+    // other scalars share a bounded table, with collisions treated as misses.
+    let ascii: [f32; 128] = [-1.0f32; 128]
+    let keys: [u32; 128] = [0u32; 128]
+    let widths: [f32; 128] = [0.0f32; 128]
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        let boundary: u64 = start
+        let px = 0.0f32
+        while at < text.len() {
+            let byte = text.byte(at)
+            if byte == ' ' { boundary = at }
+            let len: u64 = 1
+            let advance = 0.0f32
+            if byte < 128 {
+                let slot = byte.to_u64()
+                if ascii[slot] < 0.0f32 { ascii[slot] = width(text[at..at + 1]) }
+                advance = ascii[slot]
+            } else {
+                let ch = std.text.decode_char(text, at)
+                len = ch.len
+                let key: u32 = ch.c
+                let slot = key.to_u64() % 128
+                if keys[slot] != key {
+                    keys[slot] = key
+                    widths[slot] = width(text[at..at + len])
+                }
+                advance = widths[slot]
+            }
+            if px + advance > w && at > start {
+                if boundary > start { at = boundary }
+                break
+            }
+            at += len
+            px += advance
+            if byte == '\n' { break }
+        }
+        paragraph.rows.push(text[start..at].trim())
+        while at < text.len() && text.byte(at) == ' ' { at += 1 }
+    }
+}
+
+priv fn lines(mut paragraph: Paragraph, id: str, text: view str, x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.Ui } {
+    if w <= 0.0f32 || h < 9.0f32 { return }
+    let changed = paragraph.width_px != w || paragraph.text != text
+    if changed { wrap(mut paragraph, text, w) }
+    let area = marrow.rect(x, y, w, h)
+    let content = paragraph.rows.len().to_f32() * 12.0f32
+    let offset = 0.0f32
+    if content > h {
+        if changed { marrow.Ui.set_scroll_offset("body", 0.0f32) }
+        offset = marrow.Ui.scroll_offset("body", area, content, h, 12.0f32)
+    }
+    marrow.Ui.push_clip(area)
+    let row = std.f32.floor(offset / 12.0f32).to_u64()
+    let py = y + row.to_f32() * 12.0f32 - offset
+    while row < paragraph.rows.len() && py < y + h {
+        label("${id}.$row", paragraph.rows[row], x, py, color)
+        py += 12.0f32
+        row += 1
+    }
+    marrow.Ui.pop_clip()
+}
+
+priv fn book_icon(x: f32, y: f32) needs { marrow.Ui } {
+    fill(x, y + 2.0f32, 18.0f32, 12.0f32, 0x44776FFFu32)
+    fill(x + 1.0f32, y, 7.0f32, 11.0f32, 0xCBF4DDFFu32)
+    fill(x + 9.0f32, y, 7.0f32, 11.0f32, MINT)
+    fill(x + 12.0f32, y, 2.0f32, 7.0f32, GOLD)
+    fill(x + 7.0f32, y + 11.0f32, 4.0f32, 2.0f32, MINT)
+}
+
+priv fn bounds(sw: f32, sh: f32) -> Option<marrow.Rect> {
+    let frame = echo.Panel {
+        width: 396.0f32, height: 248.0f32, min_width: 280.0f32, min_height: 218.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let margins = echo.Insets { left: 6.0f32, right: 6.0f32, top: 5.0f32, bottom: 5.0f32 }
+    let r = frame.place(sw, sh, margins)?
+    .Some(marrow.rect(r.x, r.y, r.w, r.h))
+}
+
+priv fn small_window() -> bool needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
+    let prompt = "Reduce GUI scale to read Echo"
+    let show_prompt = width(prompt) + 4.0f32 <= sw && sh >= 40.0f32
+    let compact = echo.Panel {
+        width: 60.0f32, height: 20.0f32, min_width: 20.0f32, min_height: 20.0f32,
+        horizontal: .Center, vertical: .Center
+    }
+    let top = if show_prompt { 18.0f32 } else { 1.0f32 }
+    let safe = echo.Insets { left: 1.0f32, right: 1.0f32, top, bottom: 1.0f32 }
+    let .Some(r) = compact.place(sw, sh, safe) else { return false }
+    if show_prompt { centered("small", prompt, 0.0f32, r.y - 16.0f32, sw, GOLD) }
+    let text = if r.w < 44.0f32 { "X" } else { "Close" }
+    button("close", text, r.x, r.y, r.w, false)
+}
+
+priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h)
+    fill(0.0f32, 0.0f32, sw, sh, 0x0C122093u32)
+    fill(x + 2.0f32, y + 3.0f32, w, h, 0x0E1827A8u32)
+    fill(x, y, w, h, EDGE)
+    bevel(x + 1.0f32, y + 1.0f32, w - 2.0f32, h - 2.0f32, SLATE, 0x617483FFu32, 0x1B2832FFu32)
+    fill(x + 3.0f32, y + 3.0f32, w - 6.0f32, 29.0f32, 0x1C2A34FFu32)
+    book_icon(x + 11.0f32, y + 11.0f32)
+    label("brand", "ECHO", x + 36.0f32, y + 13.0f32, MINT)
+    fill(x + 68.0f32, y + 10.0f32, 1.0f32, 14.0f32, 0x4A606CFFu32)
+    label("title", heading, x + 77.0f32, y + 13.0f32, INK)
+    button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false)
+}

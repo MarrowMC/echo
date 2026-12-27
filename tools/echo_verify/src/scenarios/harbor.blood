@@ -1,0 +1,191 @@
+namespace echo_verify
+
+// Keep the driver's heterogeneous assertions intact: a variant changes only
+// the label of one matching node, never its role, bounds or other conditions.
+priv fn replace_label(mut rows: Vec<Map<str, std.json.Value>>, prefix: str, expected: str) -> Result<(), str> {
+    let found: Option<u64> = .None
+    for i in 0..rows.len() {
+        let .Some(field) = rows[i].get_view("label") else { continue }
+        let .Some(label) = field.as_str_view() else { return .Err("Expected a string label in harbor.json") }
+        if label.starts_with(prefix) {
+            if found is .Some(_) { return .Err("Ambiguous harbor label: $prefix") }
+            found = .Some(i)
+        }
+    }
+    let .Some(index) = found else { return .Err("Missing harbor label: $prefix") }
+    rows[index].insert("label", .Str { value: expected.clone() })
+    .Ok(())
+}
+
+priv fn harbor_checks(base: Vec<Map<str, std.json.Value>>, variant: str) -> Result<Vec<str>, str> {
+    let rows = base.clone()
+    if variant == "extended" {
+        replace_label(mut rows, "voyage:", "voyage:channel  /  3 contributions")?
+        replace_label(mut rows, "Echo  /", "Echo  /  Extension explorer    7 paths    0 issues")?
+    } else if variant == "missing" {
+        replace_label(mut rows, "access:pulse /", "access:pulse / missing bells:ready")?
+        replace_label(mut rows, "minecraft:", "minecraft:redstone_lamp  /  6 contributions")?
+        replace_label(mut rows, "Echo  /", "Echo  /  Extension explorer    5 paths    1 issue")?
+    } else if variant == "mismatch" {
+        replace_label(mut rows, "minecraft:", "minecraft:redstone_lamp  /  7 contributions")?
+        replace_label(mut rows, "access:pulse /", "access:pulse / incompatible bells:ready")?
+        replace_label(mut rows, "Echo  /", "Echo  /  Extension explorer    6 paths    1 issue")?
+    }
+    let checks = Vec.new<str>()
+    for row in rows { checks.push(std.json.encode(row)) }
+    if variant == "extended" {
+        checks.push(text_node("tides:call / voyage:channel#jetty / voyage:channel"))
+    } else if variant == "mismatch" {
+        checks.push(text_node("bells:ready / harbor:signal#test / harbor:signal / minecraft:redstone_lamp"))
+    }
+    .Ok(move checks)
+}
+
+priv fn catalog_change(mut steps: Vec<str>, name: str, status: str, expected: Vec<str>) {
+    steps.push(config_step("inspector.catalog", name))
+    steps.push(wait_frames(12))
+    steps.push("{\"type\":\"tree\"}")
+    steps.push(shot(name))
+    steps.push(text_node(status))
+    steps.append_cloned(expected)
+}
+
+priv fn reload_steps(mut steps: Vec<str>, base: Vec<str>, expanded: Vec<str>, quiet: Vec<str>) {
+    steps.append_cloned(base)
+    steps.push(text_node("Active catalog: catalog"))
+    catalog_change(mut steps, "tides", "Active catalog: tides", expanded)
+    catalog_change(mut steps, "broken", "Kept tides / malformed inspector:invalid.json", expanded)
+    catalog_change(mut steps, "absent", "Kept tides / cannot read inspector:absent.json", expanded)
+    catalog_change(mut steps, "incomplete", "Kept tides / missing voyage:channel", expanded)
+    catalog_change(mut steps, "quiet", "Active catalog: quiet", quiet)
+    // The original assertions run after restoration, not twice in the steps.
+    catalog_change(mut steps, "catalog", "Active catalog: catalog", [])
+}
+
+priv fn wayfinder_observe(mut steps: Vec<str>, action: str, name: str, labels: [str]) {
+    steps.push(action.clone())
+    steps.push(wait_frames(45))
+    steps.push("{\"type\":\"tree\"}")
+    for label in labels { steps.push(text_node(label)) }
+    steps.push(shot(name))
+}
+
+priv fn dock(mut steps: Vec<str>, placement: str, labels: [str]) {
+    wayfinder_observe(mut steps, config_step("wayfinder.placement", placement), placement, labels)
+}
+
+priv fn wayfinder_scenario(mc: str) -> Scenario {
+    let steps = world_ready()
+    wayfinder_observe(mut steps, "{\"type\":\"cmd\",\"text\":\"/tp @p 0.5 80 0.5\"}", "approach", ["East Pier", "Head east"])
+    dock(mut steps, "right", ["East Pier", "Head east"])
+    wayfinder_observe(mut steps, "{\"type\":\"cmd\",\"text\":\"/tp @p 24.5 80 12.5\"}", "north", ["East Pier", "Head north"])
+    wayfinder_observe(mut steps, "{\"type\":\"cmd\",\"text\":\"/tp @p 24.5 80 0.5\"}", "arrival", ["East Pier", "Arrived"])
+    dock(mut steps, "above_bar", ["East Pier", "Arrived"])
+    wayfinder_observe(mut steps, config_step("wayfinder.marker", "ferries:closed"), "rejected",
+        ["East Pier", "Arrived", "Radius must be 1-128", "Previous marker kept"])
+    wayfinder_observe(mut steps, config_step("wayfinder.marker", "ferries:west"), "alternate", ["West Landing", "Head west"])
+    wayfinder_observe(mut steps, "{\"type\":\"cmd\",\"text\":\"/tp @p -23.5 80 0.5\"}", "landed", ["West Landing", "Arrived"])
+    dock(mut steps, "hidden", [])
+    steps.push("{\"type\":\"tree_absent\",\"id_prefix\":\"mod:wayfinder/\"}")
+    dock(mut steps, "left", ["West Landing", "Arrived"])
+    scenario("echo_wayfinder", mc, "wayfinder", steps, health())
+}
+
+priv fn settings_observe(mut steps: Vec<str>, expected: Vec<str>, status: str, name: str) {
+    steps.push(wait_frames(25))
+    steps.push("{\"type\":\"tree\"}")
+    steps.append_cloned(expected)
+    steps.push(text_node(status))
+    steps.push(shot(name))
+}
+
+priv fn settings_edit(height: str, startup: str) -> str {
+    let request = "{\"row_height\": ${std.json.encode(height)}, \"startup\": ${std.json.encode(startup)}}"
+    config_step("inspector.edit", request)
+}
+
+priv fn settings_scenario(header: str, base: Vec<str>, expanded: Vec<str>) -> Scenario {
+    let steps = world_ready()
+    settings_observe(mut steps, base, "Active: catalog  /  Row height: 13", "initial")
+    steps.push(settings_edit("17", "absent"))
+    settings_observe(mut steps, base, "Not applied: cannot read inspector:absent.json", "unknown")
+    steps.push(settings_edit("99", "tides"))
+    settings_observe(mut steps, base, "Not applied: Use a row height from 11 to 18", "range")
+    steps.push(settings_edit("17", "tides"))
+    settings_observe(mut steps, base, "Active: catalog  /  Row height: 17  /  Next launch: tides", "pending")
+    let replay = world_ready()
+    settings_observe(mut replay, expanded, "Active: tides  /  Row height: 17", "restarted")
+    scenario_steps(header, steps, replay)
+}
+
+priv struct Harbor {
+    header: str
+    steps: Vec<std.json.Value>
+    assertions: Vec<Map<str, std.json.Value>>
+    relaunch: Option<str>
+    reload_steps: Option<str>
+}
+
+// Walk the top-level fields once. Carry through all authored metadata, even
+// fields unknown to this tool, without replacing text inside nested objects.
+priv fn harbor_template(raw: str, mc: str, settings: bool) -> Option<Harbor> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(raw)
+    let header = "{\"mc_versions\":[${std.json.encode(mc)}],"
+    let seen = Set.new<str>()
+    let steps = Vec.new<std.json.Value>()
+    let assertions = Vec.new<Map<str, std.json.Value>>()
+    let relaunch: Option<str> = .None
+    let reload: Option<str> = .None
+    while root.next_field()? is .Some(field) {
+        let key = field.key_str()?
+        if seen.contains(key) { return .None }
+        seen.insert(key.clone())
+        if key == "steps" {
+            steps = field.value.decode<Vec<std.json.Value>>()?
+        } else if key == "assertions" {
+            assertions = field.value.decode<Vec<Map<str, std.json.Value>>>()?
+        } else if key == "relaunch" {
+            relaunch = .Some(field.value.decode<std.json.Value>()?.encode())
+        } else if key == "reload_steps" {
+            reload = .Some(field.value.decode<std.json.Value>()?.encode())
+        } else if key == "id" && settings {
+            header.push("\"id\":\"echo_settings\",")
+        } else if key != "mc_versions" {
+            let value = field.value.decode<std.json.Value>()?
+            header.push("${std.json.encode(key)}:${value.encode()},")
+        }
+    }
+    if !root.at_end() { return .None }
+    for key in ["id", "world", "steps", "assertions"] {
+        if !seen.contains(key) { return .None }
+    }
+    if !settings && relaunch.is_some() && reload.is_none() { return .None }
+    .Some(Harbor {
+        header: move header, steps: move steps, assertions: move assertions,
+        relaunch: move relaunch, reload_steps: move reload,
+    })
+}
+
+priv fn pack_scenario(harbor_json: str, case_name: str, mc: str) -> Result<Scenario, str> {
+    if case_name == "wayfinder" { return .Ok(wayfinder_scenario(mc)) }
+    let settings = case_name == "settings"
+    let known = settings
+    for name in STANDARD_CASES { if name == case_name { known = true } }
+    if !known { return .Err("Unknown pack scenario: $case_name") }
+    let .Ok(.Some(base)) = try harbor_template(harbor_json, mc, settings) else { return .Err("Invalid tests/harbor.json") }
+    let checks = harbor_checks(base.assertions, case_name)?
+    let header = base.header
+    let final_checks = if settings { json_array(health()) } else { json_array(checks) }
+    header.push("\"assertions\":$final_checks,\"steps\":")
+    if settings {
+        return .Ok(settings_scenario(header, checks, harbor_checks(base.assertions, "extended")?))
+    }
+    let steps = Vec.new<str>()
+    for step in base.steps { steps.push(step.encode()) }
+    if case_name == "reload" {
+        let expanded = harbor_checks(base.assertions, "extended")?
+        let quiet = harbor_checks(base.assertions, "missing")?
+        reload_steps(mut steps, checks, expanded, quiet)
+    }
+    .Ok(scenario_launches(header, steps, base.relaunch, base.reload_steps))
+}

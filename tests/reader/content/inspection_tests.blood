@@ -1,0 +1,198 @@
+namespace reader
+
+test "inspection borrows long notes, raw properties and translations without copying any text" {
+    let c = echo.Catalog.new()
+    let label = "The current working mode of this machine"
+    let raw = "continuous_rotation_at_low_speed"
+    let translation = "Slow continuous rotation while powered"
+    let text = "Use a belt to drive the machinery next door."
+    let names = Map.new<str, str>()
+    names.insert(raw.clone(), translation.clone())
+    let rules = [
+        echo.BlockDetail { label: label.clone(), text: .Some(text.clone()) },
+        echo.BlockDetail { label: label.clone(), property: .Some("mode") },
+        echo.BlockDetail { label: label.clone(), property: .Some("mode"), values: .Some(move names) },
+    ]
+    for i in 0..rules.len() {
+        assert c.add_block_card("mill:info_$i", echo.BlockCard { block: "mill:drive", detail: .Some(rules[i].clone()) }).is_ok()
+    }
+    let .Ok(index) = echo.Catalog.publish(move c).block_details() else { assert false; return }
+    let .Some(block) = echo.BlockState.parse("mill:drive[mode=$raw]") else { assert false; return }
+    let expected = [text, raw, translation]
+    let count = 0u64
+    let before = std.perf.heap_allocs()
+    for _ in 0..64 {
+        index.visit(block, { _, name, value =>
+            assert name == label && value == expected[count % 3]
+            count += 1
+            .Continue
+        })
+    }
+    assert count == 192
+    let allocations = std.perf.heap_allocs() - before
+    assert allocations == 0
+}
+
+test "inspection composes independent providers once in stable order without picking a winner" {
+    let kiln = kiln_target()
+    let high = kiln_key("warnings:hot")
+    let low = kiln_key("display:warm")
+    let old = echo.Ref { version: 2, ..kiln_key("future:other") }
+    let c = echo.Catalog.new()
+    assert c.add_payload(high, kiln, KilnAlarm { limit: 900, lamp: 1 }).is_ok()
+    assert c.add_payload(old, kiln, KilnAlarm { limit: 1300, lamp: 2 }).is_ok()
+    assert c.add_payload(low, kiln, KilnAlarm { limit: 500, lamp: 3 }).is_ok()
+    assert c.add(kiln, .None).is_ok()
+    assert c.add(kiln_key("unrelated:orphan"), .Some(echo.Ref { version: 2, ..kiln.clone() })).is_ok()
+    let snapshot = echo.Catalog.publish(move c)
+    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(kiln) is .Err(.Ambiguous { .. })
+    let .Ok(inspection) = snapshot.inspectors<KilnAlarm, KilnSample, KilnDecision, KilnPanel>() else { assert false; return }
+    let calls = 0u64
+    let unrelated = echo.Ref { version: 2, ..kiln.clone() }
+    let before = std.perf.heap_allocs()
+    for _ in 0..128 {
+        inspection.visit(kiln, KilnSample { degrees: 600 }, { source, panel =>
+            if calls % 2 == 0 { assert source == low && panel.lit == 3 }
+            else { assert source == high && panel.lit == 0 }
+            calls += 1
+            .Continue
+        })
+        inspection.visit(unrelated, KilnSample { degrees: 1000 }, { _, _ => assert false; .Continue })
+    }
+    assert std.perf.heap_allocs() == before && calls == 256
+    inspection.visit(kiln, KilnSample { degrees: 30 }, { source, panel =>
+        calls += 1
+        assert source == low && panel.lit == 0
+        .Stop
+    })
+    assert calls == 257
+
+    // A custom UI may borrow the checked definition without sampling the kiln.
+    let before_rules = std.perf.heap_allocs()
+    inspection.visit_definitions(kiln, { key, rule =>
+        assert key == low && rule.limit == 500 && rule.lamp == 3
+        calls += 1
+        .Stop
+    })
+    inspection.visit_definitions(unrelated, { _, _ => assert false; .Continue })
+    assert calls == 258 && std.perf.heap_allocs() == before_rules
+}
+
+test "inspection rejects a broken matching provider before displaying a partial list" {
+    let c = echo.Catalog.new()
+    let kiln = kiln_target()
+    assert c.add(kiln, .None).is_ok()
+    assert c.add_payload(kiln_key("display:good"), kiln, KilnAlarm { limit: 100, lamp: 2 }).is_ok()
+    assert c.add_payload(kiln_key("warnings:broken"), kiln, KilnAlarm { limit: 0, lamp: 3 }).is_ok()
+    let snapshot = echo.Catalog.publish(move c)
+    let result = snapshot.inspectors<KilnAlarm, KilnSample, KilnDecision, KilnPanel>()
+    assert result is .Err(.InvalidExtension { id, reason, .. }) && id == "warnings:broken" && reason == "expected a positive limit"
+}
+
+test "block details are a shared data contract and unmapped properties never guess a value" {
+    let .Some(block) = echo.BlockState.parse("works:wheel[mode=idle]") else { assert false; return }
+    let key = echo.Ref { id: "sailing:mode", kind: "echo:block_detail", version: 1 }
+    let labels = Map.new<str, str>()
+    labels.insert("turning", "Generating")
+    let c = echo.Catalog.new()
+    assert c.add(block.subject(), .None).is_ok()
+    let rule = echo.BlockDetail { label: "State", property: .Some("mode"), values: .Some(move labels) }
+    assert c.add_payload(key, block.subject(), rule).is_ok()
+    let snapshot = echo.Catalog.publish(move c)
+    let .Ok(binding) = snapshot.bind<echo.BlockDetail, echo.BlockState, Option<str>, Option<echo.BlockLine>>(block.subject()) else { assert false; return }
+    assert binding.present(binding.evaluate(block)).is_none()
+    let .Ok(details) = snapshot.block_details() else { assert false; return }
+    let calls = 0u64
+    details.visit(block, { _, _, _ => calls += 1; .Continue })
+    assert calls == 0
+    let .Some(active) = echo.BlockState.parse("works:wheel[mode=turning]") else { assert false; return }
+    assert binding.present(binding.evaluate(active)) is .Some(line) && line.label == "State" && line.value == "Generating"
+    details.visit(active, { source, label, value =>
+        assert source == key && label == "State" && value == "Generating"
+        calls += 1
+        .Continue
+    })
+    assert calls == 1
+}
+
+test "author tools can inspect validated block rules without a world or per-visit allocation" {
+    let catalog = echo.Catalog.new()
+    for id in ["hints:two", "hints:one"] {
+        let detail = echo.BlockDetail { label: "Pressure", property: .Some("load") }
+        assert catalog.add_block_card(id, echo.BlockCard { block: "works:mill", detail: .Some(detail) }).is_ok()
+    }
+    let .Ok(details) = echo.Catalog.publish(move catalog).block_details() else { assert false; return }
+    let calls = 0u64
+    let before = std.perf.heap_allocs()
+    details.visit_rules({ target, source, rule =>
+        assert target.id == "works:mill" && source.id == "hints:one#detail"
+        assert rule.property is .Some("load")
+        calls += 1
+        .Stop
+    })
+    assert calls == 1 && std.perf.heap_allocs() == before
+}
+
+// Typed declarations skip the card checks, so binding must reject bad rules itself.
+priv fn detail_verdict(id: str, rule: echo.BlockDetail) -> str {
+    let target = echo.Ref { id: id.clone(), kind: "minecraft:block", version: 1 }
+    let key = echo.Ref { id: "mill:mode", kind: "echo:block_detail", version: 1 }
+    let c = echo.Catalog.new()
+    assert c.add(target, .None).is_ok()
+    assert c.add_payload(key, target, rule).is_ok()
+    match echo.Catalog.publish(move c).block_details() {
+        .Ok(_) => "accepted",
+        .Err(issue) => issue.describe(),
+    }
+}
+
+priv fn mapped_detail(property: str, raw: str, text: str) -> echo.BlockDetail {
+    let labels = Map.new<str, str>()
+    labels.insert(raw.clone(), text.clone())
+    echo.BlockDetail { label: "Mode", property: .Some(property.clone()), values: .Some(move labels) }
+}
+
+test "a detail that can never be shown is rejected with the reason" {
+    let good = mapped_detail("lit", "true", "On")
+    let note = echo.BlockDetail { label: "Tip", text: .Some("Use a lever") }
+    let widest = std.text.repeat("é", 64)
+    assert detail_verdict("works:wheel", good) == "accepted"
+    assert detail_verdict("works:wheel", echo.BlockDetail { label: widest.clone(), ..note.clone() }) == "accepted"
+    assert detail_verdict("works:Wheel", good) == "mill:mode: Expected a block v1 with a registry ID"
+    for label in [" ", "${widest}x"] {
+        assert detail_verdict("works:wheel", echo.BlockDetail { label: label.clone(), ..note.clone() }) == "mill:mode: Invalid inspection label"
+    }
+    for rule in [echo.BlockDetail { label: "Tip" }, echo.BlockDetail { property: .Some("lit"), ..note.clone() }] {
+        assert detail_verdict("works:wheel", rule) == "mill:mode: Select text or property"
+    }
+    let translated_note = echo.BlockDetail { values: good.values.clone(), ..note.clone() }
+    assert detail_verdict("works:wheel", translated_note) == "mill:mode: Invalid static text"
+    let untranslated = echo.BlockDetail { values: .Some(Map.new<str, str>()), ..good.clone() }
+    assert detail_verdict("works:wheel", untranslated) == "mill:mode: Supply at least one property value"
+    assert detail_verdict("works:wheel", mapped_detail("lit state", "true", "On")) == "mill:mode: Invalid property name"
+    assert detail_verdict("works:wheel", mapped_detail("lit", "a=b", "On")) == "mill:mode: Invalid property value"
+    assert detail_verdict("works:wheel", mapped_detail("lit", "true", " ")) == "mill:mode: Invalid property label"
+}
+
+test "inspection keeps a namespaced subject apart from its state and borrows exact properties" {
+    let .Some(block) = echo.BlockState.parse("foundry:press/head[active=false,facing=east,heat=0]") else { assert false; return }
+    assert block.subject() == echo.Ref { id: "foundry:press/head", kind: "minecraft:block", version: 1 }
+    let before = std.perf.heap_allocs()
+    for _ in 0..128 {
+        assert block.property("active") is .Some("false")
+        assert block.property("heat") is .Some("0")
+        assert block.property("facing") is .Some("east")
+        assert block.property("face").is_none()
+    }
+    assert before == std.perf.heap_allocs()
+    let .Some(plain) = echo.BlockState.parse("minecraft:stone") else { assert false; return }
+    assert plain.property("lit").is_none() && plain.subject().id == "minecraft:stone"
+}
+
+test "inspection refuses malformed names or partial or ambiguous state data" {
+    for raw in ["", ":lamp", "bad", "a:b:c", "a/b:c", "a:B", "a:b c", "a:b#note", "a:b[x y=1]", "a:lamp[]", "a:lamp[age]", "a:lamp[age=]",
+                "a:lamp[=true]", "a:lamp[lit=true", "a:lamp[lit=true]x", "a:b[age=1,]", "a:b[x=y=z]",
+                "a:b[x=1,x=2]", "a:b[x=1,,y=2]", "a:b[foo=bad\nvalue]", "a:b[x=[oops]]"] {
+        assert echo.BlockState.parse(raw).is_none()
+    }
+}

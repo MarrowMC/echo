@@ -1,0 +1,283 @@
+namespace echo_verify
+
+priv fn check_index_size(raw: str) -> Result<(), str> {
+    if raw.len() > 65536 { return .Err("Index exceeds 64 KiB (${raw.len()} bytes)") }
+    .Ok(())
+}
+
+priv fn parse_stage_index(raw: str) -> Result<(std.json.Doc, Vec<str>), str> {
+    check_index_size(raw)?
+    let .Ok(doc) = try std.json.Doc.parse(raw) else { return .Err("Invalid index JSON") }
+    let root = doc.root()
+    let .Some(node) = root.get("sources") else { return .Err("Missing index sources") }
+    let .Ok(names) = try std.json.decode_bytes<Vec<str>>(node.raw_bytes()) else {
+        return .Err("Expected an array of source names")
+    }
+    .Ok((move doc, move names))
+}
+
+// Keep object order and arbitrary author metadata when a fixture edits one field.
+priv fn stage_replace_field(node: std.json.DocNode, key: str, value: str) -> Result<str, str> {
+    let fields = node.fields()
+    let pairs = Vec.new<str>()
+    let found = false
+    while fields.next(node) is .Some(field) {
+        let name = std.json.encode(field.key_str())
+        if field.key_eq(key) {
+            if found { return .Err("Duplicate field $key") }
+            found = true
+            pairs.push("$name:$value")
+        } else {
+            pairs.push("$name:${field.value.encode()}")
+        }
+    }
+    if !found { return .Err("Missing field $key") }
+    .Ok("{${std.text.join(pairs, ",")}}")
+}
+
+priv fn with_sources(doc: std.json.Doc, names: Vec<str>) -> Result<str, str> {
+    let raw = stage_replace_field(doc.root(), "sources", std.json.encode(names))?
+    check_index_size(raw)?
+    .Ok(move raw)
+}
+
+priv fn reload_indexes(mut files: Map<str, str>, doc: std.json.Doc, names: Vec<str>) -> Result<(), str> {
+    let broken = names.clone()
+    broken.push("inspector:invalid.json")
+    files.insert("invalid.json", "[")
+    files.insert("broken.json", with_sources(doc, broken)?)
+    files.insert("incomplete.json", with_sources(doc, names.filter { name => name != "voyage:channel.json" })?)
+    files.insert("quiet.json", with_sources(doc, names.filter { name => name != "bells:cue.json" })?)
+    .Ok(())
+}
+
+priv fn stage_component(part: str) -> bool {
+    part != "" && part != "." && part != ".." && !part.contains("\\") && !part.contains("/") && !part.contains(":") && !part.contains("\0")
+}
+
+priv struct StageTarget { assets: str, owner: str }
+
+priv struct AssetWrite { path: str, data: str }
+
+priv struct IndexPlan {
+    folder: str
+    files: Map<str, str>
+    assets: Vec<AssetWrite>
+}
+
+priv fn indexed_source(content: str, target: StageTarget, name: str) -> Result<(str, str), str> needs { std.sys.Fs } {
+    let parts = std.text.split(name, ":")
+    if parts.len() != 2 || !stage_component(parts[0]) { return .Err("Invalid source $name") }
+    if std.text.lower(parts[0]) == std.text.lower(target.owner) { return .Err("Source $name conflicts with ${target.owner} assets") }
+    let relative = parts[0].clone()
+    for segment in std.text.split(parts[1], "/") {
+        if !stage_component(segment) { return .Err("Invalid source $name") }
+        relative = std.path.join(relative, segment)
+    }
+    let source = std.path.join(content, relative)
+    let destination = std.path.join(target.assets, relative)
+    // kind checks all ancestors without following directory links.
+    match kind(source)? {
+        .Link => return .Err("Cannot stage a linked source: $name"),
+        .File => (),
+        _ => return .Err("Not a regular source: $source"),
+    }
+    if kind(destination)? != .Missing { return .Err("Source $name conflicts with staged assets") }
+    .Ok((move source, move destination))
+}
+
+priv fn stage_source_root(content: str, assets: str, names: Vec<str>) -> Result<str, str> needs { std.sys.Fs } {
+    let entry = kind(content)?
+    if entry is .Link { return .Err("Cannot stage linked content: $content") }
+    let checked = checked_content(content, assets)?
+    if inside_tree(checked, absolute(assets)?) { return .Err("Content overlaps staged assets: $content") }
+    if entry is .Directory { return .Ok(move checked) }
+    let flavor = std.path.host_flavor()
+    let .Some(parent) = std.path.parent_view_in(flavor, checked) else { return .Err("Missing publisher") }
+    let .Some(author) = std.path.file_name_view_in(flavor, parent) else { return .Err("Missing publisher") }
+    let .Some(file) = std.path.file_name_view_in(flavor, checked) else { return .Err("Missing card") }
+    if names.len() != 1 || names[0] != "$author:$file" { return .Err("Index does not match the selected file: $content") }
+    let .Some(base) = std.path.parent_view_in(flavor, parent) else { return .Err("Missing content root") }
+    .Ok(base.to_owned())
+}
+
+priv fn plan_indexes(root: str, content: str, target: StageTarget, move indexed: echo_index.IndexedContent, case_name: str = "baseline") -> Result<IndexPlan, str> needs { std.sys.Fs } {
+    let catalog = move indexed.catalog
+    let (doc, names) = parse_stage_index(catalog)?
+    let files = Map.new<str, str>()
+
+    if case_name == "reload" { reload_indexes(mut files, doc, names)? }
+    let tides = case_name == "settings" || case_name == "reload"
+    if tides {
+        let extended = names.clone()
+        extended.push("tides:call.json")
+        files.insert("tides.json", with_sources(doc, extended)?)
+    }
+    if case_name == "reordered" {
+        let reversed = names.clone()
+        reversed.reverse()
+        files.insert("catalog.json", with_sources(doc, reversed)?)
+    } else {
+        files.insert("catalog.json", move catalog)
+    }
+
+    if move indexed.lessons is .Some(pages) {
+        let (_, extra) = parse_stage_index(pages)?
+        for name in extra { names.push(name.clone()) }
+        files.insert("lessons.json", move pages)
+    }
+    // Preflight every destination, including add-ons and lessons, before creating anything.
+    let base = stage_source_root(content, target.assets, names)?
+    if !stage_component(target.owner) || !(kind(target.assets)? is .Directory) { return .Err("Invalid asset root: ${target.assets}") }
+    let folder = std.path.join(target.assets, target.owner)
+    if !(kind(folder)? is .Directory) { return .Err("Invalid owner folder: $folder") }
+    for file in files.keys_view() {
+        let path = std.path.join(folder, file)
+        if !(kind(path)? is .Missing) { return .Err("Asset already exists: $path") }
+    }
+    let assets = Vec.new<AssetWrite>()
+    let destinations = Set.new<str>()
+    for name in names {
+        let (_, destination) = indexed_source(base, target, name)?
+        let key = std.text.lower(destination)
+        if destinations.contains(key) { return .Err("Source $name conflicts with staged assets") }
+        destinations.insert(move key)
+        let .Some(data) = indexed.sources.remove(name) else { return .Err("Source was not indexed: $name") }
+        assets.push(AssetWrite { path: move destination, data: move data })
+    }
+    if tides {
+        let addons = stage_source_root(std.path.join(root, "tests/addons"), target.assets, [])?
+        let (source, destination) = indexed_source(addons, target, "tides:call.json")?
+        if destinations.contains(std.text.lower(destination)) { return .Err("Source tides:call.json conflicts with staged assets") }
+        assets.push(AssetWrite { path: move destination, data: read_text(source)? })
+    }
+    .Ok(IndexPlan { folder, files, assets })
+}
+
+priv fn stage_indexes(plan: IndexPlan) -> Result<u64, str> needs { std.sys.Fs } {
+    for asset in plan.assets {
+        make_parents(asset.path)?
+        publish_new(asset.path, asset.data)?
+    }
+    let names = plan.files.keys_view()
+    let data = plan.files.values_view()
+    for i in 0..names.len() { write_new(std.path.join(plan.folder, names[i]), data[i])? }
+    .Ok(plan.assets.len())
+}
+
+priv fn edit_fixture_cards(content: str, case_name: str) -> Result<(), str> needs { std.sys.Fs } {
+    if case_name == "reordered" || case_name == "missing" || case_name == "restored" {
+        let path = std.path.join(content, "harbor/lesson.json")
+        let raw = read_text(path)?
+        let .Ok(rows) = try std.json.decode<Vec<std.json.Value>>(raw) else { return .Err("Invalid lesson: $path") }
+        rows.reverse()
+        write_text(path, std.json.encode(rows))?
+    } else if case_name == "mismatch" {
+        let path = std.path.join(content, "access/pulse.json")
+        let raw = read_text(path)?
+        let .Ok(doc) = try std.json.Doc.parse(raw) else { return .Err("Invalid pulse: $path") }
+        let rows = doc.root()
+        let .Some(first) = rows.at(0) else { return .Err("Missing pulse: $path") }
+        let .Some(target) = first.get("target") else { return .Err("Missing pulse target: $path") }
+        let updated = stage_replace_field(target, "version", "2")?
+        let cards = Vec.new<str>()
+        cards.push(stage_replace_field(first, "target", updated)?)
+        for i in 1..rows.len() {
+            if rows.at(i) is .Some(row) { cards.push(row.encode()) }
+        }
+        write_text(path, "[${std.text.join(cards, ",")}]")?
+    }
+    .Ok(())
+}
+
+priv fn stage_content(root: str, work: str, client: str, binding: Binding, case_name: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio } {
+    let .Ok(owner) = try std.path.file_name_in(std.path.host_flavor(), client) else { return .Err("Missing client name") }
+    if owner != binding.name || owner != (if case_name == "wayfinder" { "wayfinder" } else { "inspector" }) {
+        return .Err("Unexpected client for $case_name: $client")
+    }
+    let assets = std.path.join(client, "assets")
+    let content = std.path.join(work, "content")
+    let subjects = std.path.join(root, "examples/subjects.json")
+    let index = std.path.join(work, "index.json")
+    if case_name == "wayfinder" {
+        copy_sources(std.path.join(root, "examples/content/voyage"), std.path.join(content, "voyage"))?
+        for publisher in ["pilots", "ferries"] {
+            copy_sources(std.path.join(root, "tests/addons/$publisher"), std.path.join(content, publisher))?
+        }
+        subjects = std.path.join(work, "subjects.json")
+        write_new(subjects, "[]")?
+        fresh_dir(std.path.join(assets, owner))?
+    } else {
+        let known = case_name == "settings"
+        for standard in STANDARD_CASES { if standard == case_name { known = true } }
+        if !known { return .Err("Unknown verification case: $case_name") }
+        copy_sources(std.path.join(root, "examples/content"), content)?
+        edit_fixture_cards(content, case_name)?
+    }
+    if case_name == "missing" || case_name == "restored" {
+        let bell = std.path.join(content, "bells/cue.json")
+        let cue = read_text(bell)?
+        let .Ok(_) = try std.sys.Fs.remove(bell) else { return .Err("Cannot remove $bell") }
+        if case_name == "restored" {
+            // Observe the gap, then rebuild the same index from the staged snapshot.
+            let gap = echo_index.index_files(subjects, content, false)?
+            let (_, missing) = parse_stage_index(gap.catalog)?
+            if missing.contains("bells:cue.json") { return .Err("The removed cue survived reindexing") }
+            write_new(bell, cue)?
+        }
+    }
+    if case_name == "extended" {
+        copy_sources(std.path.join(root, "tests/addons/tides"), std.path.join(content, "tides"))?
+    }
+    let indexed = echo_index.index_files(subjects, content, false)?
+    write_new(index, indexed.catalog)?
+    let plan = plan_indexes(root, content, StageTarget { assets, owner }, move indexed, case_name)?
+    let _ = stage_indexes(plan)?
+    .Ok(())
+}
+
+priv struct GuideIndexes { plan: IndexPlan, extras: u64 }
+
+priv fn index_guide(root: str, work: str, client: str, opts: Options) -> Result<GuideIndexes, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let assets = std.path.join(client, "assets")
+    let subjects = std.path.join(root, "examples/subjects.json")
+    let content = std.path.join(root, "examples/content")
+    let extras = 6u64 // Two indexes, translations, book and diagram atlas.
+    if opts.content is .Some(source) {
+        if !(opts.mode is .Pack) || opts.extended { return .Err("Use --content with --pack-only and without --extended") }
+        content = checked_content(source, work)?
+        subjects = std.path.join(work, "subjects.json")
+        write_new(subjects, "[]")?
+        extras = 4
+    } else if opts.extended || opts.inspect {
+        let staged = std.path.join(work, "content")
+        copy_sources(content, staged)?
+        content = move staged
+        if opts.inspect {
+            copy_sources(std.path.join(root, "tests/addons/meter"), std.path.join(content, "meter"))?
+            copy_sources(std.path.join(root, "examples/starter/woodshop"), std.path.join(content, "woodshop"))?
+        }
+        if opts.extended { copy_sources(std.path.join(root, "tests/addons/keeper"), std.path.join(content, "keeper"))? }
+    }
+    let index = std.path.join(work, "index.json")
+    let lessons = std.path.join(work, "lessons.json")
+    let indexed = echo_index.index_files(subjects, content, true)?
+    let .Some(pages) = indexed.lessons else { return .Err("Missing guide index") }
+    write_new(index, indexed.catalog)?
+    write_new(lessons, pages)?
+    let target = StageTarget { assets, owner: "fieldguide" }
+    let plan = plan_indexes(root, content, target, move indexed)?
+    .Ok(GuideIndexes { plan, extras })
+}
+
+priv fn publish_guide(indexes: GuideIndexes) -> Result<u64, str> needs { std.sys.Fs } {
+    .Ok(indexes.extras + stage_indexes(indexes.plan)?)
+}
+
+priv fn check_same_index(out: str) -> Result<(), str> needs { std.sys.Fs } {
+    let expected = read_text(std.path.join(out, "baseline/index.json"))?
+    for name in ["reordered", "restored", "mismatch"] {
+        if read_text(std.path.join(out, "$name/index.json"))? != expected { return .Err("Unexpected index change for $name") }
+    }
+    .Ok(())
+}

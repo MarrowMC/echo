@@ -1,0 +1,84 @@
+namespace echo_verify
+
+// Every pack and recheck uses these paths. The lock is created only after
+// the native inspection, source digests and requested capabilities agree.
+priv fn inspect_pack(rt: Runtime, pack: str) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+    let info = query([rt.cli.clone(), "inspect", pack.clone(), "--json"], rt.sdk)?
+    check_source(rt)?
+    .Ok(move info)
+}
+
+priv fn recheck(rt: Runtime, pack: str, world: Option<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let .Ok(folder) = try std.path.parent(pack) else { return .Err("Invalid pack path: $pack") }
+    let path = std.path.join(folder, "marrow.lock.json")
+    let saved = read_text(path)?
+    let info = inspect_pack(rt, pack)?
+    let sources = read_text(std.path.join(folder, "marrow.lock"))?
+    if saved != read_text(path)? { return .Err("Instance pin changed during inspection: $path") }
+    verify_instance(rt.pins, info, sources, saved)?
+    if world is .Some(dir) {
+        let path = std.path.join(dir, ".marrow/pack.lock.json")
+        let .Ok(raw) = read_text(path) else { return .Err("Cannot verify world lock: $path") }
+        check_world(raw, saved)?
+    }
+    .Ok(())
+}
+
+priv fn fuse(v: Verifier, work: str, name: str, binding: Binding, assets: u64) -> Result<str, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let pack = std.path.join(work, "$name.clot")
+    let lock = std.path.join(work, "marrow.lock.json")
+    if !(kind(pack)? is .Missing) || !(kind(lock)? is .Missing) { return .Err("Refusing to replace a pinned build in $work") }
+    // Marrow otherwise prefers a caller's MARROW_BLOOD or BLOOD_BIN over PATH.
+    let .Some(blood) = std.sys.which("blood", .BinaryOnly) else { return .Err("Cannot locate blood on PATH") }
+    let env = compiler_env(v.rt.pins.release.blood)
+    env.insert("MARROW_BLOOD", blood.clone())
+    env.insert("BLOOD_BIN", move blood)
+    run_env([v.rt.cli.clone(), "fuse", "--compile", std.path.join(work, "mods"), "--sdk", v.rt.sdk.clone(),
+        "--mc", v.rt.pins.release.mc.clone(), "--no-vessel-patches", "-o", pack.clone()], work, env)?
+    let info = inspect_pack(v.rt, pack)?
+    check_contents(work, info, assets, binding)?
+    let allowed = v.policy.mods.clone()
+    // A fixture can only opt in its own ID, not another internal mod.
+    if v.policy.test_mods.lookup(binding.name) is .Some(version) { allowed.insert(binding.name.clone(), move version) }
+    let sources = read_text(std.path.join(work, "marrow.lock"))?
+    let pins = instance_lock(v.rt.pins, info, sources, allowed)?
+    write_new(lock, pins)?
+    .Ok(move pack)
+}
+
+priv fn validate_launch(rt: Runtime, work: str, name: str, json: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let path = std.path.join(work, name)
+    write_new(path, json)?
+    run([rt.cli.clone(), "e2e", "--scenario", path.clone(), "--validate"], rt.sdk)?
+    .Ok(move path)
+}
+
+priv fn prepare(rt: Runtime, work: str, document: Scenario) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let path = validate_launch(rt, work, "scenario.json", document.json)?
+    if document.replay is .Some(replay) {
+        let _ = validate_launch(rt, work, "scenario-reload.json", replay)?
+    }
+    .Ok(move path)
+}
+
+priv fn drive(rt: Runtime, work: str, pack: str, scenario_path: str, game_root: Option<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let .Some(native) = rt.native else { return .Err("Live verification requires a freshly built runtime") }
+    recheck(rt, pack, .None)?
+    let driver: Vec<str> = []
+    if std.os.target() is .Linux && (std.sys.Env.var("DISPLAY") ?? "").is_empty() {
+        driver = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX"]
+    }
+    let args: Vec<str> = [rt.cli.clone(), "mc-driver", "--require-runtime", "--agent-jar",
+        std.path.join(rt.sdk, "host/build/marrow-agent-core.jar"), "--dll", native.clone(),
+        "--mc", rt.pins.release.mc.clone(), "--clot", pack.clone(), "--scenario", scenario_path.clone(),
+        "--timeout-sec", "150", "--out-dir", std.path.join(work, "results")]
+    for arg in move args { driver.push(move arg) }
+    let env = Map.new<str, str>()
+    env.insert("HOSTTYPE", host_machine())
+    env.insert("MARROW_SDK", rt.sdk.clone())
+    if game_root is .Some(dir) {
+        env.insert("TMPDIR", dir.clone())
+        driver.push("--keep-gamedir")
+    }
+    run_env(driver, rt.sdk, env)
+}

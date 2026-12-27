@@ -5,6 +5,9 @@
     "version": 1
   },
   "frames": [],
+  "links": [
+    {"id":"harbor:signal#test", "kind":"guide:step", "version":1}
+  ],
   "editions": [
     {
       "locale": "en_us",

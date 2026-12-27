@@ -1,0 +1,330 @@
+namespace echo_verify
+
+test "only explicit cases select optional inspector storage or the independent wayfinder" {
+    for name in ["baseline", "reordered", "missing", "restored", "extended", "mismatch", "reload"] {
+        let .Ok(b) = case_binding(name) else { assert false; return }
+        assert b.name == "inspector" && b.entry.is_none() && b.extra.is_empty()
+        assert b.caps == ["Hud", "Assets"]
+    }
+    assert case_binding("setting") is .Err(problem) && problem.contains("setting")
+    let .Ok(wayfinder) = case_binding("wayfinder") else { assert false; return }
+    assert wayfinder.name == "wayfinder" && wayfinder.entry.is_none() && wayfinder.extra.is_empty()
+    assert wayfinder.caps == ["Hud", "Assets", "WorldRead"]
+    provide { std.sys.Host } {
+        let .Ok(policy) = parse_policy(std.sys.Fs.read_text("versions.json")?) else { assert false; return }
+        assert mod_directory(policy, "echo") == "packages/echo"
+        assert mod_directory(policy, "wayfinder") == "tests/wayfinder"
+        assert mod_directory(policy, "waypoint") == "tests/waypoint"
+        assert mod_directory(policy, "inspector") == "examples/inspector"
+        let .Ok(settings) = case_binding("settings") else { assert false; return }
+        assert settings.name == "inspector" && settings.caps == ["Hud", "Assets"] && settings.extra == ["Save"]
+        let out = std.r#test.TempDir.with_prefix("echo-settings")?
+        defer std.r#test.TempDir.close_quiet(move out)
+        let package_text = std.sys.Fs.read_text("examples/inspector/package.blood")?
+        let manifest = std.sys.Fs.read_text("examples/inspector/marrow.blood")?
+        let .Ok(client) = stage_binding(".", policy, settings, out.path()) else { assert false; return }
+        assert std.sys.Fs.read_text("$client/package.blood")? == package_text.replace("/settings_entry.blood", "/session_entry.blood")
+        assert std.sys.Fs.read_text("$client/marrow.blood")? == manifest.replace("[.Hud, .Assets]", "[.Hud, .Assets, .Save]")
+        assert manifest_paths(std.sys.Fs.read_text("$client/package.blood")?, "unloaded", ["marrow.blood", "src/hooks/session_entry.blood"])
+        prepared_hook(client, out.path(), "examples/inspector", "settings_entry")
+        let .Ok(base) = case_binding("baseline") else { assert false; return }
+        let .Ok(session) = stage_binding(".", policy, base, std.path.join(out.path(), "base")) else { assert false; return }
+        assert std.sys.Fs.read_text("$session/marrow.blood")? == manifest
+        assert std.sys.Fs.read_text("$session/package.blood")? == package_text
+        prepared_hook(session, out.path(), "examples/inspector", "session_entry")
+    }
+}
+
+// Compare all staged files to the authored tree, including nested assets. Only
+// the checkout side may omit caches, links and non-source files.
+priv fn binding_inventory(root: str, authored: bool, mut files: Map<str, str>, prefix: str = "") -> Result<(), str> needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(root) else { return .Err(root.clone()) }
+    for entry in entries {
+        if authored && entry.name.starts_with(".") { continue }
+        let path = std.path.join(root, entry.name)
+        let key = "$prefix${entry.name}"
+        if entry.kind == .Dir {
+            binding_inventory(path, authored, mut files, "$key/")?
+            continue
+        }
+        if authored && (entry.kind != .File || !(key.ends_with(".blood") || key.ends_with(".json"))) { continue }
+        files.insert(move key, read_text(path)?)
+    }
+    .Ok(())
+}
+
+priv fn guide_needs(active: str, optional: Vec<str>) -> bool {
+    let code = ""
+    for line in active.split("\n") {
+        let parts = std.text.splitn(line, "//", 2)
+        code.push(parts[0])
+        code.push("\n")
+    }
+    let clauses = std.text.splitn(code, "needs", 3)
+    if clauses.len() != 2 { return false }
+    let body = std.text.trim_start_view(clauses[1])
+    if !body.starts_with("{") { return false }
+    let .Ok(end) = try body.find("}") else { return false }
+    let actual = Vec.new<str>()
+    let members = body[1..end].clone()
+    for name in std.text.split(members, ",") { actual.push(name.trim()) }
+    let expected: Vec<str> = ["marrow.Core", "marrow.Ui", "marrow.Assets"]
+    for grant in optional { expected.push("marrow.$grant") }
+    actual.sort()
+    expected.sort()
+    actual == expected
+}
+
+test "guide contracts reject extra permissions and exclusions or a missing dependency" {
+    let hook = "fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets } {}"
+    let helper = "fn other() needs { marrow.Save } {}"
+    assert guide_needs("// $helper\n$hook", [])
+    assert !guide_needs("$hook\n$helper", [])
+    assert !guide_needs("// $hook", [])
+    assert !manifest_paths("// deps: [\"echo\"]", "deps", ["echo"])
+    assert !manifest_paths("unloaded: [\"extra.blood\", \"marrow.blood\"]", "unloaded", ["marrow.blood"])
+}
+
+test "each guide stages just its hook, grants and requested assets without editing the checkout" {
+    provide { std.sys.Host } {
+        let .Ok(policy) = parse_policy(std.sys.Fs.read_text("versions.json")?) else { assert false; return }
+        let dir = "examples/fieldguide"
+        let package_text = std.sys.Fs.read_text("$dir/package.blood")?
+        let manifest = std.sys.Fs.read_text("$dir/marrow.blood")?
+        let entries: Vec<str> = []
+        for file in std.sys.Fs.list("$dir/src/hooks")? {
+            if file.name.ends_with("_entry.blood") { entries.push(file.name.clone()) }
+        }
+        entries.sort()
+        assert entries == ["inspect_saved_entry.blood", "inspection_entry.blood", "session_entry.blood", "world_entry.blood"]
+        let out = std.r#test.TempDir.with_prefix("echo-guide")?
+        defer std.r#test.TempDir.close_quiet(move out)
+        // Only the combined case needs the entire source and asset trees.
+        let small = std.path.join(out.path(), "source")
+        std.sys.Fs.make_dir_all("$small/$dir/assets/fieldguide/lang")?
+        std.sys.Fs.write_atomic("$small/$dir/assets/fieldguide/lang/en_us.json", "{}")?
+        std.sys.Fs.write_atomic("$small/$dir/assets/fieldguide/book.json", "{}")?
+        for path in ["packages/echo/marrow.blood", "$dir/package.blood", "$dir/marrow.blood"] {
+            assert copy_new(path, "$small/$path") is .Ok(())
+        }
+        for file in entries { assert copy_new("$dir/src/hooks/$file", "$small/$dir/src/hooks/$file") is .Ok(()) }
+        let variants: Vec<(bool, bool, str, Vec<str>)> = [
+            (false, false, "session_entry", []),
+            (true, false, "world_entry", ["Save"]),
+            (false, true, "inspection_entry", ["WorldRead"]),
+            (true, true, "inspect_saved_entry", ["Save", "WorldRead"]),
+        ]
+        for (save, inspect, entry, optional) in variants {
+            let binding = guide_binding(save, inspect)
+            let mods = std.path.join(out.path(), entry)
+            let root = if save && inspect { "." } else { small }
+            let assets: ClientAssets = if save { .All } else { .Translations }
+            let .Ok(client) = stage_binding(root, policy, binding, mods, assets) else { assert false; return }
+            assert client == std.path.join(mods, "fieldguide") && std.sys.Fs.list(mods)?.len() == 2
+            assert std.sys.Fs.exists("$mods/echo/marrow.blood")?
+            assert std.sys.Fs.exists("$client/assets/fieldguide/lang/en_us.json")?
+            assert std.sys.Fs.exists("$client/assets/fieldguide/book.json")? == save
+            let expected = package_text.replace("/$entry.blood", "/session_entry.blood")
+            let grants = ""
+            for grant in optional { grants.push(", .$grant") }
+            let expected_manifest = manifest.replace(".Input]", ".Input$grants]")
+            let staged_package = std.sys.Fs.read_text("$client/package.blood")?
+            let staged_manifest = std.sys.Fs.read_text("$client/marrow.blood")?
+            assert staged_package == expected && staged_manifest == expected_manifest
+            assert manifest_paths(staged_manifest, "deps", ["echo"])
+            let .Ok(caps) = binding_field(staged_manifest, "caps") else { assert false; return }
+            assert caps.value == "[.Assets, .Hud, .Input$grants]"
+            if save && inspect {
+                let authored = Map.new<str, str>()
+                let staged = Map.new<str, str>()
+                assert binding_inventory("packages/echo", true, mut authored, "echo/") is .Ok(())
+                assert binding_inventory(dir, true, mut authored, "fieldguide/") is .Ok(())
+                assert binding_inventory(mods, false, mut staged) is .Ok(())
+                authored.insert("fieldguide/package.blood", expected.clone())
+                authored.insert("fieldguide/marrow.blood", expected_manifest.clone())
+                assert staged.len() == authored.len()
+                for key in authored.keys() { assert staged.get(key)? == authored.get(key)? }
+            }
+            let inactive: Vec<str> = ["marrow.blood"]
+            for file in entries {
+                assert std.sys.Fs.read_text("$client/src/hooks/$file")? == std.sys.Fs.read_text("$dir/src/hooks/$file")?
+                if file != "$entry.blood" { inactive.push("src/hooks/$file") }
+            }
+            inactive.sort()
+            assert manifest_paths(staged_package, "unloaded", inactive)
+            assert guide_needs(std.sys.Fs.read_text("$client/src/hooks/$entry.blood")?, optional)
+            prepared_hook(client, out.path(), dir, entry)
+        }
+        assert std.sys.Fs.read_text("$dir/package.blood")? == package_text
+        assert std.sys.Fs.read_text("$dir/marrow.blood")? == manifest
+    }
+}
+
+test "hook preflight rejects wrong, duplicate, commented, linked and absent inputs before copying Echo" {
+    provide { std.sys.Host } {
+        let .Ok(policy) = parse_policy(std.sys.Fs.read_text("versions.json")?) else { assert false; return }
+        provide { std.sys.MemFs } {
+            let dir = "/repo/examples/fieldguide"
+            std.sys.Fs.make_dir_all("$dir/src/hooks")?
+            std.sys.Fs.make_dir_all("/repo/packages/echo")?
+            let hook = "\"src/hooks/inspection_entry.blood\""
+            let session = "\"src/hooks/session_entry.blood\""
+            let others = "\"marrow.blood\", \"src/hooks/world_entry.blood\", \"src/hooks/inspect_saved_entry.blood\""
+            let package_text = "// unloaded: [$hook]\n    unloaded: [$others, $hook]\n"
+            let manifest = "// caps: [.Assets, .Hud, .Input]\n    caps: [.Assets, .Hud, .Input]\n"
+            let binding = guide_binding(false, true)
+            std.sys.Fs.write_atomic("$dir/package.blood", package_text)?
+            std.sys.Fs.write_atomic("$dir/marrow.blood", manifest)?
+            for entry in ["session", "inspection", "world", "inspect_saved"] {
+                std.sys.Fs.write_atomic("$dir/src/hooks/${entry}_entry.blood", entry)?
+            }
+            for bad in ["", "// unloaded: [$others, $hook]", "unloaded: [$others, $hook, $hook]", "unloaded: [$others, $session]", "unloaded: [$others]", "unloaded: []\n$package_text", package_text.replace("src/", "examples/fieldguide/src/"), package_text.replace("world_entry", "inspect_saved_entry")] {
+                std.sys.Fs.write_atomic("$dir/package.blood", bad)?
+                assert stage_binding("/repo", policy, binding, "/mods") is .Err(_)
+            }
+            std.sys.Fs.write_atomic("$dir/package.blood", package_text)?
+            for bad in ["caps: []\n$manifest", "caps: [.Assets, .Hud]", "caps: [.Assets, .Hud, .Input, .Save]", "caps: [.Assets, .Hud, .Input, .Hud]"] {
+                std.sys.Fs.write_atomic("$dir/marrow.blood", bad)?
+                assert stage_binding("/repo", policy, binding, "/mods") is .Err(_)
+            }
+            std.sys.Fs.write_atomic("$dir/marrow.blood", manifest)?
+            for file in ["package", "marrow", "src/hooks/inspection_entry", "src/hooks/session_entry", "src/hooks/world_entry", "src/hooks/inspect_saved_entry"] {
+                let path = "$dir/$file.blood"
+                std.sys.Fs.rename(path, "/outside.blood")?
+                assert stage_binding("/repo", policy, binding, "/mods") is .Err(_)
+                std.sys.Fs.symlink("/outside.blood", path)?
+                assert stage_binding("/repo", policy, binding, "/mods") is .Err(msg) && msg.contains("linked")
+                std.sys.Fs.remove(path)?
+                std.sys.Fs.rename("/outside.blood", path)?
+            }
+            for path in ["$dir/src/hooks", "$dir/src", dir.clone()] {
+                std.sys.Fs.rename(path, "/outside")?
+                std.sys.Fs.symlink("/outside", path)?
+                for inspect in [false, true] {
+                    assert stage_binding("/repo", policy, guide_binding(false, inspect), "/mods") is .Err(msg) && msg.contains("linked")
+                }
+                std.sys.Fs.remove(path)?
+                std.sys.Fs.rename("/outside", path)?
+            }
+            std.sys.Fs.make_dir_all("$dir/src/client/legacy")?
+            let stray = "$dir/src/client/legacy/old_entry.blood"
+            std.sys.Fs.write_atomic(stray, "duplicate")?
+            assert stage_binding("/repo", policy, binding, "/mods") is .Err(msg) && msg.contains("old_entry.blood")
+            assert !std.sys.Fs.exists("/mods")?
+            std.sys.Fs.remove(stray)?
+            std.sys.Fs.write_atomic("$dir/session_entry.blood", "duplicate")?
+            assert stage_binding("/repo", policy, binding, "/mods") is .Err(msg) && msg.contains("session_entry")
+            std.sys.Fs.remove("$dir/session_entry.blood")?
+            assert !std.sys.Fs.exists("/mods")?
+            assert stage_binding("/repo", policy, binding, "/mods") is .Ok(_)
+            assert std.sys.Fs.read_text("/mods/fieldguide/package.blood")? == "// unloaded: [$hook]\n    unloaded: [$others, $session]\n"
+            assert std.sys.Fs.read_text("/mods/fieldguide/marrow.blood")? == "// caps: [.Assets, .Hud, .Input]\n    caps: [.Assets, .Hud, .Input, .WorldRead]\n"
+        }
+    }
+}
+
+test "guide inspection requires exact asset, manifest and native table counts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/mods/fieldguide")?
+        std.sys.Fs.write_atomic("/w/mods/fieldguide/marrow.blood", "")?
+        let info = """
+        {"mods":[{"id":"fieldguide","caps":"[.Input,.WorldRead,.Assets,.Save,.Hud]","hooks_mask":14}],
+         "mod_count":1,"assets":1,"mcnt":2,"mloc2":6}
+        """
+        let binding = guide_binding(true, true)
+        assert check_contents("/w", info, 1, binding) is .Ok(())
+        for (key, number) in [("mod_count", "1"), ("assets", "1"), ("mcnt", "2"), ("mloc2", "6")] {
+            let field = "\"$key\":$number"
+            for value in ["0", "true", "null", "$number.0", "\"$number\"", "${number}e0"] {
+                let bad = info.replace(field, "\"$key\":$value")
+                assert check_contents("/w", bad, 1, binding) is .Err(msg) && msg.contains(key)
+            }
+            assert check_contents("/w", info.replace(field, "$field,$field"), 1, binding) is .Err(_)
+            assert check_contents("/w", info.replace(field, "\"unrelated\":1"), 1, binding) is .Err(_)
+        }
+        for (save, inspect) in [(false, false), (false, true), (true, false)] {
+            assert check_contents("/w", info, 1, guide_binding(save, inspect)) is .Err(msg) && msg.contains("grants")
+        }
+    }
+}
+
+test "inspection matches staged manifests exactly and never grants a library hooks or capabilities" {
+    provide { std.sys.MemFs } {
+        for name in ["echo", "wayfinder"] {
+            std.sys.Fs.make_dir_all("/w/mods/$name")?
+            std.sys.Fs.write_atomic("/w/mods/$name/marrow.blood", "")?
+        }
+        let .Ok(binding) = case_binding("wayfinder") else { assert false; return }
+        let client = "{\"id\":\"wayfinder\",\"caps\":\"[.WorldRead, .Hud, .Assets]\",\"hooks_mask\":1}"
+        let library = "{\"id\":\"echo\",\"caps\":\"[]\",\"caps_mask\":0,\"hooks\":\"[]\",\"hooks_mask\":0}"
+        let info = "{\"assets\":4,\"mod_count\":2,\"mods\":[$client,$library]}"
+        assert check_contents("/w", info, 4, binding) is .Ok(())
+        let absent = Binding { name: "station", caps: ["Hud"] }
+        assert check_contents("/w", info, 4, absent) is .Err(msg) && msg.contains("station")
+        for bad in [info.replace("wayfinder", "compass"), info.replace(library, client), info.replace("$client,", ""), info.replace(library, "$library,$client")] {
+            assert check_contents("/w", bad, 4, binding) is .Err(msg) && msg.contains("mods")
+        }
+        for caps in [".Hud", ".WorldRead, .Hud, .Assets, .Save", ".Hud, .WorldRead, .Hud, .Assets"] {
+            let bad = info.replace(".WorldRead, .Hud, .Assets", caps)
+            assert check_contents("/w", bad, 4, binding) is .Err(msg) && msg.contains("grants in wayfinder")
+        }
+        assert check_contents("/w", info.replace("\"caps\":\"[]\"", "\"caps\":\"[.Assets]\""), 4, binding) is .Err(msg) && msg.contains("grants in echo")
+        assert check_contents("/w", info.replace("\"hooks\":\"[]\"", "\"hooks\":\"[.ClientTick]\""), 4, binding) is .Err(_)
+        for mask in ["1", "false", "null", "0.0"] {
+            assert check_contents("/w", info.replace("caps_mask\":0", "caps_mask\":$mask"), 4, binding) is .Err(msg) && msg.contains("grants in echo")
+            assert check_contents("/w", info.replace("hooks_mask\":0", "hooks_mask\":$mask"), 4, binding) is .Err(msg) && msg.contains("hooks in echo")
+        }
+        for mask in ["true", "\"1\"", "-1", "1.0", "1,\"hooks_mask\":1"] {
+            assert check_contents("/w", info.replace("mask\":1", "mask\":$mask"), 4, binding) is .Err(_)
+        }
+        std.sys.Fs.remove("/w/mods/echo/marrow.blood")?
+        assert check_contents("/w", info, 4, binding) is .Err(msg) && msg.contains("mods")
+    }
+}
+
+test "export variants edit one active field in the authored provider, never its quoted comments" {
+    provide { std.sys.Host } {
+        let source = std.sys.Fs.read_text("tests/waypoint/marrow.blood")?
+        assert std.sys.Fs.exists("tests/waypoint/src/lib.blood")?
+        let exports = "exports: [\"waypoint.current\"]"
+        let hooks = "hooks: [.ClientTick]"
+        for (key, field, variant, changed) in [("hooks", hooks, "control", "hooks: [.ClientTick, .Shutdown]"), ("exports", exports, "baseline", "exports: []")] {
+            let original = "// $field\n$source"
+            let .Ok(variants) = manifest_variants(original) else { assert false; return }
+            assert variants.len() == 3 && variants.get("exported")? == original
+            let eol = if source.contains("\r\n") { "\r\n" } else { "\n" }
+            let expected = original.replace("\n    $field$eol", "\n    $changed$eol")
+            assert expected != original && variants.get(variant)? == expected
+            for bad in ["", "// $field", "$field\n    $field", field.replace("]", ", other]"), "$field extra"] {
+                assert manifest_variants(source.replace(field, bad)) is .Err(msg) && msg.contains(key)
+            }
+        }
+    }
+}
+
+test "export verdicts require independent hook controls and a recorded manifest change even for binary outputs" {
+    provide { std.sys.MemFs } {
+        for dir in ["base", "exported", "control"] {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write_atomic("$dir/marrow.lock", dir)?
+            std.sys.Fs.write_atomic("$dir/generated_dispatch.blood", if dir == "control" { "stop" } else { "tick" })?
+        }
+        assert compare_exports("base", "exported", "control") is .Err(msg) && msg.contains("route.clot")
+        std.sys.Fs.write_atomic("base/route.clot", [255u8, 0u8])?
+        std.sys.Fs.write_atomic("exported/route.clot", [255u8, 0u8])?
+        std.sys.Fs.write_atomic("control/route.clot", [255u8, 1u8])?
+        let report: Vec<str> = ["marrow.lock: export changed, hook changed", "generated_dispatch.blood: export identical, hook changed", "route.clot: export identical, hook changed"]
+        assert compare_exports("base", "exported", "control") is .Ok(lines) && lines == report
+        std.sys.Fs.write_atomic("exported/route.clot", [255u8, 2u8])?
+        report[2] = "route.clot: export changed, hook changed"
+        assert compare_exports("base", "exported", "control") is .Ok(lines) && lines == report
+        for name in ["marrow.lock", "generated_dispatch.blood", "route.clot"] {
+            let control = std.sys.Fs.read("control/$name")?
+            std.sys.Fs.write("control/$name", std.sys.Fs.read("exported/$name")?)?
+            assert compare_exports("base", "exported", "control") is .Err(msg) && msg.contains("$name: changing a hook")
+            std.sys.Fs.write("control/$name", control)?
+        }
+        std.sys.Fs.write_atomic("base/marrow.lock", "exported")?
+        assert compare_exports("base", "exported", "control") is .Err(msg) && msg.contains("Manifest change was not recorded")
+    }
+}

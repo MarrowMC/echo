@@ -1,0 +1,136 @@
+namespace echo
+
+/// One immutable catalog revision. Publish a replacement rather than modifying
+/// the entries behind readers. Views cannot outlive or mutate this owner.
+pub struct Snapshot {
+    priv data: Catalog
+    priv order: Vec<u64>
+    // Empty recipe views must borrow from the same owner as nonempty ones.
+    priv no_recipes: [Recipe; 0] = []
+    priv no_builds: [BlueprintOffer; 0] = []
+}
+
+/// Take ownership of the draft and pay ordering and connectivity costs once.
+/// Dangling and cyclic branches remain available to diagnostics.
+pub fn Catalog.publish(move draft: Catalog) -> Snapshot {
+    let groups = draft.incoming.values_view_mut()
+    for group in mut groups {
+        group.sort_by { a, b => a.id.cmp(b.id) }
+    }
+    let offers = draft.recipes.values_view_mut()
+    for recipes in mut offers {
+        recipes.sort_by { a, b => a.key.id.cmp(b.key.id) }
+    }
+    let models = draft.blueprints.values_view_mut()
+    for group in mut models { group.sort_by { a, b => a.key.id.cmp(b.key.id) } }
+    let (order, starts) = index_forest(draft)
+    draft.child_starts = move starts
+    Snapshot { data: move draft, order: move order }
+}
+
+/// Only roots and entries reached via exact, typed edges are connected. Each
+/// entry has at most one parent, so no cycle is reachable from a root.
+priv fn index_forest(c: Catalog) -> (Vec<u64>, Vec<u64>) {
+    let entries = c.entries.values_view()
+    let starts = Vec.filled<u64>(entries.len(), 0)
+    let queue = Vec.new<u64>()
+    for i in 0..entries.len() {
+        if entries[i].target.is_some() { continue }
+        // No root means no traversal. Otherwise each entry can join at most once.
+        if queue.is_empty() { queue.reserve(entries.len()) }
+        queue.push(i)
+    }
+    let i: u64 = 0
+    while i < queue.len() {
+        let slot = queue[i]
+        // Children of consecutive parents form a single contiguous range.
+        // Leaves record the same boundary as the next parent.
+        starts[slot] = queue.len()
+        if c.incoming.get_view(entries[slot].key) is .Some(children) {
+            for child in children.view_of() {
+                let .Ok(child_slot) = try c.entries.index_of_str(child.id) else { continue }
+                queue.push(child_slot)
+            }
+        }
+        i += 1
+    }
+    (move queue, move starts)
+}
+
+/// Use the same query API as the draft, with no mutation or extra ownership.
+pub fn Snapshot.read(s: Snapshot) -> view Catalog { s.data }
+
+/// Check an exact, connected contract without allocating diagnostics for a
+/// missing add-on. Use require_path on the catalog when the reason matters.
+pub fn Snapshot.has_path(s: Snapshot, target: Ref) -> bool {
+    let .Ok(slot) = try s.data.entries.index_of_str(target.id) else { return false }
+    s.data.child_starts[slot] != 0 && s.data.entries.values_view()[slot].key == target
+}
+
+/// Borrow a sorted slice, including an empty slice for a valid leaf.
+pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> from { s } {
+    s.data.require_path(target)?
+    if s.data.incoming.get_view(target) is .Some(children) {
+        return .Ok(children.view_of())
+    }
+    // Even an empty slice must borrow from the snapshot, not a temporary.
+    .Ok(s.data.incoming.keys_view()[0..0])
+}
+
+/// Visit the requested key, then each parent up to the root. The entire
+/// path is validated before the first callback, even for an early stop.
+pub fn Snapshot.visit_path(s: Snapshot, target: Ref, visit: Ref -> Visit) -> Result<(), Issue> from { visit } {
+    let slot = connected_slot(s.data, target)?
+    let entries = s.data.entries.values_view()
+    while true {
+        if visit(entries[slot].key) is .Stop { break }
+        let .Some(parent) = entries[slot].target else { break }
+        slot = resolve_slot(s.data, parent)?
+    }
+    .Ok(())
+}
+
+// Each generation below a subject is a contiguous part of the publication
+// queue. Its two boundaries also delimit the next generation, even when some
+// parents have no children. A filtered walk need not inspect skipped entries.
+priv fn visit_levels(s: Snapshot, target: Ref, visit: (u64, u64, u64) -> Visit) -> Result<(), Issue> from { visit } {
+    let slot = connected_slot(s.data, target)?
+    let .Some(children) = s.data.incoming.get_view(target) else { return .Ok(()) }
+    let starts = s.data.child_starts.view_of()
+    let order = s.order.view_of()
+    let begin = starts[slot]
+    let end = begin + children.len()
+    let depth = 1u64
+    while begin < end {
+        if visit(begin, end, depth) is .Stop { break }
+        begin = starts[order[begin]]
+        if end < order.len() { end = starts[order[end]] }
+        depth += 1
+    }
+    .Ok(())
+}
+
+// A whole sibling group falls inside or outside any descendant level.
+// Roots have no group: they can be exact or ancestor hits, never descendants.
+priv fn sibling_start(s: Snapshot, key: Ref) -> Result<Option<u64>, Issue> {
+    let slot = connected_slot(s.data, key)?
+    let .Some(parent) = s.data.entries.values_view()[slot].target else { return .Ok(.None) }
+    let parent_slot = resolve_slot(s.data, parent)?
+    .Ok(.Some(s.data.child_starts[parent_slot]))
+}
+
+/// Visit (key, depth, is_leaf) below a valid subject in breadth-first order.
+/// Direct children have depth 1. Siblings are sorted by public ID.
+pub fn Snapshot.visit_descendants(s: Snapshot, target: Ref, visit: (Ref, u64, bool) -> Visit) -> Result<(), Issue> from { visit } {
+    let entries = s.data.entries.values_view()
+    let starts = s.data.child_starts.view_of()
+    let order = s.order.view_of()
+    visit_levels(s, target, { begin, end, depth =>
+        for i in begin..end {
+            let slot = order[i]
+            let after = if i + 1 < order.len() { starts[order[i + 1]] } else { order.len() }
+            if visit(entries[slot].key, depth, starts[slot] == after) is .Stop { return .Stop }
+        }
+        .Continue
+    })
+}

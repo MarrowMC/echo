@@ -1,16 +1,64 @@
 name: Echo release and documentation checks
 
-on: [push, pull_request]
+# Branches are checked through their pull request; dispatch covers a branch without one.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['**']
+  merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push replaces the running check of the same pull request. Re-runs and
+# all other events are isolated, so re-running an old commit never cancels a newer check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # Blood's native linker needs Clang, which the slim image does not include.
+    runs-on: ubuntu-24.04
+    env:
+      BLOOD_TOOLCHAIN_AUTO: '0'
+      BLOOD_NO_VERDICT_CACHE: '1'
+      BLOOD_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: python3 -B -m unittest discover -s scripts -v
+      - name: Cache the compiler archive, never test results
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/blood.tar.gz
+          key: blood-linux-x86_64-${{ env.BLOOD_SHA256 }}
+      - name: Install the pinned Blood compiler
+        working-directory: ${{ runner.temp }}
+        run: |
+          version=$(jq -er '.latest.blood | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' "$GITHUB_WORKSPACE/versions.json")
+          if [[ ! -f blood.tar.gz ]]; then
+            curl -fsSL --retry 3 -o blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-linux-x86_64.tar.gz"
+          fi
+          echo "$BLOOD_SHA256  blood.tar.gz" | sha256sum -c -
+          mkdir blood-bin
+          tar -xzf blood.tar.gz -C blood-bin
+          echo "$RUNNER_TEMP/blood-bin" >> "$GITHUB_PATH"
+      # Object receipts are checked by Blood. Only reuse the larger compilation
+      # plan for identical Blood inputs. Never restore k2-verdicts or test-runs.
+      - name: Reuse native objects from this compiler
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/echo-db/k2-objects
+          key: echo-objects-${{ env.BLOOD_SHA256 }}-${{ hashFiles('**/*.blood') }}
+          restore-keys: echo-objects-${{ env.BLOOD_SHA256 }}-
+      - name: Reuse the test compilation plan for unchanged sources
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/echo-db/k2-tests/bundle
+          key: echo-plan-${{ env.BLOOD_SHA256 }}-${{ hashFiles('**/*.blood') }}
+      - name: Run native tests, including the release and documentation audit
+        run: blood --db "$RUNNER_TEMP/echo-db" test

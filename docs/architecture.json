@@ -1,0 +1,1240 @@
+{
+  "modules": [
+    {
+      "title": "Identity & limits",
+      "layer": "Base",
+      "role": "Define what a name, version, origin, diagnostic and asset key mean. No catalog, player, renderer or host.",
+      "files": [
+        "packages/echo/src/base/contracts.blood",
+        "packages/echo/src/base/assets.blood"
+      ]
+    },
+    {
+      "title": "Block facts",
+      "layer": "Base",
+      "role": "Parse a registry state once. Inspection and geometry agree on block identity and properties.",
+      "files": [
+        "packages/echo/src/base/blocks.blood"
+      ]
+    },
+    {
+      "title": "Spatial model",
+      "layer": "Base",
+      "role": "Compile sparse runs and occupied layers. Borrow a viewport, transform a position or compare a bounded sample. The host supplies facts.",
+      "files": [
+        "packages/echo/src/base/spatial/blueprint.blood",
+        "packages/echo/src/base/spatial/placement.blood",
+        "packages/echo/src/base/spatial/volume.blood"
+      ]
+    },
+    {
+      "title": "Lessons & materials",
+      "layer": "Base",
+      "role": "Describe frames, translations, ingredients and checklist limits without requiring a reader or a saved world.",
+      "files": [
+        "packages/echo/src/base/lesson.blood",
+        "packages/echo/src/base/materials.blood"
+      ]
+    },
+    {
+      "title": "Search & layout",
+      "layer": "Base",
+      "role": "Filter an index and fit a logical panel around reserved space. No control bindings, screen or font.",
+      "files": [
+        "packages/echo/src/base/search.blood",
+        "packages/echo/src/base/layout.blood"
+      ]
+    },
+    {
+      "title": "Catalog & diagnostics",
+      "layer": "Core",
+      "role": "Register one exact typed edge. Preserve who supplied it, check ownership and explain missing or incompatible dependencies.",
+      "files": [
+        "packages/echo/src/core/catalog.blood",
+        "packages/echo/src/core/diagnostics.blood"
+      ]
+    },
+    {
+      "title": "Published lookup",
+      "layer": "Core",
+      "role": "Freeze the draft, sort siblings, index connectivity and select compatible offers without rescanning the catalog.",
+      "files": [
+        "packages/echo/src/core/snapshot.blood",
+        "packages/echo/src/core/discovery.blood"
+      ]
+    },
+    {
+      "title": "Extensions & revisions",
+      "layer": "Core",
+      "role": "Bind linked behavior to validated data. Swap a complete prepared revision or keep the existing one.",
+      "files": [
+        "packages/echo/src/core/extensions.blood",
+        "packages/echo/src/core/session.blood"
+      ]
+    },
+    {
+      "title": "Reading & playback",
+      "layer": "Features",
+      "role": "Own navigation, history, related pages, translation search, named bookmarks and timed frames. A reader borrows the active model.",
+      "files": [
+        "packages/echo/src/features/guide/reader.blood",
+        "packages/echo/src/features/guide/playback.blood"
+      ]
+    },
+    {
+      "title": "Build offers & plans",
+      "layer": "Features",
+      "role": "Attach geometry to any subject. Derive optional recipe offers from explicit item mappings. Keep notes and accepted quantities across missing mods.",
+      "files": [
+        "packages/echo/src/features/planning/builds.blood",
+        "packages/echo/src/features/planning/recipes.blood",
+        "packages/echo/src/features/planning/projects.blood"
+      ]
+    },
+    {
+      "title": "Inspection providers",
+      "layer": "Features",
+      "role": "Select applicable block details and present the values actually observed. No raycast, inventory or rendering code.",
+      "files": [
+        "packages/echo/src/features/ui/inspection.blood"
+      ]
+    },
+    {
+      "title": "Rules & observations",
+      "layer": "Features",
+      "role": "Evaluate conditions over time. Reset on gaps, distinguish absence from zero and keep unsupported evidence out of progress.",
+      "files": [
+        "packages/echo/src/features/rules/rules.blood",
+        "packages/echo/src/features/rules/watch.blood",
+        "packages/echo/src/features/rules/observation.blood"
+      ]
+    },
+    {
+      "title": "HUD & preferences",
+      "layer": "Features",
+      "role": "Share labeled samples, resolve widget profiles and validate setting changes. A consuming mod decides storage and visibility.",
+      "files": [
+        "packages/echo/src/features/ui/signal.blood",
+        "packages/echo/src/features/ui/hud.blood",
+        "packages/echo/src/features/ui/settings.blood"
+      ]
+    },
+    {
+      "title": "Content loading",
+      "layer": "Assembly",
+      "role": "Read bounded publisher assets and compile declarations, block cards, models and lesson indexes into one validated catalog and guide.",
+      "files": [
+        "packages/echo/src/assembly/pack.blood",
+        "packages/echo/src/assembly/blueprint_pack.blood",
+        "packages/echo/src/assembly/cards.blood",
+        "packages/echo/src/assembly/lesson_pack.blood"
+      ]
+    },
+    {
+      "title": "Client lifecycle",
+      "layer": "Clients",
+      "role": "Own input, screen acquisition, client state, HUD dispatch and transitions. One active entry selects the granted services.",
+      "files": [
+        "examples/fieldguide/src/client/lifecycle.blood",
+        "examples/fieldguide/src/client/draw.blood",
+        "examples/fieldguide/src/client/controls.blood",
+        "examples/fieldguide/src/client/app.blood",
+        "examples/fieldguide/src/client/screens.blood"
+      ]
+    },
+    {
+      "title": "Reader interface",
+      "layer": "Clients",
+      "role": "Load the book and optional assets, route input, draw the library and lessons. UI controls stay out of the library.",
+      "files": [
+        "examples/fieldguide/src/shared/assets.blood",
+        "examples/fieldguide/src/reader/book.blood",
+        "examples/fieldguide/src/client/reading.blood",
+        "examples/fieldguide/src/reader/layout.blood",
+        "examples/fieldguide/src/reader/art.blood",
+        "examples/fieldguide/src/shared/ui.blood"
+      ]
+    },
+    {
+      "title": "Spatial preview",
+      "layer": "Clients",
+      "role": "Project the visible page, rotate, select heights and draw a legend. Resolve crosshair facts only through the optional read adapter.",
+      "files": [
+        "examples/fieldguide/src/reader/blueprint.blood",
+        "examples/fieldguide/src/shared/inspection.blood"
+      ]
+    },
+    {
+      "title": "Projects & storage",
+      "layer": "Clients",
+      "role": "Edit a notebook, compare recipes and bind save operations to the current profile. Session storage works without Save.",
+      "files": [
+        "examples/fieldguide/src/projects/editor.blood",
+        "examples/fieldguide/src/projects/form.blood",
+        "examples/fieldguide/src/shared/storage.blood"
+      ]
+    },
+    {
+      "title": "HUD & settings editors",
+      "layer": "Clients",
+      "role": "Apply player preferences, present dashboard samples, edit a layout and save or discard pending changes.",
+      "files": [
+        "examples/fieldguide/src/hud/dashboard.blood",
+        "examples/fieldguide/src/hud/hud_editor.blood",
+        "examples/fieldguide/src/client/settings.blood",
+        "examples/fieldguide/src/shared/preferences.blood"
+      ]
+    },
+    {
+      "title": "Guide bindings",
+      "layer": "Clients",
+      "role": "Mutually exclusive session, world, inspection and combined HUD hooks. The default does not request world reads or saves.",
+      "files": [
+        "examples/fieldguide/src/hooks/session_entry.blood",
+        "examples/fieldguide/src/hooks/world_entry.blood",
+        "examples/fieldguide/src/hooks/inspection_entry.blood",
+        "examples/fieldguide/src/hooks/inspect_saved_entry.blood"
+      ]
+    },
+    {
+      "title": "Inspector",
+      "layer": "Clients",
+      "role": "A separate consumer explores a dependency path, reloads catalogs and optionally persists its own settings.",
+      "files": [
+        "examples/inspector/src/report.blood",
+        "examples/inspector/src/reload.blood",
+        "examples/inspector/src/settings.blood",
+        "examples/inspector/src/hooks/session_entry.blood",
+        "examples/inspector/src/hooks/settings_entry.blood"
+      ]
+    },
+    {
+      "title": "Station",
+      "layer": "Clients",
+      "role": "Keep server measurements, diagnostics and client rendering distinct. A mirrored value alone cannot certify quest credit.",
+      "files": [
+        "examples/station/src/source.blood",
+        "examples/station/src/report.blood",
+        "examples/station/src/hooks.blood"
+      ]
+    },
+    {
+      "title": "Research",
+      "layer": "Clients",
+      "role": "A command-line consumer evaluates voyage samples with the same rules, without Minecraft.",
+      "files": [
+        "examples/research/src/main.blood"
+      ]
+    },
+    {
+      "title": "Wayfinder · internal",
+      "layer": "Clients",
+      "role": "Stress-test a linked navigation provider without a guide. Never include this fixture in a player pack by default.",
+      "files": [
+        "tests/wayfinder/src/beacon.blood",
+        "tests/wayfinder/src/lib.blood"
+      ]
+    },
+    {
+      "title": "Waypoint · internal",
+      "layer": "Clients",
+      "role": "Compare provider exports against a hook-changing control. An export declaration is not a cross-mod call.",
+      "files": [
+        "tests/waypoint/src/lib.blood"
+      ]
+    },
+    {
+      "title": "Author preview",
+      "layer": "Tools",
+      "role": "Inspect real authored files with the game’s resolver. Export validated indexes and the exact input bytes for staging.",
+      "files": [
+        "tools/echo_index/src/main.blood"
+      ]
+    },
+    {
+      "title": "Verification entry",
+      "layer": "Tools",
+      "role": "Choose the command and pinned runtime. Coordinate the build matrix without granting gameplay authority.",
+      "files": [
+        "tools/echo_verify/src/cli/main.blood",
+        "tools/echo_verify/src/cli/verify.blood",
+        "tools/echo_verify/src/cli/options.blood",
+        "tools/echo_verify/src/host/types.blood"
+      ]
+    },
+    {
+      "title": "Versions & SDK",
+      "layer": "Tools",
+      "role": "Select the compiler and SDK, check instance and world locks and run downstream tests against an isolated installation.",
+      "files": [
+        "tools/echo_verify/src/host/runtime.blood",
+        "tools/echo_verify/src/host/pins.blood",
+        "tools/echo_verify/src/packs/consumers.blood"
+      ]
+    },
+    {
+      "title": "Packs & permissions",
+      "layer": "Tools",
+      "role": "Stage the validated sources, select one entry, check grants, fuse and re-inspect the output before a launch.",
+      "files": [
+        "tools/echo_verify/src/packs/bindings.blood",
+        "tools/echo_verify/src/host/files.blood",
+        "tools/echo_verify/src/packs/stages.blood",
+        "tools/echo_verify/src/packs/artifacts.blood"
+      ]
+    },
+    {
+      "title": "Scenarios & evidence",
+      "layer": "Tools",
+      "role": "Construct guide and inspector scenarios, verify station evidence and separate dry runs from live assertions.",
+      "files": [
+        "tools/echo_verify/src/scenarios/scenario.blood",
+        "tools/echo_verify/src/scenarios/guide.blood",
+        "tools/echo_verify/src/scenarios/harbor.blood",
+        "tools/echo_verify/src/scenarios/station.blood"
+      ]
+    },
+    {
+      "title": "Documentation & atlas",
+      "layer": "Tools",
+      "role": "Check links and examples. Ask the compiler for dependencies, validate file owners and produce the offline explorer.",
+      "files": [
+        "tools/echo_verify/src/cli/docs.blood",
+        "tools/echo_verify/src/atlas/source_graph.blood",
+        "tools/echo_verify/src/atlas/atlas.blood",
+        "tools/echo_verify/src/atlas/atlas.html"
+      ]
+    },
+    {
+      "title": "Library contracts",
+      "layer": "Proof",
+      "role": "Exercise the local contracts for publication, persistence, rules, recipes and malformed input.",
+      "files": [
+        "packages/echo/tests/core/diagnostics_tests.blood",
+        "packages/echo/tests/core/extension_tests.blood",
+        "packages/echo/tests/features/guide_tests.blood",
+        "packages/echo/tests/assembly/index_tests.blood",
+        "packages/echo/tests/features/observation_tests.blood",
+        "packages/echo/tests/assembly/pack_tests.blood",
+        "packages/echo/tests/features/project_tests.blood",
+        "packages/echo/tests/core/publication_tests.blood",
+        "packages/echo/tests/features/recipe_tests.blood",
+        "packages/echo/tests/features/rules_tests.blood",
+        "packages/echo/tests/core/session_tests.blood",
+        "packages/echo/tests/core/catalog_tests.blood"
+      ]
+    },
+    {
+      "title": "Independent reader",
+      "layer": "Proof",
+      "role": "Exercise the public API only, including dense-grid oracles and hostile or stale inputs.",
+      "files": [
+        "tests/reader/content/blueprint_tests.blood",
+        "tests/reader/content/card_tests.blood",
+        "tests/reader/core/discovery_tests.blood",
+        "tests/reader/core/extension_tests.blood",
+        "tests/reader/interface/hud_tests.blood",
+        "tests/reader/content/inspection_tests.blood",
+        "tests/reader/interface/layout_tests.blood",
+        "tests/reader/core/lookup_tests.blood",
+        "tests/reader/rules/observation_tests.blood",
+        "tests/reader/content/project_tests.blood",
+        "tests/reader/content/recipe_tests.blood",
+        "tests/reader/rules/rule_tests.blood",
+        "tests/reader/content/search_tests.blood",
+        "tests/reader/core/session_tests.blood",
+        "tests/reader/interface/settings_tests.blood",
+        "tests/reader/interface/signal_tests.blood",
+        "tests/reader/core/snapshot_tests.blood",
+        "tests/reader/core/contracts_tests.blood",
+        "tests/reader/core/traversal_tests.blood",
+        "tests/reader/rules/watch_tests.blood"
+      ]
+    },
+    {
+      "title": "Guide simulator",
+      "layer": "Proof",
+      "role": "Test input ownership, rendering limits, profile changes, projects, settings and sampled blueprint checks.",
+      "files": [
+        "examples/fieldguide/tests/reader/asset_tests.blood",
+        "examples/fieldguide/tests/reader/blueprint_tests.blood",
+        "examples/fieldguide/tests/client/client_tests.blood",
+        "examples/fieldguide/tests/client/control_tests.blood",
+        "examples/fieldguide/tests/hud/dashboard_tests.blood",
+        "examples/fieldguide/tests/fixture_tests.blood",
+        "examples/fieldguide/tests/hud/hud_editor_tests.blood",
+        "examples/fieldguide/tests/reader/input_tests.blood",
+        "examples/fieldguide/tests/reader/inspection_tests.blood",
+        "examples/fieldguide/tests/projects/planner_tests.blood",
+        "examples/fieldguide/tests/projects/recipe_tests.blood",
+        "examples/fieldguide/tests/client/session_tests.blood",
+        "examples/fieldguide/tests/client/settings_tests.blood",
+        "examples/fieldguide/tests/reader/text_tests.blood"
+      ]
+    },
+    {
+      "title": "Other consumers",
+      "layer": "Proof",
+      "role": "Test the inspector, research harness, server probe and internal mod, including Marrow schematic round trips.",
+      "files": [
+        "examples/inspector/tests/fixture_tests.blood",
+        "examples/inspector/tests/report_tests.blood",
+        "examples/inspector/tests/settings_tests.blood",
+        "examples/research/tests/voyage_tests.blood",
+        "examples/station/tests/source_tests.blood",
+        "tests/wayfinder/tests/schematic_tests.blood",
+        "tests/wayfinder/tests/wayfinder_tests.blood"
+      ]
+    },
+    {
+      "title": "Tool contracts",
+      "layer": "Proof",
+      "role": "Test real assets, process boundaries, verification order, ownership checks and scenario controls.",
+      "files": [
+        "tools/echo_index/tests/index_tests.blood",
+        "tools/echo_verify/tests/packs/artifacts_tests.blood",
+        "tools/echo_verify/tests/atlas_tests.blood",
+        "tools/echo_verify/tests/packs/bindings_tests.blood",
+        "tools/echo_verify/tests/packs/consumers_tests.blood",
+        "tools/echo_verify/tests/cli/docs_tests.blood",
+        "tools/echo_verify/tests/host/files_tests.blood",
+        "tools/echo_verify/tests/scenarios/guide_tests.blood",
+        "tools/echo_verify/tests/scenarios/harbor_tests.blood",
+        "tools/echo_verify/tests/cli/options_tests.blood",
+        "tools/echo_verify/tests/host/pins_tests.blood",
+        "tools/echo_verify/tests/host/runtime_tests.blood",
+        "tools/echo_verify/tests/packs/stages_tests.blood",
+        "tools/echo_verify/tests/scenarios/station_tests.blood",
+        "tools/echo_verify/tests/cli/verify_tests.blood"
+      ]
+    },
+    {
+      "title": "Scale probes",
+      "layer": "Proof",
+      "role": "Measure navigation, inspection, HUD and planning independently from drawing. The million-entry stress probe is opt-in.",
+      "files": [
+        "benchmarks/src/blueprint.blood",
+        "benchmarks/src/blueprint_scale.blood",
+        "benchmarks/src/catalog.blood",
+        "benchmarks/src/edits.blood",
+        "benchmarks/src/guide.blood",
+        "benchmarks/src/hud.blood",
+        "benchmarks/src/inspection.blood"
+      ]
+    },
+    {
+      "title": "Authored examples",
+      "layer": "Content",
+      "role": "Harbor and voyage declarations, lessons, cross-publisher cues, a block card and a standalone research input.",
+      "files": [
+        "examples/content/access/pulse.json",
+        "examples/content/bells/cue.json",
+        "examples/content/coast/hint.json",
+        "examples/content/harbor/guide/signal.json",
+        "examples/content/harbor/lesson.json",
+        "examples/content/music/departure.json",
+        "examples/content/voyage/channel.json",
+        "examples/content/voyage/guide/channel.json",
+        "examples/research/voyage.json",
+        "examples/starter/woodshop/logs.json",
+        "examples/subjects.json"
+      ]
+    },
+    {
+      "title": "Client assets",
+      "layer": "Content",
+      "role": "Choose the example book, controls, diagram art, inspector queries and station target.",
+      "files": [
+        "examples/fieldguide/assets/fieldguide/book.json",
+        "examples/fieldguide/assets/fieldguide/diagrams.json",
+        "examples/fieldguide/assets/fieldguide/lang/en_us.json",
+        "examples/fieldguide/assets/fieldguide/lang/es_es.json",
+        "examples/inspector/assets/inspector/queries.json",
+        "examples/station/assets/station/target.json"
+      ]
+    },
+    {
+      "title": "Optional test packs",
+      "layer": "Content",
+      "role": "Provide alternate contributors, missing pieces, invalid beacons and the baseline inspector scenario.",
+      "files": [
+        "tests/addons/ferries/marks.json",
+        "tests/addons/keeper/guide/circuit.json",
+        "tests/addons/keeper/guide/marker.json",
+        "tests/addons/keeper/notes.json",
+        "tests/addons/meter/lamps.json",
+        "tests/addons/pilots/marks.json",
+        "tests/addons/tides/call.json",
+        "tests/harbor.json"
+      ]
+    },
+    {
+      "title": "Workspace & manifests",
+      "layer": "Project",
+      "role": "Blood package dependencies, unloaded entry files and Marrow capabilities are different contracts.",
+      "files": [
+        "benchmarks/package.blood",
+        "examples/fieldguide/marrow.blood",
+        "examples/fieldguide/package.blood",
+        "examples/inspector/marrow.blood",
+        "examples/inspector/package.blood",
+        "tests/reader/package.blood",
+        "examples/research/package.blood",
+        "examples/station/marrow.blood",
+        "examples/station/package.blood",
+        "packages/echo/marrow.blood",
+        "packages/echo/package.blood",
+        "tests/wayfinder/marrow.blood",
+        "tests/wayfinder/package.blood",
+        "tests/waypoint/marrow.blood",
+        "tests/waypoint/package.blood",
+        "tools/echo_index/package.blood",
+        "tools/echo_verify/package.blood",
+        "workspace.blood"
+      ]
+    },
+    {
+      "title": "Engineering handbook",
+      "layer": "Project",
+      "role": "Find usage, tested behavior, measurements, future work, ownership and boundaries.",
+      "files": [
+        "ARCHITECTURE.md",
+        "README.md",
+        "ROADMAP.md",
+        "docs/architecture.json",
+        "docs/field-guide.md",
+        "docs/library.md",
+        "docs/perf-ledger.md",
+        "docs/server-observations.md",
+        "tests/wayfinder/README.md"
+      ]
+    },
+    {
+      "title": "Distribution & CI",
+      "layer": "Project",
+      "role": "Pin the release, verify changes and separate local artifacts from published contents.",
+      "files": [
+        ".github/CODEOWNERS",
+        ".github/workflows/verify.yml",
+        ".gitignore",
+        "LICENSE",
+        "packages/echo/LICENSE",
+        "versions.json"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "source": "workspace.blood",
+      "target": "benchmarks/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "benchmarks/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "benchmarks/package.blood",
+      "target": "benchmarks/src/catalog.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "examples/fieldguide/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "examples/fieldguide/marrow.blood",
+      "target": "examples/fieldguide/package.blood",
+      "reason": "pairs the host manifest with this package"
+    },
+    {
+      "source": "examples/fieldguide/marrow.blood",
+      "target": "packages/echo/marrow.blood",
+      "reason": "declares the Echo library as a mod dependency"
+    },
+    {
+      "source": "examples/fieldguide/package.blood",
+      "target": "examples/fieldguide/src/client/lifecycle.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "examples/inspector/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "examples/inspector/marrow.blood",
+      "target": "examples/inspector/package.blood",
+      "reason": "pairs the host manifest with this package"
+    },
+    {
+      "source": "examples/inspector/marrow.blood",
+      "target": "packages/echo/marrow.blood",
+      "reason": "declares the Echo library as a mod dependency"
+    },
+    {
+      "source": "examples/inspector/package.blood",
+      "target": "examples/inspector/src/report.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "tests/reader/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "tests/reader/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "tests/reader/package.blood",
+      "target": "tests/reader/core/contracts_tests.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "examples/research/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "examples/research/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "examples/research/package.blood",
+      "target": "examples/research/src/main.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "examples/station/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "examples/station/marrow.blood",
+      "target": "examples/station/package.blood",
+      "reason": "pairs the host manifest with this package"
+    },
+    {
+      "source": "examples/station/marrow.blood",
+      "target": "packages/echo/marrow.blood",
+      "reason": "declares the Echo library as a mod dependency"
+    },
+    {
+      "source": "examples/station/package.blood",
+      "target": "examples/station/src/hooks.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "packages/echo/marrow.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "pairs the host manifest with this package"
+    },
+    {
+      "source": "packages/echo/package.blood",
+      "target": "packages/echo/src/base/contracts.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "tests/wayfinder/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "tests/wayfinder/marrow.blood",
+      "target": "tests/wayfinder/package.blood",
+      "reason": "pairs the host manifest with this package"
+    },
+    {
+      "source": "tests/wayfinder/marrow.blood",
+      "target": "packages/echo/marrow.blood",
+      "reason": "declares the Echo library as a mod dependency"
+    },
+    {
+      "source": "tests/wayfinder/package.blood",
+      "target": "tests/wayfinder/src/lib.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "tests/waypoint/marrow.blood",
+      "target": "tests/waypoint/package.blood",
+      "reason": "pairs the host manifest with this package"
+    },
+    {
+      "source": "tests/waypoint/package.blood",
+      "target": "tests/waypoint/src/lib.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "tools/echo_index/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "tools/echo_index/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "tools/echo_index/package.blood",
+      "target": "tools/echo_index/src/main.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "tools/echo_verify/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "tools/echo_verify/package.blood",
+      "target": "tools/echo_index/package.blood",
+      "reason": "links the indexer"
+    },
+    {
+      "source": "tools/echo_verify/package.blood",
+      "target": "tools/echo_verify/src/cli/main.blood",
+      "reason": "starting file for this package"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/bindings.blood",
+      "target": "examples/fieldguide/src/hooks/inspect_saved_entry.blood",
+      "reason": "selects this mutually exclusive HUD entry"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/bindings.blood",
+      "target": "examples/fieldguide/src/hooks/inspection_entry.blood",
+      "reason": "selects this mutually exclusive HUD entry"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/bindings.blood",
+      "target": "examples/fieldguide/src/hooks/session_entry.blood",
+      "reason": "selects this mutually exclusive HUD entry"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/bindings.blood",
+      "target": "examples/fieldguide/src/hooks/world_entry.blood",
+      "reason": "selects this mutually exclusive HUD entry"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/bindings.blood",
+      "target": "examples/inspector/src/hooks/session_entry.blood",
+      "reason": "selects this mutually exclusive HUD entry"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/bindings.blood",
+      "target": "examples/inspector/src/hooks/settings_entry.blood",
+      "reason": "selects this mutually exclusive HUD entry"
+    },
+    {
+      "source": "examples/content/access/pulse.json",
+      "target": "examples/content/bells/cue.json",
+      "reason": "adds a visual alternative to the sound"
+    },
+    {
+      "source": "examples/content/bells/cue.json",
+      "target": "examples/content/harbor/lesson.json",
+      "reason": "publishes a cue for the named test step"
+    },
+    {
+      "source": "examples/content/coast/hint.json",
+      "target": "examples/content/harbor/lesson.json",
+      "reason": "links a hint to the named test step"
+    },
+    {
+      "source": "examples/content/music/departure.json",
+      "target": "examples/content/voyage/channel.json",
+      "reason": "publishes a cue for the jetty"
+    },
+    {
+      "source": "examples/content/harbor/lesson.json",
+      "target": "examples/subjects.json",
+      "reason": "attaches the signal to the lamp"
+    },
+    {
+      "source": "examples/content/harbor/guide/signal.json",
+      "target": "examples/content/harbor/lesson.json",
+      "reason": "teaches the test step and names its build"
+    },
+    {
+      "source": "examples/content/voyage/guide/channel.json",
+      "target": "examples/content/voyage/channel.json",
+      "reason": "describes a route waypoint"
+    },
+    {
+      "source": "tools/echo_index/src/main.blood",
+      "target": "examples/subjects.json",
+      "reason": "can index these external subjects"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/stages.blood",
+      "target": "examples/content/harbor/lesson.json",
+      "reason": "stages these declarations and exercises input reordering"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/stages.blood",
+      "target": "examples/content/harbor/guide/signal.json",
+      "reason": "stages the translated lesson"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/stages.blood",
+      "target": "examples/starter/woodshop/logs.json",
+      "reason": "includes this single-card example for inspection"
+    },
+    {
+      "source": "examples/starter/woodshop/logs.json",
+      "target": "packages/echo/src/assembly/cards.blood",
+      "reason": "uses the block-card format"
+    },
+    {
+      "source": "tools/echo_verify/src/cli/verify.blood",
+      "target": "tests/harbor.json",
+      "reason": "reads the default inspector scenario"
+    },
+    {
+      "source": "tools/echo_verify/src/cli/verify.blood",
+      "target": "tests/waypoint/marrow.blood",
+      "reason": "stages export and hook controls"
+    },
+    {
+      "source": "examples/research/src/main.blood",
+      "target": "examples/research/voyage.json",
+      "reason": "reads this example voyage"
+    },
+    {
+      "source": "examples/inspector/src/report.blood",
+      "target": "examples/inspector/assets/inspector/queries.json",
+      "reason": "loads inspection roots"
+    },
+    {
+      "source": "examples/station/src/source.blood",
+      "target": "examples/station/assets/station/target.json",
+      "reason": "loads the observed position"
+    },
+    {
+      "source": "examples/fieldguide/src/reader/book.blood",
+      "target": "examples/fieldguide/assets/fieldguide/book.json",
+      "reason": "loads shortcuts and languages"
+    },
+    {
+      "source": "examples/fieldguide/src/hud/dashboard.blood",
+      "target": "examples/fieldguide/assets/fieldguide/book.json",
+      "reason": "reads the inspection defaults even when the reader is closed"
+    },
+    {
+      "source": "examples/fieldguide/src/reader/book.blood",
+      "target": "examples/fieldguide/assets/fieldguide/diagrams.json",
+      "reason": "loads the optional diagram atlas"
+    },
+    {
+      "source": "examples/fieldguide/src/client/controls.blood",
+      "target": "examples/fieldguide/assets/fieldguide/lang/en_us.json",
+      "reason": "uses these key binding translations"
+    },
+    {
+      "source": "examples/fieldguide/src/client/controls.blood",
+      "target": "examples/fieldguide/assets/fieldguide/lang/es_es.json",
+      "reason": "uses these key binding translations"
+    },
+    {
+      "source": "tests/addons/pilots/marks.json",
+      "target": "tests/wayfinder/src/beacon.blood",
+      "reason": "supplies beacon payloads"
+    },
+    {
+      "source": "tests/addons/ferries/marks.json",
+      "target": "tests/wayfinder/src/beacon.blood",
+      "reason": "supplies beacon payloads"
+    },
+    {
+      "source": "tests/addons/meter/lamps.json",
+      "target": "packages/echo/src/features/ui/inspection.blood",
+      "reason": "translates the lamp property"
+    },
+    {
+      "source": "tests/addons/tides/call.json",
+      "target": "examples/content/voyage/channel.json",
+      "reason": "adds an optional sound to the jetty"
+    },
+    {
+      "source": "tests/addons/keeper/notes.json",
+      "target": "examples/content/harbor/lesson.json",
+      "reason": "adds a wiring recipe"
+    },
+    {
+      "source": "tests/addons/keeper/guide/marker.json",
+      "target": "tests/addons/keeper/notes.json",
+      "reason": "describes an optional Keeper entry"
+    },
+    {
+      "source": "tests/addons/keeper/guide/circuit.json",
+      "target": "tests/addons/keeper/notes.json",
+      "reason": "describes an optional Keeper entry"
+    },
+    {
+      "source": "tests/addons/keeper/guide/marker.json",
+      "target": "examples/content/voyage/guide/channel.json",
+      "reason": "links the channel page"
+    },
+    {
+      "source": "tests/addons/keeper/guide/circuit.json",
+      "target": "examples/content/harbor/guide/signal.json",
+      "reason": "links back to the signal lesson"
+    },
+    {
+      "source": ".github/CODEOWNERS",
+      "target": ".github/workflows/verify.yml",
+      "reason": "defines workflow ownership"
+    },
+    {
+      "source": ".github/workflows/verify.yml",
+      "target": "versions.json",
+      "reason": "reads the pinned compiler"
+    },
+    {
+      "source": ".github/workflows/verify.yml",
+      "target": "workspace.blood",
+      "reason": "runs the workspace tests"
+    },
+    {
+      "source": ".gitignore",
+      "target": "workspace.blood",
+      "reason": "keeps local Blood output out of Git"
+    },
+    {
+      "source": "packages/echo/LICENSE",
+      "target": "LICENSE",
+      "reason": "carries the project license"
+    },
+    {
+      "source": "tools/echo_verify/src/cli/main.blood",
+      "target": "versions.json",
+      "reason": "reads version policy"
+    },
+    {
+      "source": "tools/echo_verify/src/atlas/atlas.blood",
+      "target": "docs/architecture.json",
+      "reason": "reads file owners and intent"
+    },
+    {
+      "source": "tools/echo_verify/src/atlas/atlas.blood",
+      "target": "tools/echo_verify/src/atlas/atlas.html",
+      "reason": "embeds the compiler graph"
+    },
+    {
+      "source": "README.md",
+      "target": "ARCHITECTURE.md",
+      "reason": "links to the implementation boundaries"
+    },
+    {
+      "source": "ARCHITECTURE.md",
+      "target": "docs/architecture.json",
+      "reason": "explains the ownership map"
+    },
+    {
+      "source": "ROADMAP.md",
+      "target": "README.md",
+      "reason": "tracks remaining work"
+    },
+    {
+      "source": "docs/field-guide.md",
+      "target": "examples/fieldguide/src/reader/layout.blood",
+      "reason": "explains player controls"
+    },
+    {
+      "source": "docs/library.md",
+      "target": "packages/echo/src/core/catalog.blood",
+      "reason": "explains registration and lookup"
+    },
+    {
+      "source": "docs/perf-ledger.md",
+      "target": "benchmarks/src/blueprint_scale.blood",
+      "reason": "records a repeatable scale check"
+    },
+    {
+      "source": "docs/server-observations.md",
+      "target": "examples/station/src/hooks.blood",
+      "reason": "documents the evidence limit"
+    },
+    {
+      "source": "tests/wayfinder/README.md",
+      "target": "tests/wayfinder/src/lib.blood",
+      "reason": "explains this internal fixture"
+    },
+    {
+      "source": "packages/echo/package.blood",
+      "target": "packages/echo/LICENSE",
+      "reason": "ships with this license"
+    }
+  ],
+  "routes": [
+    {
+      "title": "Build a setup",
+      "steps": [
+        {
+          "title": "Setup editor",
+          "file": "",
+          "detail": "A separate mod could own a 3D canvas, undo and camera. It would emit the same BlueprintSpec as any other author."
+        },
+        {
+          "title": "Decode a schematic",
+          "file": "tests/wayfinder/tests/schematic_tests.blood",
+          "detail": "Marrow owns schematic codecs. The SDK fixture decodes Sponge, vanilla NBT and Litematica. The author maps palette entries and chooses gaps."
+        },
+        {
+          "title": "Describe the layout",
+          "file": "packages/echo/src/base/spatial/volume.blood",
+          "detail": "Convert indexed blocks to sparse runs with an explicit budget, or author runs directly."
+        },
+        {
+          "title": "Compile once",
+          "file": "packages/echo/src/base/spatial/blueprint.blood",
+          "detail": "Validate the layout. Index layers and counts; visit only a visible range. A private preview can stop here."
+        },
+        {
+          "title": "Publish one offer",
+          "file": "packages/echo/src/features/planning/builds.blood",
+          "detail": "Attach the model to a subject. Explicit item identities can produce the checklist. Browsers borrow only this subject’s builds."
+        },
+        {
+          "title": "Show the model",
+          "file": "examples/fieldguide/src/reader/blueprint.blood",
+          "detail": "The example draws up to 32 cells, with rotation and layers. It never places a block."
+        },
+        {
+          "title": "Compare at a pivot",
+          "file": "packages/echo/src/base/spatial/placement.blood",
+          "detail": "The caller supplies loaded observations. Unknown, wrong and missing mean different things. The result is not progress."
+        },
+        {
+          "title": "World projection",
+          "file": "",
+          "detail": "A separate authorized world renderer could use the same pose and clipped rows. No automatic building or machine activation."
+        },
+        {
+          "title": "EBI build tab",
+          "file": "",
+          "detail": "EBI would browse builds and ingredients from the published subject. Echo does not require an item browser."
+        }
+      ]
+    },
+    {
+      "title": "From card to guide",
+      "steps": [
+        {
+          "title": "Author one card",
+          "file": "examples/starter/woodshop/logs.json",
+          "detail": "A publisher names a block, an article and a property."
+        },
+        {
+          "title": "Validate it",
+          "file": "packages/echo/src/assembly/cards.blood",
+          "detail": "Reject unknown fields and keep generated IDs separate from block IDs."
+        },
+        {
+          "title": "Index the pack",
+          "file": "tools/echo_index/src/main.blood",
+          "detail": "Run the same importer as the game. Retain validated bytes for staging."
+        },
+        {
+          "title": "Publish",
+          "file": "packages/echo/src/core/snapshot.blood",
+          "detail": "Freeze stable identities, sorted children and reachable paths."
+        },
+        {
+          "title": "Aim at a block",
+          "file": "examples/fieldguide/src/shared/inspection.blood",
+          "detail": "An opt-in Marrow reader obtains the actual target and loaded state."
+        },
+        {
+          "title": "Follow the subject",
+          "file": "packages/echo/src/features/guide/reader.blood",
+          "detail": "Choose an exact page or show alternatives. Keep search and history."
+        },
+        {
+          "title": "Read the page",
+          "file": "examples/fieldguide/src/reader/layout.blood",
+          "detail": "The client presents it. The library itself never takes focus."
+        }
+      ]
+    },
+    {
+      "title": "Plan and revisit",
+      "steps": [
+        {
+          "title": "Choose a lesson",
+          "file": "examples/content/harbor/guide/signal.json",
+          "detail": "The translated signal lesson names a stable step."
+        },
+        {
+          "title": "Resolve the offer",
+          "file": "examples/content/harbor/lesson.json",
+          "detail": "One geometry definition describes the materials and the preview."
+        },
+        {
+          "title": "Draft a bookmark",
+          "file": "packages/echo/src/features/guide/reader.blood",
+          "detail": "Capture the exact page and named frame without destroying existing work."
+        },
+        {
+          "title": "Choose materials",
+          "file": "packages/echo/src/features/planning/recipes.blood",
+          "detail": "Compare typed item quantities. Never substitute a new recipe silently."
+        },
+        {
+          "title": "Validate an edit",
+          "file": "packages/echo/src/features/planning/projects.blood",
+          "detail": "Validate a candidate before calling the storage boundary. A rejection keeps the active notebook."
+        },
+        {
+          "title": "Bind the owner",
+          "file": "examples/fieldguide/src/shared/storage.blood",
+          "detail": "Session or local world decides persistence; the default gets no save permission."
+        }
+      ]
+    },
+    {
+      "title": "Observe without guessing",
+      "steps": [
+        {
+          "title": "Read permitted data",
+          "file": "examples/station/src/source.blood",
+          "detail": "The Marrow adapter can see a mirrored state. This is not authoritative freshness."
+        },
+        {
+          "title": "Classify the evidence",
+          "file": "packages/echo/src/features/rules/observation.blood",
+          "detail": "Keep unsupported and unavailable samples distinct from a real zero."
+        },
+        {
+          "title": "Track continuity",
+          "file": "packages/echo/src/features/rules/watch.blood",
+          "detail": "Match identity and reset after gaps."
+        },
+        {
+          "title": "Evaluate the rule",
+          "file": "packages/echo/src/features/rules/rules.blood",
+          "detail": "Pure predicates and durations can run without Minecraft."
+        },
+        {
+          "title": "Report limits",
+          "file": "examples/station/src/report.blood",
+          "detail": "A diagnostic does not prove an achievement or issue a reward."
+        }
+      ]
+    },
+    {
+      "title": "Add an extension",
+      "steps": [
+        {
+          "title": "Declare the offer",
+          "file": "tests/addons/pilots/marks.json",
+          "detail": "A publisher can extend someone else’s contribution."
+        },
+        {
+          "title": "Pick an exact contract",
+          "file": "packages/echo/src/core/discovery.blood",
+          "detail": "Check name, kind, version and target. Do not pick a winner when there are several."
+        },
+        {
+          "title": "Bind approved behavior",
+          "file": "packages/echo/src/core/extensions.blood",
+          "detail": "A consumer links the handler in Blood. The payload is data, not executable code."
+        },
+        {
+          "title": "Evaluate",
+          "file": "tests/wayfinder/src/beacon.blood",
+          "detail": "The private navigation fixture handles typed coordinates."
+        },
+        {
+          "title": "Replace atomically",
+          "file": "packages/echo/src/core/session.blood",
+          "detail": "Prepare the replacement and refuse stale revisions."
+        },
+        {
+          "title": "Verify rejection",
+          "file": "tests/wayfinder/tests/wayfinder_tests.blood",
+          "detail": "Exercise the real public surface from a separate mod."
+        }
+      ]
+    },
+    {
+      "title": "Configure a HUD",
+      "steps": [
+        {
+          "title": "Publish a sample",
+          "file": "packages/echo/src/features/ui/signal.blood",
+          "detail": "A named signal is independent of the widget reading it."
+        },
+        {
+          "title": "Resolve visibility",
+          "file": "packages/echo/src/features/ui/hud.blood",
+          "detail": "Player choices overlay defaults, even if a provider disappears."
+        },
+        {
+          "title": "Lay out the screen",
+          "file": "packages/echo/src/base/layout.blood",
+          "detail": "Fit the panel around reserved space."
+        },
+        {
+          "title": "Present readings",
+          "file": "examples/fieldguide/src/hud/dashboard.blood",
+          "detail": "Share one sample across HUD and editor."
+        },
+        {
+          "title": "Edit a setting",
+          "file": "packages/echo/src/features/ui/settings.blood",
+          "detail": "Validate pending changes as a batch before acceptance."
+        },
+        {
+          "title": "Apply or discard",
+          "file": "examples/fieldguide/src/shared/preferences.blood",
+          "detail": "The consumer owns the profile, defaults and write boundary."
+        }
+      ]
+    },
+    {
+      "title": "Verify a release",
+      "steps": [
+        {
+          "title": "Choose pins",
+          "file": "tools/echo_verify/src/host/pins.blood",
+          "detail": "Preserve exact saved instance versions."
+        },
+        {
+          "title": "Prepare the host",
+          "file": "tools/echo_verify/src/host/runtime.blood",
+          "detail": "Select the pinned source and compiler."
+        },
+        {
+          "title": "Choose capabilities",
+          "file": "tools/echo_verify/src/packs/bindings.blood",
+          "detail": "Build one HUD entry; do not grant the union of all fixtures."
+        },
+        {
+          "title": "Check consumers",
+          "file": "tools/echo_verify/src/packs/consumers.blood",
+          "detail": "Exercise public imports in the distributed SDK before publication."
+        },
+        {
+          "title": "Stage validated bytes",
+          "file": "tools/echo_verify/src/packs/stages.blood",
+          "detail": "Keep the original author snapshot."
+        },
+        {
+          "title": "Verify the artifact",
+          "file": "tools/echo_verify/src/packs/artifacts.blood",
+          "detail": "Inspect grants and lock files. A dry run is not a live launch."
+        }
+      ]
+    }
+  ]
+}

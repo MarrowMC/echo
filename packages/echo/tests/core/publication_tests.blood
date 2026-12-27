@@ -1,0 +1,113 @@
+namespace echo
+
+priv fn node(i: u64) -> Ref {
+    Ref { id: "graph:point_$i", kind: "test:point", version: 1 }
+}
+
+priv fn mismatch(expected: Ref, actual: Ref) -> str {
+    "${expected.id} wanted ${expected.kind}@${expected.version}, found ${actual.kind}@${actual.version}"
+}
+
+// Follow the authored targets without any catalog lookup.
+priv fn declared_state(edges: Vec<Contribution>, start: Ref) -> str {
+    let wanted = start.clone()
+    let seen = Set.new<str>()
+    loop {
+        let slot = for i in 0..edges.len() { if edges[i].key.id == wanted.id { break i } } else { return "missing ${wanted.id}" }
+        if edges[slot].key != wanted { return mismatch(wanted, edges[slot].key) }
+        if !seen.insert(wanted.id.clone()) { return "cycle ${wanted.id}" }
+        let .Some(parent) = edges[slot].target else { return "connected" }
+        wanted = parent.clone()
+    }
+}
+
+priv fn published_state(snapshot: Snapshot, target: Ref) -> str {
+    match snapshot.discover_view(target) {
+        .Ok(_) => "connected",
+        .Err(.Missing(id)) => "missing $id",
+        .Err(.Incompatible { id, expected, actual }) => if id == expected.id { mismatch(expected, actual) } else { "mismatch names $id" },
+        .Err(.Cycle(id)) => "cycle $id",
+        .Err(other) => other.describe(),
+    }
+}
+
+// Compare the published index to a scan of the declarations, not to the
+// draft's own reverse index. Include cycles, dangling links and wrong contracts.
+test "published edges agree with a scan of mixed author declarations" (seed: u64) {
+    let draft = Catalog.new()
+    let edges = Vec.new<Contribution>()
+    let random = seed
+    for i in 0u64..64u64 {
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let pick = random >> 32u32
+        let target: Option<Ref> = match pick % 10 {
+            0 | 1 => .None,
+            2 => .Some(node(99)),
+            3 => .Some(Ref { version: 2, ..node(pick % 64) }),
+            4 => .Some(node(i)),
+            5 => .Some(Ref { kind: "test:other", ..node(pick % 64) }),
+            _ => .Some(node(pick % 64)),
+        }
+        let key = node(i)
+        assert draft.add(key, target).is_ok()
+        edges.push(Contribution { key: move key, target: move target })
+    }
+    let published = Catalog.publish(move draft)
+    for subject in edges {
+        let state = declared_state(edges, subject.key)
+        assert published_state(published, subject.key) == state
+        assert published.has_path(subject.key) == (state == "connected")
+        assert !published.has_path(Ref { version: 2, ..subject.key.clone() })
+        assert !published.has_path(Ref { kind: "test:other", ..subject.key.clone() })
+        if state != "connected" { continue }
+        let .Ok(children) = published.discover_view(subject.key) else { assert false; return }
+        let expected = Vec.new<str>()
+        for edge in edges {
+            if edge.target is .Some(parent) && parent == subject.key {
+                expected.push(edge.key.id.clone())
+            }
+        }
+        expected.sort()
+        assert children.len() == expected.len()
+        for i in 0..children.len() { assert children[i].id == expected[i] }
+    }
+}
+
+test "an entirely disconnected snapshot retains no traversal queue" {
+    let draft = Catalog.new()
+    for i in 0u64..1024u64 {
+        assert draft.add(node(i), .Some(node((i + 1) % 1024))).is_ok()
+    }
+    let snapshot = Catalog.publish(move draft)
+    assert snapshot.order.cap() == 0
+    assert snapshot.visit_path(node(17), { _ => assert false; .Stop }) is .Err(.Cycle("graph:point_17"))
+}
+
+priv fn register_cost(parent: Ref) -> u64 {
+    let catalog = Catalog.new()
+    assert catalog.add(parent, .None).is_ok()
+    // Build all fixtures before the measurement. Every edge owns a target,
+    // while only one key per group belongs to each index.
+    let rows = Vec.new<Recipe>()
+    for i in 0..128 {
+        rows.push(Recipe { key: node(i), name: "Slabs", materials: [Material { name: "Wood", quantity: 1, item: .Some(node(200)) }] })
+    }
+    let before = std.perf.heap_allocs()
+    for row in rows { assert catalog.add_recipe(parent, row).is_ok() }
+    let spent = std.perf.heap_allocs() - before
+    let published = Catalog.publish(move catalog)
+    assert published.discover_view(parent) is .Ok(children) && children.len() == rows.len()
+    assert published.recipes(parent) is .Ok(recipes) && recipes.len() == rows.len()
+    spent
+}
+
+test "long shared subjects are not recloned for every append to either catalog index" {
+    let short = register_cost(node(500))
+    let id = "workshop:"
+    id.push("the_long_shared_target_name")
+    let long = register_cost(Ref { id: move id, kind: "test:point", version: 1 })
+    let extra = long - short
+    // One root ID in the map and one in the entry, two group keys, and the
+    // owned input plus stored target for each of 128 declarations.
+    assert extra <= 4 + 2 * 128
+}

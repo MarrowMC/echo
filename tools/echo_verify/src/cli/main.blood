@@ -1,0 +1,72 @@
+namespace echo_verify
+
+priv fn checkout_policy(root: str) -> Result<Policy, str> needs { std.sys.Fs } {
+    let path = std.path.join(root, "versions.json")
+    let .Ok(raw) = read_text(path) else { return .Err("Run the verifier from the Echo checkout (missing versions.json)") }
+    parse_policy(raw)
+}
+
+// Preserve the caller's original path until it has passed no-follow checks.
+// In particular an output symlink must not reserve a directory at its target.
+priv fn preflight(mut opts: Options) -> Result<(), str> needs { std.sys.Fs } {
+    if opts.out is .Some(path) {
+        if !(kind(path)? is .Missing) { return .Err("Output already exists: $path. Choose a fresh directory.") }
+        let work = absolute(path)?
+        if opts.content is .Some(source) { opts.content = .Some(checked_content(source, work)?) }
+        opts.out = .Some(move work)
+    }
+    if opts.pack is .Some(path) {
+        if !(kind(path)? is .File) { return .Err("Expected a regular pack: $path") }
+        opts.pack = .Some(absolute(path)?)
+    }
+    .Ok(())
+}
+
+priv fn dispatch(args: Vec<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if args.is_empty() || args[0] == "help" || args.contains("--help") || args.contains("-h") { return report(USAGE) }
+    let opts = parse_options(args, std.sys.Env.var("MARROW_CHANNEL"))?
+    // The read-only audit never changes directory. Keep its paths relative so
+    // each checked link walks just the path in the checkout, not every ancestor.
+    let root = if opts.command == "audit" { "." } else { absolute(".")? }
+    let policy = checkout_policy(root)?
+    if opts.command == "audit" {
+        audit_docs(root, policy)?
+        return report("Verified release pins, manifests, documentation links and command examples.")
+    }
+    let sdk = std.sys.Env.var("MARROW_SDK") ?? ""
+    if sdk.is_empty() { return .Err("Set MARROW_SDK to a clean Marrow source checkout") }
+    preflight(mut opts)?
+    let .Ok(tmp) = try std.r#test.TempDir.with_prefix("echo-verify") else { return .Err("Cannot create verification workspace") }
+    let path = tmp.path()
+    let result = run_verifier(move root, move policy, opts, sdk, path)
+    finish_workspace(move tmp, result)
+}
+
+priv fn finish_workspace(move tmp: std.r#test.TempDir, result: Result<(), str>) -> Result<(), str> needs { std.sys.Fs } {
+    let path = tmp.path()
+    if (try std.r#test.TempDir.close(move tmp)) is .Err(_) {
+        let cleanup = "Could not remove temporary verification files at $path"
+        if result is .Err(reason) { return .Err("$reason\n$cleanup") }
+        return .Err(move cleanup)
+    }
+    result.clone()
+}
+
+priv fn run_verifier(move root: str, move policy: Policy, opts: Options, sdk: str, path: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let rt = open_runtime(root, policy, opts, sdk, path)?
+    // Blood binds each database to its workspace. The CLI and the staged
+    // consumers must not share a private database, even during a cold build.
+    let temp = std.path.join(path, "verify")
+    fresh_dir(temp)?
+    let v = Verifier { root: move root, policy: move policy, rt: move rt, mode: opts.mode, temp: move temp }
+    verify(v, opts)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess } {
+        match dispatch(std.os.args()) {
+            .Ok(()) => 0,
+            .Err(reason) => { std.sys.Stdio.eprintln(reason); 2 },
+        }
+    }
+}

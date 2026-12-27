@@ -8,6 +8,55 @@ Echo is one Blood library for Marrow. A mod can use its catalog, rules, reading 
 
 **The architectural bet:** give people a way to publish something *about* another creation without having to edit it. Give that contribution its own identity so someone else can build on it in turn. Keep the description, the source of live facts and the way those facts are presented independent.
 
+## Repository layout
+
+Choose a package by **who consumes it**, then a folder by **what changes together**. A source folder is not a new Blood package or a new permission. Keep each package’s namespace, manifest and public names stable when moving code.
+
+```text
+packages/echo/              One capability-free library
+  src/base/                 Contracts, assets, block states, materials, lessons, layout, search
+    spatial/                Sparse geometry, volume conversion, transforms and comparisons
+  src/core/                 Catalog, diagnostics, discovery, snapshots, sessions, extensions
+  src/features/             guide/  planning/  rules/  ui/
+  src/assembly/             Decode cards, declarations, blueprints and lesson documents
+  tests/                    Internal tests by core, feature and assembly boundary
+examples/                   Playable clients and a standalone research program
+  fieldguide/src/           client/  hooks/  hud/  projects/  reader/  shared/
+  inspector/src/            Inspector logic and selectable hooks/
+  station/src/              Host events, observations and reports
+  research/src/             Standalone rules consumer
+  content/  starter/        Authored assets, not library code
+tests/                     Independent consumers and integration inputs
+  reader/                   Contract tests by domain; imports public Echo only
+  wayfinder/  waypoint/     Internal fixture mods, never shipped by default
+  addons/                   Optional content fixtures
+tools/                     Development commands, not runtime dependencies
+  echo_index/src/           Author preview and indexing
+  echo_verify/src/          atlas/  cli/  host/  packs/  scenarios/
+benchmarks/src/            Opt-in measurements
+docs/                      Guides, evidence and file ownership
+```
+
+- **Package roots** hold `package.blood` and, for mods, `marrow.blood`. Put implementation in `src/` and tests in the package’s `tests/`. Small packages need no extra folders. Split larger ones by responsibility, not into catch-all helpers. Keep the `*_tests.blood` suffix: Marrow excludes tests by filename, not just by folder.
+- **Public contract tests** live in [tests/reader](tests/reader), a test-only workspace member. Use `blood test tests/reader` to exercise that boundary without the SDK. Keep simulator tests beside the specific mod, and authored assets at their existing publisher paths.
+- **Client hooks** belong in `src/hooks/` when there are alternate entry points. [Bindings](tools/echo_verify/src/packs/bindings.blood) select one. Use package-relative `unloaded` paths for standalone Marrow clients; only the [temporary SDK installer](tools/echo_verify/src/packs/consumers.blood) qualifies them with the member path. Echo itself is already a checkout workspace member and uses a workspace-relative exclusion.
+
+## Explore the code
+
+Run from the checkout root with the [pinned Marrow source](README.md#versions-and-upgrades). This command uses the compiler and a private SDK copy. It does not start Minecraft or change installed mods. Choose a fresh output directory.
+
+```sh
+blood run echo_verify.main -- atlas --out dist/echo-architecture --incremental
+```
+
+Open the resulting `index.html` offline. Search a filename, function or test; select any neighbor to follow the dependency. `graph.json` contains the same data for tools. The [ownership index](docs/architecture.json) supplies the purpose of each area and labeled links that a compiler cannot infer from a file read. The compiler supplies the code edges, including the separate entry variants. Refresh after changing sources.
+
+**Reading the atlas.** Use **Folders** for the disk layout or **Layers** for ownership. The graph shows dependencies; the workflows follow examples of data moving through the system. On **Library graph**, select a file to isolate its immediate neighbors. On **File detail**, the left column names its users and the right column names its dependencies. Select a neighbor for the calling definition, its start line and the referenced symbol. Use **Focus** to follow it. Press **/** to search. The raw data includes new non-ignored files alongside tracked files; HEAD identifies the base revision, not a claim that the checkout was clean.
+
+**When adding code:** put a file in the area that owns its decision. Update the ownership index once. Keep a new host binding in a client. Put a test in an outside consumer if the API should work for anyone. Run `blood test` for file coverage and regenerate the atlas to check directions and cycles. Moving logic should remove a reason to coordinate edits, not add a forwarding function.
+
+The [compiler scan](tools/echo_verify/src/atlas/source_graph.blood) queries Blood’s resolved direct references in both workspaces and every alternate guide and inspector entry. It includes type references and test callers, not runtime event order, implementation dispatch, standard library internals or text matches. The [graph check](tools/echo_verify/src/atlas/atlas.blood) rejects unknown files, duplicate ownership, missing definitions, upward references and dependency cycles between either files or folders. Authored asset and documentation links are labeled separately and never count as code cycles.
+
 ## What is settled
 
 - **Judge boundaries by what callers no longer have to get right.** Prefer an operation that owns ordering, validation or state transitions over making each mod repeat those decisions. Neither fewer lines nor more layers is a design goal. Check the contract from outside the library and measure the cost where it is paid.
@@ -26,6 +75,7 @@ A pack teaches players to maintain a harbor signal. The target is a vanilla reds
 | Author | Publishes | Depends on |
 | --- | --- | --- |
 | Guide writer | `harbor:signal` with a public step `#test` | The lamp’s public block identity |
+| Builder | `harbor:direct`, one preview with a derived checklist | The exact `harbor:signal#test` step and the author’s block-to-item mapping |
 | Sound add-on | `bells:ready`, a cue at that step | The step and a published cue contract |
 | Accessibility add-on | `access:pulse`, a visual alternative | The cue, not the guide’s layout or source |
 | Pack author | `coast:night_watch`, a team milestone and a hint linking to `#test` | A verified signal at the chosen station; the hint is optional |
@@ -50,32 +100,73 @@ Echo owns how players arrange, read and interact with information. Marrow owns g
 
 **Implemented:** [panels](docs/library.md#place-a-panel), [typed signals and HUD profiles](docs/library.md#share-a-live-value) are pure Blood. The inspector and field guide share placement rules. In the guide, the editor and overlay share one dashboard; the overlay never owns input. Only the world-save entry point reads the saved checklist. A widget resolves against its exact publisher contract, not its position in the editor.
 
-**Block inspection:** The [optional client adapter](examples/fieldguide/inspection.blood) reads Marrow’s crosshair and one loaded state. Echo turns the registry name into the same public subject used by the reader. [Inspection providers](packages/echo/src/inspection.blood) are additive: they reuse the validation behind a single typed binding, but deliver every compatible direct offer in ID order. The field guide owns the text and layout; it never treats what a client sees as proof for a quest. No second mod or input binding is required.
+**Block inspection:** The [optional client adapter](examples/fieldguide/src/shared/inspection.blood) reads Marrow’s crosshair and one loaded state. Echo turns the registry name into the same public subject used by the reader. [Inspection providers](packages/echo/src/features/ui/inspection.blood) are additive: they reuse the validation behind a single typed binding, but deliver every compatible direct offer in ID order. The field guide owns the text and layout; it never treats what a client sees as proof for a quest. No second mod or input binding is required.
 
-**Planned:** schema-driven settings and replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
+**Input:** The [field guide](examples/fieldguide/src/client/controls.blood) declares the two opening actions. Marrow and Minecraft own key assignment, persistence and conflict display. The guide checks action edges, not raw G or H. The guide, settings, notebook and layout editor share one host screen across nested returns. The background HUD never opens a screen. The client checks its ownership before releasing that screen, never closing an unrelated menu. Ordinary input must reach focused widgets; the native screen isolates gameplay.
+
+**Settings:** The [draft](packages/echo/src/features/ui/settings.blood) owns filtering, stable edit targets, reset and change tracking. The [field guide](examples/fieldguide/src/shared/preferences.blood) supplies a Marrow schema, validates client scope and writes only on acceptance. Its [screen](examples/fieldguide/src/client/settings.blood) borrows the existing guide session. The library does not acquire a game or configuration service.
+
+**Planned:** replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
 ### Responsibilities inside one project
 
-The shipping boundary is [one capability-free package](packages/echo). Source files separate responsibilities without making downstream mods install, version or connect them. The diagram shows today’s data flow. The table also includes future host and authoring responsibilities.
+The [single library](packages/echo/package.blood) has no game capabilities. **A layer is a direction for code dependencies, not another mod, registration step or package.** A feature can use a base type without touching the catalog. Pack loading composes features; none of them need to know which app displays the result.
+
+```mermaid
+flowchart LR
+    subgraph Library["Echo · one Blood package"]
+        Assembly["Assembly · import and validate"] --> Features["Features · read, plan, inspect, observe"]
+        Assembly --> Core["Core · register, publish, bind, replace"]
+        Features --> Core
+        Features --> Base["Base · values and algorithms"]
+        Core --> Base
+    end
+    Apps["Client mods · controls and presentation"] --> Assembly
+    Apps --> Features
+    Apps --> Host["Marrow · game services and permissions"]
+    Authoring["Developer tools"] --> Assembly
+    Tests["Tests and benchmarks"] --> Features
+```
+*Arrows point to dependencies. This is a summary of the permitted directions, not a list of mandatory components.*
+
+| If the decision is about… | Change here first | Keep out |
+| --- | --- | --- |
+| **Base:** what a thing means or how to calculate it | [Public identity and errors](packages/echo/src/base/contracts.blood), [asset grammar](packages/echo/src/base/assets.blood), [block states](packages/echo/src/base/blocks.blood), [geometry](packages/echo/src/base/spatial/blueprint.blood), [material records](packages/echo/src/base/materials.blood), [lesson data](packages/echo/src/base/lesson.blood), [filtering](packages/echo/src/base/search.blood) and [layout math](packages/echo/src/base/layout.blood) | Catalog registration, game reads, files and screens |
+| **Core:** how independent publishers meet | [Draft catalog](packages/echo/src/core/catalog.blood), [published indexes](packages/echo/src/core/snapshot.blood), [discovery](packages/echo/src/core/discovery.blood), [diagnostics](packages/echo/src/core/diagnostics.blood), [binding](packages/echo/src/core/extensions.blood) and [revision changes](packages/echo/src/core/session.blood) | Which UI wins, gameplay policy and automatic actions |
+| **Features:** what a consumer can do | [Read](packages/echo/src/features/guide/reader.blood), [play](packages/echo/src/features/guide/playback.blood), [offer a build](packages/echo/src/features/planning/builds.blood), [choose a recipe](packages/echo/src/features/planning/recipes.blood), [save a plan](packages/echo/src/features/planning/projects.blood), [inspect](packages/echo/src/features/ui/inspection.blood), [observe](packages/echo/src/features/rules/observation.blood), [arrange widgets](packages/echo/src/features/ui/hud.blood) or [edit settings](packages/echo/src/features/ui/settings.blood) | Requiring a screen or game to use a feature |
+| **Assembly:** how content enters a snapshot | [Declarations](packages/echo/src/assembly/pack.blood), [cards](packages/echo/src/assembly/cards.blood), [blueprint documents](packages/echo/src/assembly/blueprint_pack.blood) and [guide files](packages/echo/src/assembly/lesson_pack.blood) | A second set of runtime semantics |
+| **Clients:** how players see it and which host operations run | [Screen state](examples/fieldguide/src/client/screens.blood), [client lifecycle](examples/fieldguide/src/client/lifecycle.blood), [reading](examples/fieldguide/src/client/reading.blood), [drawing](examples/fieldguide/src/reader/blueprint.blood), [storage](examples/fieldguide/src/shared/storage.blood) and [SDK hooks](examples/fieldguide/src/hooks/session_entry.blood) | Reimplementing identity, placement or the project model |
+
+**Example change: a setup editor.** A separate Blood mod can own a 3D canvas, its editing tools, undo and camera. It could start with a blank model or consume a schematic decoded by Marrow. It need not launch a guide, duplicate a format or register every block with EBI. A machine mod must still supply any private behavior, alternative parts or assembly rules. A shared library cannot infer those from arbitrary mod code.
 
 ```mermaid
 flowchart TD
-    Assets["Publisher JSON"] --> Index["Echo importer"]
-    Index --> Catalog["Typed catalog snapshot"]
-    subgraph Echo["echo · one Blood dependency"]
-        Catalog --> Reader["Reader and playback"]
-        Catalog --> Recipes["Exact recipe offers"]
-        Reader -->|draft| Plan["Project and checklist"]
-        Plan -->|resume| Reader
-        Recipes -->|explicit choice| Plan
-        Rules["Observations and rules"]
-    end
-    Guide["Field guide app"] --> Reader
-    Guide --> Plan
-    Plan -->|accepted edits| Storage["Session or local world"]
-    Other["Other Blood mods"] --> Catalog
-    Other --> Rules
+    Editor["Proposed setup editor"] -.-> Spec["BlueprintSpec · palette and sparse runs"]
+    Marrow["Marrow schematic codecs"] --> Volume["BlueprintSpec.from_volume"]
+    Volume --> Spec
+    Spec --> Model["Blueprint.compile · private preview"]
+    Spec --> Offer["Catalog.add_blueprint · publish once"]
+    Offer --> Builds["Snapshot.blueprints · exact subject"]
+    Offer --> Recipe["Optional recipe · explicit item identities"]
+    Recipe --> Notebook["Project checklist"]
+    Builds --> Guide["Guide frame · visible cells and counts"]
+    Builds -.-> Browser["Proposed EBI build tab"]
+    Model -.-> Overlay["Proposed world overlay"]
+    Builds -.-> Overlay
+    Guide --> Compare["Optional read-only comparison"]
+    Loaded["Marrow loaded block samples"] --> Compare
 ```
+*Data flow, not imports. Solid branches exist. Dashed branches are possible consumers, not implemented integrations. No branch grants world-write or quest authority.*
+
+**What the model cannot say yet.** A blueprint knows that a block goes here. It does not know that a pump’s output connects to a tank’s input, that a fluid is compatible, or that a particular machine will run. Those claims belong to the supplying mods. A future setup document could name each part with a stable local ID, reference its exact provider and record links between named ports. Use local IDs rather than palette slots or coordinates so moving a machine does not change what it connects to.
+
+An editor would own selection, undo and camera state. A guide could explain the same document. EBI could find ingredients. A permitted overlay could show placement. None of them should need another editor’s state. If a provider disappears, preserve its references and show the unknown part instead of substituting another machine. Prove the contract with two independent providers and a headless consumer before making it part of the shared API. The existing single-parent catalog describes ownership and discovery, not a network of physical connections.
+
+**Keep the cost local.** A model can be private. Once published, a new browser borrows only the chosen subject’s offers. A renderer asks for a [bounded window or clipped row](packages/echo/src/base/spatial/blueprint.blood); it does not allocate a widget per position. The [scale probe](benchmarks/src/blueprint_scale.blood) measures data access, not a million live mods or simultaneous draw calls.
+
+### Decisions that stay outside the library
+
+The table below includes future host and authoring responsibilities as well as current behavior.
 
 | Boundary | Decisions it hides | What callers supply or receive |
 | --- | --- | --- |
@@ -110,9 +201,9 @@ A **composition** can itself be published. A pack author combines a measurement,
 
 ### Typed extensions in this preview
 
-[Echo’s extension contract](packages/echo/src/extensions.blood) separates selection from execution. A publisher attaches a JSON payload to one normal typed edge. A consuming Blood type declares the kind and version it understands. Echo validates ownership at load, selects the exact direct offer at binding, and only then decodes and validates the chosen payload. Other types remain discoverable without needing their code. Neither a key nor JSON registers executable behavior.
+[Echo’s extension contract](packages/echo/src/core/extensions.blood) separates selection from execution. A publisher attaches a JSON payload to one normal typed edge. A consuming Blood type declares the kind and version it understands. Echo validates ownership at load, selects the exact direct offer at binding, and only then decodes and validates the chosen payload. Other types remain discoverable without needing their code. Neither a key nor JSON registers executable behavior.
 
-The binding owns its validated definition and identity. Repeated samples and presentations never look up assets. A caller can prepare a new binding before replacing the old one. Queued work should use [session revisions](docs/library.md#replace-a-catalog-safely); an owned binding is not itself a revocable capability. The [kiln consumer](examples/reader/extension_tests.blood) defines its own validation, decision and presentation types without a domain branch in Echo. This proves linked composition only.
+The binding owns its validated definition and identity. Repeated samples and presentations never look up assets. A caller can prepare a new binding before replacing the old one. Queued work should use [session revisions](docs/library.md#replace-a-catalog-safely); an owned binding is not itself a revocable capability. The [kiln consumer](tests/reader/core/extension_tests.blood) defines its own validation, decision and presentation types without a domain branch in Echo. This proves linked composition only.
 
 ### Who can extend what
 
@@ -152,9 +243,9 @@ If that binding is unavailable, keep pure composition and authored data usable. 
 
 **Implemented in the library:** publication consumes a draft and produces a read-only snapshot. Reverse links are keyed by the entire reference, including the contract version. Iterative traversal from declared roots marks exactly the connected entries. The one-required-parent constraint means a cycle cannot be reached from a root. A published reader can therefore validate a connected subject without retracing its ancestry. On failure, it follows the original links to explain the problem. The index uses local slots only within the owning catalog; published names stay portable.
 
-**Borrowed traversal:** [publication](packages/echo/src/snapshot.blood) retains its breadth-first queue and records the queue length just before appending each entry’s children. Roots go first, so zero identifies an unreachable entry. Consecutive parents append consecutive child ranges, including empty ones. This lets a [visitor](docs/library.md#visit-links-without-building-lists) advance one level using two bounds instead of allocating another queue. A new draft invalidates the index on its first successful addition. No slot escapes through the API.
+**Borrowed traversal:** [publication](packages/echo/src/core/snapshot.blood) retains its breadth-first queue and records the queue length just before appending each entry’s children. Roots go first, so zero identifies an unreachable entry. Consecutive parents append consecutive child ranges, including empty ones. This lets a [visitor](docs/library.md#visit-links-without-building-lists) advance one level using two bounds instead of allocating another queue. A new draft invalidates the index on its first successful addition. No slot escapes through the API.
 
-**Implemented for local replacement:** [a session](packages/echo/src/session.blood) owns one immutable snapshot and the consumer state prepared from it. This lets a report, a rule window or a custom representation change with the catalog, without exposing a partial update. Preparation can fail without writing the active session. A successful replacement creates a new local revision. Ownership is single-writer, not a cross-thread lock. Blood rejects a borrowed view kept across a replacement. The inspector uses this path to switch prepacked indexes between frames.
+**Implemented for local replacement:** [a session](packages/echo/src/core/session.blood) owns one immutable snapshot and the consumer state prepared from it. This lets a report, a rule window or a custom representation change with the catalog, without exposing a partial update. Preparation can fail without writing the active session. A successful replacement creates a new local revision. Ownership is single-writer, not a cross-thread lock. Blood rejects a borrowed view kept across a replacement. The inspector uses this path to switch prepacked indexes between frames.
 
 | Arrival at the owning boundary | Result |
 | --- | --- |
@@ -178,7 +269,7 @@ Keep four kinds of information separate: **authored definitions**, **current obs
 
 An observation identifies its provider and activation, subject, contract, clock, source tick or validity interval, revision, and value or reason for absence. A stored event records something that happened; a sample describes what is known at a time. Only an explicit provider guarantee can extend a sample across unobserved time. A saved counter alone cannot prove continuity across restart, provider replacement or a reset clock.
 
-**Implemented boundary:** an [observation monitor](packages/echo/src/observation.blood) models a single provider activation. A typed measurement enters the predicate, an unavailable tick breaks a consecutive run, and loss of the source retires the activation. A new activation gets new state. A monitor never authenticates a caller, assigns a world identity or derives the server clock. Those belong to an approved adapter. The [station probe](docs/server-observations.md) demonstrates why a value-returning host function alone is insufficient.
+**Implemented boundary:** an [observation monitor](packages/echo/src/features/rules/observation.blood) models a single provider activation. A typed measurement enters the predicate, an unavailable tick breaks a consecutive run, and loss of the source retires the activation. A new activation gets new state. A monitor never authenticates a caller, assigns a world identity or derives the server clock. Those belong to an approved adapter. The [station probe](docs/server-observations.md) demonstrates why a value-returning host function alone is insufficient.
 
 **Policy for other experiences, not a settled universal law:** distinguish a met condition, an unmet condition, missing evidence and an unavailable capability. Keep the latter two out of boolean negation. A rule needing continuous evidence may restart or suspend according to its declared semantics; a planner may show a labeled estimate. Unknown time never becomes verified time. Denied information must not reveal hidden targets through diagnostics.
 
@@ -211,9 +302,11 @@ Proposed ownership of a milestone and the start of a claim. The interface can be
 
 ## Experiences built on the library
 
-**Implemented example:** [`echo.Reader`](packages/echo/src/reader.blood) owns one published snapshot, the selected translations, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. For related pages, each reader stores the start of each non-root page’s sibling group and its page number. A descendant level contains whole sibling groups. This lets the reader skip unrelated entries while preserving breadth-first order, then public ID order within each group. Exact links and the nearest page on the path still take precedence. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a renderer. A different consumer can supply its own renderer or use text alone.
+**Implemented example:** [`echo.Reader`](packages/echo/src/features/guide/reader.blood) owns one published snapshot, the selected translations, search results, Back history and playback clock. It knows a frame’s visual key, not its pixels. For related pages, each reader stores the start of each non-root page’s sibling group and its page number. A descendant level contains whole sibling groups. This lets the reader skip unrelated entries while preserving breadth-first order, then public ID order within each group. Exact links and the nearest page on the path still take precedence. The [field guide](examples/fieldguide) supplies asset reads, input, elapsed time and a renderer. A different consumer can supply its own renderer or use text alone.
 
 A [block card](docs/library.md#block-cards) is an authoring shorthand, not a new reader or renderer. At build time Echo resolves explicit declarations before inferring any new block subjects. At runtime the approved index bounds that decision. One validated card supplies an ordinary article and/or an inspection contribution. The offline preview uses the same reader and inspection index as the field guide.
+
+[Optional wiki links](docs/library.md#link-pages) are not parent edges. A reader resolves exact installed pages after sorting them, adds both directions and removes duplicates. Only connected pages need a neighbor list. A missing optional page is an author warning, not a reason to lose the source page. Link choices reuse the existing result list and Back stack.
 
 The [importer](tools/echo_index) can produce a separate lesson index. Pages are anchored in the author’s namespace. Their declarations can target other publishers. The same reader validates the assembled pack offline and in the game. If a subject has several related pages and no direct match, the reader offers a choice rather than picking the first one loaded.
 
@@ -227,11 +320,15 @@ The [importer](tools/echo_index) can produce a separate lesson index. Pages are 
 | Spatial planner | Blueprints, transforms, build order, layer views, material differences and optional ghost overlays | Automatic placement, forced chunk loads or world writes |
 | Echo Studio | Authoring, preview, validation, reusable templates and publishing | A fifth suite mod or a mandatory editor |
 
+**Multiblocks (implemented locally).** [StructureLib](https://github.com/GTNewHorizons/StructureLib) is a reference for separating shape, hints and construction. Echo provides the first two as read-only data and presentation; it does not run the construction logic. The [catalog](packages/echo/src/features/planning/builds.blood) owns each validated blueprint under its exact subject and key. Publication sorts that subject’s builds once. The guide, a future EBI tab and an independent renderer borrow the same model, not copies in separate registries. The [project recipe](packages/echo/src/features/planning/recipes.blood) is optional and derived from explicit item mappings; a save stores the accepted materials, not a runtime block ID or a duplicate model. Geometry is not a machine’s rules for assembly or operation.
+
+Marrow owns schematic codecs, coordinate and state reads and rendering services. Echo stores [sparse rows and occupied layers](packages/echo/src/base/spatial/blueprint.blood), handles [placement and comparison](packages/echo/src/base/spatial/placement.blood) and exposes bounded windows. Only the inspection entry points supply a world reader. A visible slice can be sampled on request, never as authoritative progress. The [guide renderer](examples/fieldguide/src/reader/blueprint.blood) owns projection, palette, controls and drawing budget. It has no reason to enumerate unrelated publishers or allocate a node for every cell.
+
 **Scenes.** Represent a lesson as a bounded scene description and named steps. Start with schematic or authored states, local transforms and a seekable timeline. Replay from checkpoints; separate preview signals from authoritative events. A static capture does not simulate machine logic. Interactive simulation needs an explicit preview provider. Fall back to a labeled diagram and readable steps if isolated rendering is unavailable.
 
-**Local projects (implemented).** [`Reader.draft`](packages/echo/src/reader.blood) uses the displayed page and frame to edit a project. [`Projects`](packages/echo/src/projects.blood) owns the document and validates edits before passing bytes to a storage callback. One [app](examples/fieldguide/app.blood) uses the same editor, checklist and save contract for the guide session and an opt-in local world. Only the world HUD entry point asks Marrow for save access. A failed store never replaces the accepted plan. See [controls and privacy](docs/field-guide.md#local-projects).
+**Local projects (implemented).** [`Reader.draft`](packages/echo/src/features/guide/reader.blood) uses the displayed page and frame to edit a project. [`Projects`](packages/echo/src/features/planning/projects.blood) owns the document and validates edits before passing bytes to a storage callback. One [app](examples/fieldguide/src/client/app.blood) uses the same editor, checklist and save contract for the guide session and an opt-in local world. Only the world HUD entry point asks Marrow for save access. A failed store never replaces the accepted plan. See [controls and privacy](docs/field-guide.md#local-projects).
 
-**Recipe selection (implemented).** A recipe is a catalog contribution about a specific typed subject. [Recipe selection](packages/echo/src/recipes.blood) saves the exact reference and a copy of the items and quantities alongside personal rows. Removing or changing a publisher cannot replace the player’s choice or erase checkmarks.
+**Recipe selection (implemented).** A recipe is a catalog contribution about a specific typed subject. [Recipe selection](packages/echo/src/features/planning/recipes.blood) saves the exact reference and a copy of the items and quantities alongside personal rows. Removing or changing a publisher cannot replace the player’s choice or erase checkmarks.
 
 **Production planning (proposed).** Distinguish reusable tools from consumed inputs, totals from rates, inventory from reserved stock, and expected from guaranteed results. A missing machine model should yield a partial plan. Echo does not solve production chains or read inventory.
 
@@ -247,6 +344,8 @@ The [importer](tools/echo_index) can produce a separate lesson index. Pages are 
 
 ## Marrow evidence
 
+The [current new-build target](versions.json) is Marrow 0.3.7. See [native screen and key input](docs/field-guide.md#native-input-check), [independent exports](README.md#native-provider-limit) and [server readings](docs/server-observations.md#current-pinned-host) for the current results. Public declarations can be shared; the manifest export test still does not establish a callable native provider.
+
 Source review at [Marrow `9fd808e`](https://github.com/MarrowMC/marrow/tree/9fd808efbe30e696f2ccc84730a8eae8a2171616). These links are evidence for design choices, **not** an Echo build, test run or guarantee that every internal package is distributed through the external SDK.
 
 | Inspected source | Design consequence |
@@ -256,5 +355,5 @@ Source review at [Marrow `9fd808e`](https://github.com/MarrowMC/marrow/tree/9fd8
 | [Read-only assets](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L458-L471) and [persistence and data](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L846-L886) | Known-key reads, size limits, save errors and canonical definition lookup inform the catalog and save design. A blob API alone is not a transactional reward system. |
 | [Positions and handles](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/world_pool/lib.blood#L40-L83), [replacement test source](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/world_pool/tests.blood#L201-L223) and [world reads](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L646-L663) | A live handle and a position have different lifetimes. A loaded check matters before interpreting a numeric block or redstone reading. |
 | [Progress node](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/progress/dag.blood#L15-L37) and [claim operation](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/progress/state.blood#L327-L340) | The node has four parent slots and up to 64 criteria. Reuse suitable operations without imposing that layout on all Echo definitions. A claim flag cannot prove external delivery. |
-| [Recipe semantics](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/craft/recipe.blood#L143-L226) and [schematic model](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/schematic/lib.blood#L1-L12) | Tags, reusable inputs, chance outputs and schematic formats are precedents. Neither EBI integration nor interactive simulation follows automatically. |
+| [Recipe semantics](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/craft/recipe.blood#L143-L226) and [schematic model](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/game/schematic/lib.blood#L1-L12) | The [SDK consumer](tests/wayfinder/tests/schematic_tests.blood) uses Marrow’s schematic decoders. Item browsing, machine simulation and automatic placement are separate capabilities. |
 | [UI controls](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L505-L556), [GPU operations](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/services_v2.blood#L595-L615), [studio UI kit](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/kits/studio/lib.blood#L1-L10) and [simulated host examples](https://github.com/MarrowMC/marrow/blob/9fd808efbe30e696f2ccc84730a8eae8a2171616/packages/sdk/v2_tests.blood#L38-L77) | Reuse platform primitives where available. Marrow’s `kit_studio` is a visual toolkit, not the Echo editor. Test isolated rendering and actual gameplay separately from simulated-host checks. |

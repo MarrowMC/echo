@@ -1,0 +1,343 @@
+namespace echo_verify
+
+priv const STAGE_PAIR: str = "[\"bells:cue.json\",\"voyage:channel.json\"]"
+
+priv fn sample_catalog(sources: str = STAGE_PAIR, name: str = "港é") -> str {
+    "{\"format\":1,\"subjects\":[{\"id\":\"port:$name\",\"kind\":\"sea:route\",\"version\":1}],\"sources\":$sources}"
+}
+
+priv fn stage_setup() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in ["/content/bells", "/content/voyage", "/content/harbor/guide", "/assets/inspector", "/repo/tests/addons/tides"] {
+        std.sys.Fs.make_dir_all(folder)?
+    }
+    std.sys.Fs.write_atomic("/content/bells/cue.json", "[\"響\"]\r\n")?
+    std.sys.Fs.write_atomic("/content/voyage/channel.json", " {}\n")?
+    std.sys.Fs.write_atomic("/repo/tests/addons/tides/call.json", "[1]\n")?
+}
+
+priv fn stage_sample(raw: str, name: str = "baseline", pages: Option<str> = .None, content: str = "/content") -> Result<u64, str> needs { std.sys.Fs } {
+    let target = StageTarget { assets: "/assets", owner: "inspector" }
+    let sources = Map.new<str, str>()
+    for (key, path) in [("bells:cue.json", "bells/cue"), ("voyage:channel.json", "voyage/channel"),
+        ("tides:call.json", "tides/call"), ("harbor:guide/signal.json", "harbor/guide/signal")] {
+        if read_text("/content/$path.json") is .Ok(data) { sources.insert(key.clone(), move data) }
+    }
+    let indexed = echo_index.IndexedContent { catalog: raw.clone(), lessons: pages.clone(), sources: move sources }
+    stage_indexes(plan_indexes("/repo", content, target, move indexed, name)?)
+}
+
+priv fn untouched_stage() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.list("/assets")?.len() == 1 && std.sys.Fs.list("/assets/inspector")?.is_empty()
+}
+
+test "catalog and guide retain exact UTF-8 bytes through the 64 KiB boundary" {
+    provide { std.sys.MemFs } {
+        stage_setup()?
+        let raw = sample_catalog(STAGE_PAIR, std.text.repeat("é", 32000))
+        let padded = "$raw${std.text.repeat(" ", 65536 - raw.len())}"
+        let pages = " {\"sources\": []}\r\n"
+        assert padded.len() == 65536
+        assert stage_sample("$padded ", "reordered") is .Err(problem) && problem.contains("64 KiB")
+        assert stage_sample(raw, "baseline", .Some("$padded ")) is .Err(problem) && problem.contains("64 KiB")
+        let full = sample_catalog(STAGE_PAIR, std.text.repeat("x", 65536 - sample_catalog(STAGE_PAIR, "").len()))
+        assert full.len() == 65536
+        for name in ["reload", "settings"] {
+            assert stage_sample(full, name) is .Err(problem) && problem.contains("64 KiB")
+        }
+        assert untouched_stage()?
+        assert stage_sample(padded, "baseline", .Some(pages.clone())) is .Ok(2)
+        assert std.sys.Fs.read_text("/assets/inspector/catalog.json")? == padded
+        assert std.sys.Fs.read_text("/assets/inspector/lessons.json")? == pages
+        assert std.sys.Fs.read_text("/assets/bells/cue.json")? == "[\"響\"]\r\n"
+        assert std.sys.Fs.read_text("/assets/voyage/channel.json")? == " {}\n"
+    }
+}
+
+test "reload keeps the original but produces compact ordered UTF-8 variants" {
+    provide { std.sys.MemFs } {
+        stage_setup()?
+        let raw = "${sample_catalog()}\n"
+        assert stage_sample(raw, "reload") is .Ok(3)
+        assert std.sys.Fs.list("/assets/inspector")?.len() == 6
+        assert std.sys.Fs.read_text("/assets/inspector/catalog.json")? == raw
+        assert std.sys.Fs.read_text("/assets/inspector/invalid.json")? == "["
+        assert std.sys.Fs.read_text("/assets/inspector/incomplete.json")? == sample_catalog("[\"bells:cue.json\"]")
+        assert std.sys.Fs.read_text("/assets/inspector/quiet.json")? == sample_catalog("[\"voyage:channel.json\"]")
+        assert std.sys.Fs.read_text("/assets/inspector/tides.json")? == sample_catalog("[\"bells:cue.json\",\"voyage:channel.json\",\"tides:call.json\"]")
+        assert std.sys.Fs.read_text("/assets/inspector/broken.json")? == sample_catalog("[\"bells:cue.json\",\"voyage:channel.json\",\"inspector:invalid.json\"]")
+        assert std.sys.Fs.read_text("/assets/tides/call.json")? == "[1]\n"
+    }
+}
+
+test "all catalog, lesson and add-on inputs are preflighted before the first copy" {
+    provide { std.sys.MemFs } {
+        stage_setup()?
+        std.sys.Fs.write_atomic("/content/harbor/guide/signal.json", "[]")?
+        for name in ["bells:cue.json", "inspector:catalog.json", "harbor:absent.json", "harbor:guide", "harbor", ":lesson.json", "harbor:./guide/signal.json", "harbor:../bells/cue.json", "harbor:guide//signal.json", "harbor:guide\\signal.json", "harbor/guide:signal.json", "harbor:guide:signal.json", "harbor:/guide/signal.json", "harbor:guide/signal.json/"] {
+            let quoted = std.json.encode(name)
+            assert stage_sample(sample_catalog("[\"bells:cue.json\",\"voyage:channel.json\",$quoted]")) is .Err(_)
+            assert stage_sample(sample_catalog(), "baseline", .Some(sample_catalog("[$quoted]"))) is .Err(_)
+            assert untouched_stage()?
+        }
+        std.sys.Fs.make_dir_all("/content/tides")?
+        std.sys.Fs.write_atomic("/content/tides/call.json", "authored")?
+        for name in ["reload", "settings"] {
+            assert stage_sample(sample_catalog("[\"bells:cue.json\",\"tides:call.json\"]"), name) is .Err(problem) && problem.contains("staged assets")
+        }
+        std.sys.Fs.remove("/repo/tests/addons/tides/call.json")?
+        assert stage_sample(sample_catalog(), "reload") is .Err(_)
+        assert untouched_stage()?
+        assert stage_sample(sample_catalog(), "baseline", .Some(sample_catalog("[\"harbor:guide/signal.json\"]"))) is .Ok(3)
+        assert std.sys.Fs.read_text("/assets/harbor/guide/signal.json")? == "[]"
+    }
+}
+
+test "existing indexes, variants and content are not replaced" {
+    provide { std.sys.MemFs } {
+        stage_setup()?
+        for (name, file) in [("baseline", "inspector/catalog.json"), ("reload", "inspector/quiet.json"), ("settings", "inspector/tides.json"), ("baseline", "voyage/channel.json")] {
+            let path = "/assets/$file"
+            if file == "voyage/channel.json" { std.sys.Fs.make_dir_all("/assets/voyage")? }
+            std.sys.Fs.write_atomic(path, "keep")?
+            assert stage_sample(sample_catalog(), name) is .Err(_)
+            assert std.sys.Fs.read_text(path)? == "keep"
+            assert !std.sys.Fs.exists("/assets/bells")?
+            std.sys.Fs.remove(path)?
+            assert std.sys.Fs.list("/assets/inspector")?.is_empty()
+        }
+    }
+}
+
+test "links and overlapping input/output trees are rejected before publication" {
+    provide { std.sys.MemFs } {
+        stage_setup()?
+        std.sys.Fs.make_dir_all("/external")?
+        std.sys.Fs.write_atomic("/external/extra.json", "[]")?
+        std.sys.Fs.symlink("/external/extra.json", "/content/harbor/linked.json")?
+        std.sys.Fs.symlink("/external", "/content/harbor/pages")?
+        std.sys.Fs.symlink("/content", "/alias")?
+        for source in ["harbor:linked.json", "harbor:pages/extra.json"] {
+            let pages = sample_catalog("[\"$source\"]")
+            assert stage_sample(sample_catalog(), "baseline", .Some(pages)) is .Err(problem) && problem.contains("link")
+        }
+        assert stage_sample(sample_catalog(), "baseline", .None, "/alias") is .Err(_)
+        assert untouched_stage()?
+        std.sys.Fs.symlink("/external", "/assets/voyage")?
+        assert stage_sample(sample_catalog()) is .Err(_)
+        assert !std.sys.Fs.exists("/assets/bells")? && !std.sys.Fs.exists("/external/channel.json")?
+        std.sys.Fs.make_dir_all("/content/out/inspector")?
+        let target = StageTarget { assets: "/content/out", owner: "inspector" }
+        let indexed = echo_index.IndexedContent { catalog: sample_catalog(), lessons: .None, sources: Map.new<str, str>() }
+        assert plan_indexes("/repo", "/content", target, move indexed) is .Err(reason) && reason.contains("outside")
+        assert std.sys.Fs.list("/content/out/inspector")?.is_empty()
+    }
+}
+
+test "a selected file cannot pull its neighbors in through either index" {
+    provide { std.sys.MemFs } {
+        stage_setup()?
+        let file = "/content/bells/cue.json"
+        std.sys.Fs.write_atomic("/content/bells/draft.json", "{")?
+        let draft = sample_catalog("[\"bells:draft.json\"]")
+        let bell = sample_catalog("[\"bells:cue.json\"]")
+        assert stage_sample(draft, "baseline", .None, file) is .Err(problem) && problem.contains("selected file")
+        assert stage_sample(sample_catalog(), "baseline", .None, file) is .Err(_)
+        assert stage_sample(bell, "baseline", .Some(draft), file) is .Err(_)
+        assert untouched_stage()?
+        assert stage_sample(bell, "baseline", .Some(sample_catalog("[]")), file) is .Ok(1)
+        assert std.sys.Fs.list("/assets/bells")?.len() == 1
+    }
+}
+
+// Read the checked-in cards and consumer assets, but keep every write inside MemFs.
+priv fn stage_fixture(path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let data = provide { std.sys.SystemFs } { std.sys.Fs.read_text(path)? }
+    let .Ok(parent) = try std.path.parent(path) else { return }
+    std.sys.Fs.make_dir_all("/repo/$parent")?
+    std.sys.Fs.write_atomic("/repo/$path", data)?
+}
+
+priv fn stage_guide_fixture() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for path in ["packages/echo/package.blood", "examples/fieldguide/package.blood", "examples/fieldguide/marrow.blood",
+        "examples/fieldguide/assets/fieldguide/lang/en_us.json", "examples/fieldguide/assets/fieldguide/lang/es_es.json",
+        "examples/starter/woodshop/logs.json"] { stage_fixture(path)? }
+    for path in hook_paths("fieldguide") { stage_fixture("examples/fieldguide/$path")? }
+    stage_fixture("examples/fieldguide/assets/fieldguide/book.json")?
+}
+
+priv fn stage_samples() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    stage_fixture("examples/subjects.json")?
+    for file in ["access/pulse", "bells/cue", "coast/hint", "harbor/lesson", "music/departure", "voyage/channel", "harbor/guide/signal", "voyage/guide/channel"] {
+        stage_fixture("examples/content/$file.json")?
+    }
+}
+
+priv fn stage_file_count(folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let count = 0u64
+    for child in std.sys.Fs.list(folder)? {
+        if child.kind is .Dir { count += stage_file_count(std.path.join(folder, child.name))? }
+        else { count += 1 }
+    }
+    count
+}
+
+test "native indexer builds the pack matrix from staged fixtures and only deliberate card edits" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        stage_samples()?
+        stage_fixture("examples/inspector/assets/inspector/queries.json")?
+        for file in ["tides/call", "pilots/marks", "ferries/marks"] { stage_fixture("tests/addons/$file.json")? }
+        let .Ok(inspector) = case_binding("baseline") else { assert false; return }
+        let .Ok(finder) = case_binding("wayfinder") else { assert false; return }
+        assert stage_content("/repo", "/out/unknown", "/out/unknown/mods/inspector", inspector, "setting") is .Err(_)
+        assert stage_content("/repo", "/out/unknown", "/out/unknown/mods/inspector", finder, "baseline") is .Err(_)
+        assert stage_content("/repo", "/out/unknown", "/out/unknown/mods/wayfinder", inspector, "baseline") is .Err(_)
+        assert !std.sys.Fs.exists("/out/unknown")?
+        for (name, count) in [("baseline", 8u64), ("reordered", 8u64), ("missing", 7u64), ("restored", 8u64), ("extended", 9u64), ("mismatch", 8u64), ("reload", 14u64), ("settings", 10u64)] {
+            let work = "/out/$name"
+            let client = "$work/mods/inspector"
+            let assets = "$client/assets"
+            assert copy_sources("/repo/examples/inspector/assets", assets) is .Ok(_)
+            let .Ok(binding) = case_binding(name) else { assert false; return }
+            assert stage_content("/repo", work, client, binding, name) is .Ok(_)
+            assert stage_file_count(assets)? == count
+            let raw = std.sys.Fs.read_text("$work/index.json")?
+            let staged = std.sys.Fs.read_text("$assets/inspector/catalog.json")?
+            if name == "reordered" {
+                assert staged.contains("[\"voyage:channel.json\",\"music:departure.json\",\"harbor:lesson.json\",\"coast:hint.json\",\"bells:cue.json\",\"access:pulse.json\"]")
+            } else { assert staged == raw }
+            assert raw.contains("bells:cue.json") == (name != "missing")
+            assert raw.contains("tides:call.json") == (name == "extended")
+            for file in ["access/pulse", "bells/cue", "coast/hint", "harbor/lesson", "music/departure", "voyage/channel"] {
+                let original = std.sys.Fs.read_text("/repo/examples/content/$file.json")?
+                if file == "bells/cue" && name == "missing" { assert !std.sys.Fs.exists("$assets/$file.json")?; continue }
+                let actual = std.sys.Fs.read_text("$assets/$file.json")?
+                if file == "harbor/lesson" && (name == "reordered" || name == "missing" || name == "restored") {
+                    let rows = std.json.decode<Vec<std.json.Value>>(original)?
+                    let reversed = std.json.decode<Vec<std.json.Value>>(actual)?
+                    assert rows.len() == reversed.len()
+                    for i in 0..rows.len() { assert rows[i] == reversed[rows.len() - i - 1] }
+                } else if file == "access/pulse" && name == "mismatch" {
+                    assert actual == "[{\"key\":{\"id\":\"access:pulse\",\"kind\":\"visual:alternative\",\"version\":1},\"target\":{\"id\":\"bells:ready\",\"kind\":\"sound:cue\",\"version\":2}}]"
+                } else { assert actual == original }
+            }
+        }
+        assert check_same_index("/out") is .Ok(_)
+        for name in ["reordered", "restored", "mismatch"] {
+            let path = "/out/$name/index.json"
+            let raw = std.sys.Fs.read_text(path)?
+            std.sys.Fs.write_atomic(path, "$raw\n")?
+            assert check_same_index("/out") is .Err(problem) && problem.contains("index change for $name")
+            std.sys.Fs.write_atomic(path, raw)?
+        }
+        let wayfinder = "/out/wayfinder/mods/wayfinder"
+        std.sys.Fs.make_dir_all(wayfinder)?
+        assert stage_content("/repo", "/out/wayfinder", wayfinder, finder, "wayfinder") is .Ok(_)
+        assert stage_file_count("$wayfinder/assets")? == 4
+        assert std.sys.Fs.read_text("$wayfinder/assets/wayfinder/catalog.json")? == "{\"subjects\":[],\"sources\":[\"ferries:marks.json\",\"pilots:marks.json\",\"voyage:channel.json\"],\"format\":1}"
+    }
+}
+
+test "restoration observes the gap and linked edits fail before indexing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        stage_samples()?
+        std.sys.Fs.make_dir_all("/out/mods/inspector/assets/inspector")?
+        let .Ok(binding) = case_binding("restored") else { assert false; return }
+        assert stage_content("/repo", "/out", "/out/mods/inspector", binding, "restored") is .Ok(_)
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("missing bells:ready")
+        assert std.sys.Fs.read_text("/out/index.json")?.contains("bells:cue.json")
+        for (name, card) in [("reordered", "harbor/lesson.json"), ("mismatch", "access/pulse.json")] {
+            let source = "/repo/examples/content/$card"
+            let original = std.sys.Fs.read_text(source)?
+            std.sys.Fs.rename(source, "/$name.json")?
+            std.sys.Fs.symlink("/$name.json", source)?
+            assert stage_content("/repo", "/$name", "/$name/mods/inspector", binding, name) is .Err(problem) && problem.contains(card)
+            assert !std.sys.Fs.exists("/$name/index.json")?
+            assert std.sys.Fs.read_text("/$name.json")? == original
+        }
+    }
+}
+
+test "publication uses the exact cards and lessons that passed indexing before SDK checks" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        stage_samples()?
+        stage_fixture("examples/starter/woodshop/logs.json")?
+        for (name, card) in [("card", "woodshop/logs.json"), ("book", "harbor/lesson.json")] {
+            let work = "/out/$name"
+            let client = "$work/mods/fieldguide"
+            std.sys.Fs.make_dir_all("$client/assets/fieldguide")?
+            let chosen = if name == "card" { "/repo/examples/starter/$card" } else { "/repo/examples/content/$card" }
+            let opts = Options { command: "guide", mode: .Pack }
+            if name == "card" { opts.content = .Some(chosen.clone()) }
+            let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
+            let old = std.sys.Fs.read_text(chosen)?
+            std.sys.Fs.write_atomic(chosen, "{")?
+            let page = "/repo/examples/content/harbor/guide/signal.json"
+            let lesson = std.sys.Fs.read_text(page)?
+            if name == "book" { std.sys.Fs.remove(page)? }
+            assert publish_guide(indexes).is_ok()
+            assert std.sys.Fs.read_text("$client/assets/$card")? == old
+            if name == "book" { assert std.sys.Fs.read_text("$client/assets/harbor/guide/signal.json")? == lesson }
+            assert std.sys.Fs.read_text(chosen)? == "{"
+        }
+    }
+}
+
+test "guide indexes include nested lessons and only the selected inspections and extensions" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        stage_samples()?
+        for file in ["book", "diagrams", "lang/en_us", "lang/es_es"] { stage_fixture("examples/fieldguide/assets/fieldguide/$file.json")? }
+        stage_fixture("examples/starter/woodshop/logs.json")?
+        for file in ["meter/lamps", "keeper/notes", "keeper/guide/circuit", "keeper/guide/marker"] { stage_fixture("tests/addons/$file.json")? }
+        for (name, inspect, extended, count) in [("base", false, false, 14u64), ("inspect", true, false, 16u64), ("extended", false, true, 17u64), ("both", true, true, 19u64)] {
+            let work = "/out/$name"
+            let client = "$work/mods/fieldguide"
+            let assets = "$client/assets"
+            assert copy_sources("/repo/examples/fieldguide/assets", assets) is .Ok(_)
+            let opts = Options { command: "guide", inspect: inspect, extended: extended }
+            let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
+            assert stage_file_count(assets)? == 4
+            assert publish_guide(indexes) is .Ok(total) && total == count
+            assert stage_file_count(assets)? == count
+            assert std.sys.Fs.read_text("$assets/fieldguide/catalog.json")? == std.sys.Fs.read_text("$work/index.json")?
+            assert std.sys.Fs.read_text("$assets/fieldguide/lessons.json")? == std.sys.Fs.read_text("$work/lessons.json")?
+            for page in ["harbor/guide/signal", "voyage/guide/channel"] {
+                assert std.sys.Fs.read_text("$assets/$page.json")? == std.sys.Fs.read_text("/repo/examples/content/$page.json")?
+            }
+            assert std.sys.Fs.exists("$assets/keeper/guide/circuit.json")? == extended
+            assert std.sys.Fs.exists("$assets/meter/lamps.json")? == inspect
+            assert std.sys.Fs.exists("$assets/woodshop/logs.json")? == inspect
+            assert !std.sys.Fs.exists("$assets/woodshop/guide")?
+        }
+    }
+}
+
+test "custom guide builds preserve translations without sample assets, ignore siblings and reject invalid cards" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        stage_guide_fixture()?
+        let policy = std.json.decode<Policy>(PIN_POLICY)?
+        std.sys.Fs.make_dir_all("/drafts/mill")?
+        std.sys.Fs.write_atomic("/drafts/mill/press.json", "{\"block\":\"mill:press\",\"detail\":{\"label\":\"Tip\",\"text\":\"Sneak\"}}")?
+        std.sys.Fs.write_atomic("/drafts/mill/unfinished.json", "{")?
+        for (source, card) in [("/repo/examples/starter", "woodshop/logs.json"), ("/drafts/mill/press.json", "mill/press.json")] {
+            let work = "/out/$card"
+            let .Ok(client) = stage_binding("/repo", policy, guide_binding(false, true), "$work/mods", .Translations) else { assert false; return }
+            let opts = Options { command: "guide", mode: .Pack, content: .Some(source.clone()), inspect: true }
+            let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
+            assert stage_file_count("$client/assets")? == 2
+            assert publish_guide(indexes) is .Ok(5)
+            assert stage_file_count("$client/assets")? == 5
+            assert std.sys.Fs.read_text("$work/subjects.json")? == "[]"
+            assert std.sys.Fs.read_text("$client/assets/fieldguide/lessons.json")? == "{\"format\":1,\"sources\":[]}"
+            assert std.sys.Fs.exists("$client/assets/$card")?
+            for locale in ["en_us", "es_es"] {
+                let path = "assets/fieldguide/lang/$locale.json"
+                assert std.sys.Fs.read_text("$client/$path")? == std.sys.Fs.read_text("/repo/examples/fieldguide/$path")?
+            }
+        }
+        let bad = Options { command: "guide", mode: .Pack, content: .Some("/drafts/mill/unfinished.json") }
+        std.sys.Fs.make_dir_all("/bad/mods/fieldguide")?
+        assert index_guide("/repo", "/bad", "/bad/mods/fieldguide", bad) is .Err(_)
+        assert !std.sys.Fs.exists("/bad/index.json")? && !std.sys.Fs.exists("/bad/lessons.json")?
+        assert std.sys.Fs.read_text("/drafts/mill/unfinished.json")? == "{"
+    }
+}

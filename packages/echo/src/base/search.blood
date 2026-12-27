@@ -1,0 +1,26 @@
+namespace echo
+
+priv fn matches_words(searchable: str, words: [str]) -> bool {
+    for word in words { if !searchable.contains(word) { return false } }
+    true
+}
+
+// A prefix after lowercasing can only extend the last word or add words.
+// Check the transformed text too: Unicode casing may depend on surrounding letters.
+@inline
+priv fn filter_hits(mut hits: Vec<u64>, size: u64, previous: str, query: str, matches: (u64, [str]) -> bool) from { matches } {
+    let lower = std.text.lower(query)
+    let words = std.text.split_whitespace(lower)
+    let narrow = hits.len() < size && !previous.is_empty() && query.len() > previous.len()
+        && query.starts_with(previous) && lower.starts_with(std.text.lower(previous))
+    // Compact in order: kept never overtakes the index being read.
+    let count = if narrow { hits.len() } else { hits.clear(); size }
+    let kept = 0u64
+    for i in 0..count {
+        let index = if narrow { hits[i] } else { i }
+        if !matches(index, words.view_of()) { continue }
+        if narrow { hits[kept] = index } else { hits.push(index) }
+        kept += 1
+    }
+    if narrow { hits.truncate(kept) }
+}

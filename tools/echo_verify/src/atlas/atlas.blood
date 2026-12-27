@@ -1,0 +1,273 @@
+namespace echo_verify
+
+// Authored ownership and use cases are separate from compiler evidence. A
+// reference in a manual, or a JSON file loaded at runtime, is not a code edge.
+@derive(std.Json)
+priv struct Area { title: str, layer: str, role: str, files: Vec<str> }
+
+@derive(std.Json)
+priv struct MapLink { source: str, target: str, reason: str }
+
+@derive(std.Json)
+priv struct Stop { title: str, detail: str, file: str }
+
+@derive(std.Json)
+priv struct Route { title: str, steps: Vec<Stop> }
+
+@derive(std.Json)
+priv struct AtlasSpec { modules: Vec<Area>, links: Vec<MapLink>, routes: Vec<Route> }
+
+@derive(std.Json)
+priv struct Atlas { design: AtlasSpec, graph: SourceGraph, compiler: str, marrow: str, head: str }
+
+priv const LAYERS: [str; 9] = ["Base", "Core", "Features", "Assembly", "Clients", "Tools", "Proof", "Content", "Project"]
+
+priv fn owners(spec: AtlasSpec, paths: Vec<str>) -> Result<Map<str, u64>, str> {
+    let bands = Map.new<str, u64>()
+    let titles = Set.new<str>()
+    for area in spec.modules {
+        let band = for i in 0..LAYERS.len() {
+            if area.layer == LAYERS[i] { break i }
+        } else { return .Err("Unknown layer: ${area.layer}") }
+        if area.files.is_empty() || area.role.is_empty() || !titles.insert(area.title.clone()) {
+            return .Err("Empty or duplicate area: ${area.title}")
+        }
+        for path in area.files {
+            if bands.contains(path) { return .Err("Multiple owners for $path") }
+            bands.insert(path.clone(), band)
+        }
+    }
+    let present = Set.new<str>()
+    for path in paths {
+        if !bands.contains(path) { return .Err("Add $path to docs/architecture.json") }
+        present.insert(path.clone())
+    }
+    for path in bands.keys_view() {
+        if !present.contains(path) { return .Err("Remove stale atlas path: $path") }
+    }
+    for link in spec.links {
+        for path in [link.source.clone(), link.target.clone()] {
+            if !bands.contains(path) { return .Err("Unknown linked file: $path") }
+        }
+    }
+    for route in spec.routes {
+        for step in route.steps {
+            if !step.file.is_empty() && !bands.contains(step.file) { return .Err("Unknown route file: ${step.file}") }
+        }
+    }
+    .Ok(move bands)
+}
+
+// The checkout, not a second list of compiler filters, defines the package
+// boundaries. Test-only consumers under tests/ need no redundant tests/tests/.
+priv fn package_roots(spec: AtlasSpec) -> Result<Vec<str>, str> {
+    let roots = Vec.new<str>()
+    let mods = Set.new<str>()
+    for area in spec.modules {
+        for file in area.files {
+            if (try file.strip_suffix("/package.blood")) is .Ok(root) { roots.push(move root) }
+            if (try file.strip_suffix("/marrow.blood")) is .Ok(root) { mods.insert(move root) }
+        }
+    }
+    for area in spec.modules {
+        for file in area.files {
+            if !file.ends_with(".blood") || file == "workspace.blood" { continue }
+            let root = for dir in roots {
+                if file.starts_with("$dir/") { break dir }
+            } else { return .Err("No package owns $file") }
+            let rel = file[root.len() + 1..]
+            if rel == "package.blood" || rel == "marrow.blood" { continue }
+            let proof_only = root.starts_with("tests/") && !mods.contains(root)
+            if rel.ends_with("_tests.blood") {
+                let placed = if proof_only { rel.contains("/") && !rel.starts_with("src/") } else { rel.starts_with("tests/") }
+                if area.layer != "Proof" || !placed {
+                    return .Err("Use the package tests directory and Proof area for $file")
+                }
+                continue
+            }
+            if proof_only || !rel.starts_with("src/") { return .Err("Keep source in src/ or name the test *_tests.blood: $file") }
+            if root == ECHO_PACKAGE && !rel.starts_with("src/${std.text.lower(area.layer)}/") {
+                return .Err("$file does not belong to the ${area.layer} layer")
+            }
+        }
+    }
+    .Ok(move roots)
+}
+
+// The checkout compiles only its listed members. An atlas entry alone cannot
+// prove a test package still participates in the workspace test command.
+priv fn workspace_packages(spec: AtlasSpec, text: str) -> Result<Vec<str>, str> {
+    let field = binding_field(text, "members")?
+    let .Ok(members) = try std.json.decode<Vec<str>>(field.value) else { return .Err("Invalid workspace members") }
+    let expected = Vec.new<str>()
+    for link in spec.links {
+        if link.source == "workspace.blood" && (try link.target.strip_suffix("/package.blood")) is .Ok(dir) {
+            expected.push(move dir)
+        }
+    }
+    members.sort()
+    expected.sort()
+    if members != expected || members.is_empty() {
+        return .Err("workspace.blood members differ from the atlas: expected $expected, found $members")
+    }
+    .Ok(move members)
+}
+
+// A -> B and B -> a different file in A is a folder cycle even when the
+// underlying file graph is acyclic. Retain an actual caller for each hop.
+priv fn check_folders(uses: Vec<UseSite>) -> Result<(), str> {
+    let folders = Map.new<str, u64>()
+    let edges = Vec.new<UseSite>()
+    let seen = Set.new<(u64, u64)>()
+    for edge in uses {
+        let .Some(a) = std.path.parent_view_in(.Posix, edge.source) else { return .Err(edge.source.clone()) }
+        let .Some(b) = std.path.parent_view_in(.Posix, edge.target) else { return .Err(edge.target.clone()) }
+        if a == b { continue }
+        if !folders.contains(a) { folders.insert(a.to_owned(), 0) }
+        if !folders.contains(b) { folders.insert(b.to_owned(), 0) }
+        let .Ok(i) = try folders.index_of_str(a) else { return .Err(edge.source.clone()) }
+        let .Ok(j) = try folders.index_of_str(b) else { return .Err(edge.target.clone()) }
+        if !seen.insert((i, j)) { continue }
+        edges.push(UseSite { source: a.to_owned(), target: b.to_owned(), caller: edge.source.clone(), symbol: edge.symbol.clone(), line: edge.line })
+    }
+    check_dependencies(folders, edges)
+}
+
+// Start with leaves and discard one dependency for each resolved usage. The
+// leftover files, if any, each have an edge to another unresolved file.
+priv fn check_dependencies(bands: Map<str, u64>, uses: Vec<UseSite>) -> Result<(), str> {
+    let counts = Vec.filled<u64>(bands.len(), 0)
+    let users = Vec.filled<Vec<u64>>(bands.len(), [])
+    for edge in uses {
+        if edge.source == edge.target { continue }
+        let .Ok(a) = try bands.index_of_str(edge.source) else { return .Err("Unmapped caller: ${edge.source}") }
+        let .Ok(b) = try bands.index_of_str(edge.target) else { return .Err("Unmapped dependency: ${edge.target}") }
+        if bands.values_view()[a] < bands.values_view()[b] {
+            return .Err("Upward dependency: ${edge.source}:${edge.line} uses ${edge.symbol} in ${edge.target}")
+        }
+        counts[a] += 1
+        users[b].push(a)
+    }
+    let leaves = Vec.new<u64>()
+    for i in 0..counts.len() { if counts[i] == 0 { leaves.push(i) } }
+    let cursor = 0u64
+    while cursor < leaves.len() {
+        for parent in users[leaves[cursor]] {
+            counts[parent] -= 1
+            if counts[parent] == 0 { leaves.push(parent) }
+        }
+        cursor += 1
+    }
+    if cursor != counts.len() { return .Err(cycle_trace(bands, counts, uses)) }
+    .Ok(())
+}
+
+// An unresolved consumer can lead into a cycle without belonging to it. Keep
+// only the closed part of the path, with the definition to inspect at each hop.
+priv fn cycle_trace(bands: Map<str, u64>, counts: Vec<u64>, uses: Vec<UseSite>) -> str {
+    let next = Map.new<str, u64>()
+    for i in 0..uses.len() {
+        let edge = uses[i]
+        if edge.source == edge.target { continue }
+        let .Ok(dest) = try bands.index_of_str(edge.target) else { continue }
+        if counts[dest] != 0 { next.insert(edge.source.clone(), i) }
+    }
+    let seen = Map.new<str, u64>()
+    let hops = Vec.new<str>()
+    let key = next.keys_view()[0].clone()
+    while next.lookup(key) is .Some(i) {
+        if seen.lookup(key) is .Some(at) {
+            return "Dependency cycle: ${std.text.join(hops.view_of()[at..].to_vec(), " -> ")} -> $key"
+        }
+        seen.insert(key.clone(), hops.len())
+        hops.push("$key:${uses[i].line} (${uses[i].caller})")
+        key = uses[i].target.clone()
+    }
+    "Unresolved dependency cycle"
+}
+
+priv fn connect_files(mut adjacent: Vec<Vec<u64>>, bands: Map<str, u64>, source: str, target: str) -> Result<(), str> {
+    let .Ok(a) = try bands.index_of_str(source) else { return .Err("Unknown file: $source") }
+    let .Ok(b) = try bands.index_of_str(target) else { return .Err("Unknown file: $target") }
+    adjacent[a].push(b)
+    adjacent[b].push(a)
+    .Ok(())
+}
+
+// An asset may have no code references. The combined graph must still be
+// navigable from any file, independently of dependency direction.
+priv fn check_connected(bands: Map<str, u64>, uses: [UseSite], links: Vec<MapLink>) -> Result<(), str> {
+    if bands.is_empty() { return .Err("Empty atlas") }
+    let adjacent = Vec.filled<Vec<u64>>(bands.len(), [])
+    for edge in uses { connect_files(mut adjacent, bands, edge.source, edge.target)? }
+    for link in links { connect_files(mut adjacent, bands, link.source, link.target)? }
+    let seen = Vec.filled<bool>(bands.len(), false)
+    let work: Vec<u64> = [0]
+    seen[0] = true
+    while (try work.pop()) is .Ok(i) {
+        for n in adjacent[i] {
+            if seen[n] { continue }
+            seen[n] = true
+            work.push(n)
+        }
+    }
+    for i in 0..seen.len() {
+        if !seen[i] { return .Err("No path to ${bands.keys_view()[i]}; check the source or add a documented connection") }
+    }
+    .Ok(())
+}
+
+priv fn embed_atlas(template: str, json: str) -> Result<str, str> {
+    let halves = template.split("__ECHO_GRAPH__")
+    if halves.len() != 2 { return .Err("Expected one atlas data slot") }
+    // Even a JSON script element is terminated by a literal closing script tag.
+    .Ok("${halves[0]}${json.replace("<", "\\u003c")}${halves[1]}")
+}
+
+priv fn read_design(root: str) -> Result<AtlasSpec, str> needs { std.sys.Fs } {
+    let text = read_text(std.path.join(root, "docs/architecture.json"))?
+    let .Ok(design) = try std.json.decode<AtlasSpec>(text) else { return .Err("Invalid docs/architecture.json") }
+    .Ok(move design)
+}
+
+// Include new work before commit, but never build products or deleted paths.
+priv fn project_files(root: str) -> Result<Vec<str>, str> needs { std.sys.Fs, std.sys.Process } {
+    let raw = query(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z"], root)?
+    let files = Vec.new<str>()
+    for path in raw.split_views("\0") {
+        if path.is_empty() { continue }
+        let file = path.to_owned()
+        match kind(std.path.join(root, file))? {
+            .File => files.push(move file),
+            .Missing => (),
+            _ => return .Err("Expected regular repository file: $path"),
+        }
+    }
+    .Ok(move files)
+}
+
+priv fn publish_atlas(v: Verifier, work: str) -> Result<str, str> needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let design = read_design(v.root)?
+    let files = project_files(v.root)?
+    let bands = owners(design, files)?
+    let _ = package_roots(design)?
+    let workspace = read_text(std.path.join(v.root, "workspace.blood"))?
+    let graph = source_graph(v, workspace_packages(design, workspace)?)?
+    for path in files {
+        if !path.ends_with(".blood") || path == "workspace.blood" || path.ends_with("/package.blood") || path.ends_with("/marrow.blood") { continue }
+        if !graph.symbols.contains(path) { return .Err("Blood did not map $path") }
+    }
+    check_dependencies(bands, graph.uses)?
+    check_folders(graph.uses)?
+    check_connected(bands, graph.uses, design.links)?
+    let summary = "${files.len()} files, ${graph.symbols.len()} source files, ${graph.uses.len()} cross-file references, no file or folder cycles."
+    let head = query(["git", "rev-parse", "--short", "HEAD"], v.root)?
+    let json = std.json.encode(Atlas { design: move design, graph: move graph, head: move head,
+        compiler: v.rt.pins.release.blood.clone(), marrow: v.rt.pins.release.marrow.clone() })
+    let template = read_text(std.path.join(v.root, "tools/echo_verify/src/atlas/atlas.html"))?
+    let html = embed_atlas(template, json)?
+    write_new(std.path.join(work, "graph.json"), json)?
+    let page = std.path.join(work, "index.html")
+    write_new(page, html)?
+    .Ok("$summary Open $page")
+}
