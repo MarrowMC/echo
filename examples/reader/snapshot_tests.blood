@@ -26,7 +26,8 @@ test "published reads preserve sort order, invalid paths and existing ownership"
     assert snapshot.discover_view(cycle) is .Err(.Cycle("z:cycle"))
     assert snapshot.discover_view(item("missing:root")) is .Err(.Missing("missing:root"))
     let reader = snapshot.read()
-    assert reader.diagnostics().len() == 2
+    let problems = reader.diagnostics()
+    assert problems.len() == 2 && problems[0].owner == bad && problems[1].owner == cycle
     let .Err(.Ambiguous { candidates, .. }) = reader.select_view(root, a.kind, 1, .None) else { assert false; return }
     assert std.text.join(candidates, ",") == "a:note,b:note"
 

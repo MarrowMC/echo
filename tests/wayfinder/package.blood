@@ -4,6 +4,7 @@ Package {
     unloaded: ["tests/wayfinder/marrow.blood"]
     deps: [
         Dep { name: "echo", caps: [] },
-        Dep { name: "marrow", caps: [] }
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "schematic", caps: [] }
     ]
 }

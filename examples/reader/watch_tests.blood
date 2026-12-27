@@ -13,7 +13,9 @@ test "changing the predicate cannot inherit evidence from the previous definitio
     assert watch.configure(strong, 3) is .Unchanged
     let .Some(second) = watch.observe("bay", 4, .Some(12u32)) else { assert false; return }
     assert second.elapsed == 2
-    assert watch.configure(mild, 0) is .InvalidDuration
+    // Adopting any part of this would fail the next sample.
+    let unreachable = echo.Threshold { comparison: .Above, value: 12u32 }
+    assert watch.configure(unreachable, 0) is .InvalidDuration
     let .Some(last) = watch.observe("bay", 5, .Some(12u32)) else { assert false; return }
     assert last.met() && last.required == 3
     assert watch.configure(strong, 2) is .Reset

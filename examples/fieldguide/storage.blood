@@ -27,6 +27,31 @@ priv enum ReadFailure {
     Invalid { reason: str }
 }
 
+// A client does not get Marrow's server-side WorldLoad hook. Retry unavailable
+// reads with backoff, but never poll an invalid document or replace it with defaults.
+@derive(Copy)
+priv enum HudRetry {
+    Now
+    OnRequest
+    After { started_ns: u64, delay_ns: u64 }
+}
+
+priv fn hud_due(retry: HudRetry, now: u64) -> bool {
+    match retry {
+        .Now => true,
+        .OnRequest => false,
+        .After { started_ns, delay_ns } => now.wrapping_sub(started_ns) >= delay_ns,
+    }
+}
+
+priv fn hud_retry(previous: HudRetry, reason: ReadFailure, now: u64) -> HudRetry {
+    if !(reason is .Unavailable) { return .OnRequest }
+    let delay_ns = if previous is .After { delay_ns: last, started_ns: _ } {
+        std.num.min(last * 2, 1000000000u64)
+    } else { 1000000u64 }
+    .After { started_ns: now, delay_ns }
+}
+
 priv fn read_message(move failure: ReadFailure) -> str {
     match move failure {
         .Unavailable => "World save unavailable. Try again.",
@@ -109,4 +134,19 @@ priv fn forget_plan(write: (u64, str) -> bool, mut j: Journal, anchor: echo.Ref)
     if j.scope != current_scope() { return .Err("World or profile changed") }
     let key = j.key
     j.book.remove(anchor, { bytes => write(key, bytes) }).map_err(message)
+}
+
+priv struct SessionSave {
+    scope: SaveScope
+    bytes: str
+}
+
+priv fn open_session(saved: Option<SessionSave>) -> Result<Journal, str> needs { marrow.Core } {
+    if saved is .Some(data) {
+        if data.scope != current_scope() {
+            return .Err("World or profile changed. Reopen the guide.")
+        }
+        return open_journal(true, { _ => .Ok(.Some(data.bytes.clone())) })
+    }
+    open_journal(true, { _ => .Ok(.None) })
 }

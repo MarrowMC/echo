@@ -1,27 +1,5 @@
 namespace fieldguide
 
-priv fn reading_fixture(linked: bool = false) -> Desk fails { std.Malformed } {
-    let reference = echo.Ref { id: "demo:map", kind: "demo:text", version: 1 }
-    let other = echo.Ref { id: "demo:signal", kind: "demo:text", version: 1 }
-    let draft = echo.Catalog.new()
-    assert draft.add(reference, .None).is_ok()
-    assert draft.add(other, .None).is_ok()
-    let chapters = Vec.new<echo.Lesson>()
-    for key in [reference.clone(), other.clone()] {
-        let edition = echo.Edition {
-            locale: "en_us", title: key.id.clone(), summary: "An article", keywords: [], captions: Map.new<str, str>()
-        }
-        chapters.push(echo.Lesson { anchor: key.clone(), editions: [move edition], frames: [] })
-    }
-    if linked { chapters[0].links.push(other.clone()) }
-    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
-        fail std.Malformed { at: 0 }
-    }
-    let art = Art { tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>() }
-    let book = Book { locales: ["en_us"], shortcuts: [Shortcut { target: move other, label: "Open" }] }
-    Desk { book: move book, art: move art, reader: move reader, language: 0 }
-}
-
 test "a related article opens and returns without replacing the filtered library" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
@@ -69,8 +47,381 @@ test "text and Enter in the same frame open the filtered result, not the old sel
     assert app.desk.reader.back() && app.desk.reader.query() == "signal"
 }
 
-priv fn cursor_grabbed(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
-    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| { st.cursor_grabbed })
+test "a changed search cannot be replaced by a click on an old result or preview" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    for click in ["result.0", "open"] {
+        let app = App { desk: reading_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            assert session_frame(mut app)
+            marrow.sim_advance_frame(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.input_values.insert("search", "signal")
+            })
+            marrow.sim_click(sim, click)
+            assert session_frame(mut app)
+            assert app.desk.reader.query() == "signal" && app.desk.reader.count() == 1
+            assert app.desk.reader.current().is_none()
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, click)
+            assert session_frame(mut app)
+            assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+        }
+    }
+}
+
+test "an arrow key selects, and only a later click opens the new preview" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    for (key, selected, click, id) in [
+        (marrow.KEY_DOWN, 1u64, "open", "demo:signal"), (marrow.KEY_UP, 0, "open", "demo:map"),
+        (marrow.KEY_DOWN, 1, "result.1", "demo:signal")
+    ] {
+        let app = App { desk: reading_fixture()? }
+        assert app.desk.reader.highlight(1 - selected)
+        provide { marrow.SimHost(sim) } {
+            marrow.sim_advance_frame(sim)
+            assert world_frame(mut app)
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, key)
+            marrow.sim_click(sim, click)
+            handle_keys(mut app)
+            assert world_frame(mut app)
+            assert app.desk.reader.current().is_none() && app.desk.reader.selected() == selected
+            click_app(sim, mut app, click)
+            assert app.desk.reader.current() is .Some(page) && page.anchor.id == id
+        }
+    }
+}
+
+test "text typed as an arrow key moves the selection outlives a stale click" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    for click in ["", "open", "result.0", "shortcut.0", "clear", "settings", "close"] {
+        for enter in [false, true] {
+            let app = App { desk: reading_fixture()? }
+            provide { marrow.SimHost(sim) } {
+                marrow.sim_advance_frame(sim)
+                assert world_frame(mut app)
+                marrow.sim_advance_frame(sim)
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                    st.input_values.insert("search", "map")
+                    if enter { let _ = st.submitted_inputs.insert("search") }
+                })
+                marrow.sim_tap_key(sim, marrow.KEY_DOWN)
+                marrow.sim_click(sim, click)
+                handle_keys(mut app)
+                assert world_frame(mut app)
+                assert app.view is .Reading && app.desk.reader.query() == "map"
+                let opened = if app.desk.reader.current() is .Some(page) { page.anchor.id.clone() } else { "" }
+                assert opened == (if enter { "demo:map" } else { "" })
+            }
+        }
+    }
+}
+
+test "an arrow key cannot restore queued text after Delete replaced the results" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    for replaced in [false, true] {
+        let app = App { desk: reading_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            marrow.sim_advance_frame(sim)
+            if replaced { app.desk.reader.search("map") }
+            assert world_frame(mut app)
+            if replaced {
+                assert app.desk.reader.count() == 1
+                marrow.sim_advance_frame(sim)
+                marrow.sim_tap_key(sim, marrow.KEY_DELETE)
+                handle_keys(mut app)
+            }
+            marrow.sim_advance_frame(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.input_values.insert("search", "signal")
+            })
+            marrow.sim_tap_key(sim, marrow.KEY_DOWN)
+            handle_keys(mut app)
+            assert app.desk.reader.selected() == 1
+            assert world_frame(mut app)
+            let expected = if replaced { "" } else { "signal" }
+            assert app.desk.reader.query() == expected
+        }
+    }
+}
+
+// Marrow drops focus on an outside click before it reads queued keys. The field
+// then reports no text and no submission, but a tick still sees Enter.
+// SimHost leaves field ids unqualified, so focus requested by Tab is lost on the
+// first draw, just as when that draw also carries an outside click.
+test "Enter lost when Search blurs cannot open the old selection" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    // Clicks drawn before and after Enter. "" lands outside Search; no clicks before means Tab.
+    let cases: Vec<(Vec<str>, Vec<str>)> = [
+        (["search"], []), (["search"], [""]), (["search"], ["", ""]), (["search"], ["", "search"]),
+        (["search", "", "search"], []), (["search", "", "search"], [""]), ([], [])
+    ]
+    for (before, after) in cases {
+        let app = App { desk: reading_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            for click in before {
+                if click.is_empty() { marrow.Ui.set_focus(0) }
+                click_app(sim, mut app, click)
+            }
+            for key in [if before.is_empty() { marrow.KEY_TAB } else { marrow.KEY_UP }, marrow.KEY_DOWN] {
+                marrow.sim_advance_frame(sim)
+                marrow.sim_tap_key(sim, key)
+                handle_keys(mut app)
+            }
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+            marrow.Ui.set_focus(0)
+            for click in after {
+                marrow.sim_click(sim, click)
+                assert world_frame(mut app)
+            }
+            handle_keys(mut app)
+            assert world_frame(mut app)
+            assert app.desk.reader.current().is_none()
+            assert app.desk.reader.query().is_empty() && app.desk.reader.selected() == 1
+            // Only the lost Enter is ignored.
+            tap_app(sim, mut app, marrow.KEY_ENTER)
+            assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+        }
+    }
+}
+
+test "Enter works on the first tick back from a screen that replaced a focused Search" {
+    let desk = reading_fixture()?
+    assert desk.reader.highlight(1)
+    for (exit, key, back) in [
+        ("settings", 0u32, "settings.cancel"), ("", marrow.KEY_F8, "settings.cancel"),
+        ("projects", 0, "return"), ("", marrow.KEY_F6, "return"), ("hud_layout", 0, "hud_cancel")
+    ] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        provide { marrow.SimHost(sim) } {
+            with_client(true, |mut client: Client| { client.screen = .Guide(App { desk: desk.clone() }) })
+            draw_world()
+            for (click, tap) in [("search", 0u32), (exit.clone(), key), ("", 0), (back.clone(), 0), ("", 0), ("", marrow.KEY_ENTER)] {
+                if click == back { assert shown(sim, back) && !shown(sim, "search") }
+                marrow.sim_advance_frame(sim)
+                if tap != 0 {
+                    marrow.sim_tap_key(sim, tap)
+                    on_client_tick()
+                }
+                marrow.sim_click(sim, click)
+                draw_world()
+            }
+            marrow.sim_advance_frame(sim)
+            draw_world()
+            assert glyph(sim, "heading") == "demo:signal"
+            on_shutdown()
+        }
+    }
+}
+
+// Marrow also drops focus from a field that a frame did not draw. SimHost does
+// not, so set_focus(0) stands in for it here.
+test "Enter works on the first tick after a focused Search was not drawn" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    install_translations(sim)
+    provide { marrow.SimHost(sim) } {
+        for page in [false, true] {
+            let desk = reading_fixture()?
+            let .Ok(reader) = load_reader(desk.book, 0) else { assert false; return }
+            desk.reader = move reader
+            if page { assert desk.reader.enter(0) && desk.reader.open_related() is .Choices }
+            let app = App { desk: move desk }
+            assert world_frame(mut app)
+            click_app(sim, mut app, "search")
+            if page {
+                tap_app(sim, mut app, marrow.KEY_BACKSPACE)
+                assert app.desk.reader.current().is_some()
+            } else {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 210 })
+                click_app(sim, mut app, "")
+                assert !shown(sim, "search")
+                bind_world(sim, "pier")
+            }
+            marrow.Ui.set_focus(0)
+            if page { tap_app(sim, mut app, marrow.KEY_BACKSPACE) } else { click_app(sim, mut app, "") }
+            assert shown(sim, "search") && app.desk.reader.current().is_none()
+            tap_app(sim, mut app, marrow.KEY_ENTER)
+            assert app.desk.reader.current() is .Some(opened) && opened.anchor.id == "demo:map"
+        }
+    }
+}
+
+test "Enter opens the result an earlier tick selected, not the one under a stale click" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        for key in [marrow.KEY_DOWN, marrow.KEY_ENTER] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, key)
+            handle_keys(mut app)
+        }
+        marrow.sim_click(sim, "result.0")
+        assert world_frame(mut app)
+        assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:signal"
+    }
+}
+
+test "library keys select, open, return and clear the filter" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        tap_app(sim, mut app, marrow.KEY_TAB)
+        assert marrow.sim_ui_focused_id(sim) == std.hash.xxh64("mod:fieldguide/search", 0)
+        click_app(sim, mut app, "search")
+        for (key, selected) in [
+            (marrow.KEY_UP, 0u64), (marrow.KEY_DOWN, 1), (marrow.KEY_DOWN, 1), (marrow.KEY_UP, 0), (marrow.KEY_DOWN, 1)
+        ] {
+            tap_app(sim, mut app, key)
+            assert app.desk.reader.selected() == selected
+        }
+        // Search has focus only for the first Enter.
+        for _ in 0..2 {
+            tap_app(sim, mut app, marrow.KEY_ENTER)
+            assert app.desk.reader.current() is .Some(opened) && opened.anchor.id == "demo:signal"
+            tap_app(sim, mut app, marrow.KEY_BACKSPACE)
+            assert app.desk.reader.current().is_none() && app.desk.reader.selected() == 1
+        }
+        app.desk.reader.search("map")
+        tap_app(sim, mut app, marrow.KEY_DELETE)
+        assert app.desk.reader.query().is_empty() && app.desk.reader.count() == 2
+        // This book fills only the first shortcut slot.
+        tap_app(sim, mut app, marrow.KEY_PAGE_DOWN)
+        assert app.desk.reader.current().is_none()
+        tap_app(sim, mut app, marrow.KEY_PAGE_UP)
+        assert app.desk.reader.current() is .Some(linked) && linked.anchor.id == "demo:signal"
+    }
+}
+
+priv fn install_translations(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let targets = Vec.new<echo.Ref>()
+    let lessons = Vec.new<echo.Lesson>()
+    for (id, title) in [("demo:map", "Mapa"), ("demo:signal", "Faro"), ("demo:tower", "Torre")] {
+        let key = echo.Ref { id: id.clone(), kind: "demo:text", version: 1 }
+        if !lessons.is_empty() { lessons[0].links.push(key.clone()) }
+        let lesson = article(key)
+        lesson.editions.push(echo.Edition {
+            locale: "es_es", title: title.clone(), summary: "Una nota", keywords: [], captions: Map.new<str, str>()
+        })
+        lessons.push(move lesson)
+        targets.push(move key)
+    }
+    let sources: Vec<str> = ["demo:guide/0.json", "demo:guide/1.json", "demo:guide/2.json"]
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), std.bytes.of_str(echo.index_json(targets, [])))
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/lessons.json", 0), std.bytes.of_str(echo.lesson_index_json(sources)))
+        for i in 0..lessons.len() {
+            st.assets.insert(std.hash.xxh64("assets/demo/guide/$i.json", 0), std.bytes.of_str(std.json.encode(lessons[i])))
+        }
+    })
+}
+
+test "F7 translates the search beneath related pages, and only a later click opens its result" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    install_translations(sim)
+    let desk = reading_fixture()?
+    desk.book.locales.push("es_es")
+    provide { marrow.SimHost(sim) } {
+        let .Ok(reader) = load_reader(desk.book, 0) else { assert false; return }
+        desk.reader = move reader
+        desk.reader.search("map")
+        assert desk.reader.enter(0) && desk.reader.open_related() is .Choices
+        let app = App { desk: move desk }
+        assert world_frame(mut app)
+        assert glyph(sim, "result.0.title") == "demo:signal" && glyph(sim, "result.1.title") == "demo:tower"
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F7)
+        marrow.sim_click(sim, "result.0")
+        handle_keys(mut app)
+        assert world_frame(mut app)
+        assert app.desk.language == 1 && app.desk.message.is_empty()
+        assert app.desk.reader.query() == "map" && app.desk.reader.count() == 1
+        assert app.desk.reader.current().is_none() && !app.desk.reader.can_back()
+        assert glyph(sim, "result.0.title") == "Mapa"
+        click_app(sim, mut app, "result.0")
+        assert app.desk.reader.current() is .Some(page) && page.anchor.id == "demo:map" && page.title == "Mapa"
+    }
+}
+
+priv fn lesson_fixture() -> Desk fails { std.Malformed } {
+    let desk = reading_fixture()?
+    let key = desk.book.shortcuts[0].target.clone()
+    let catalog = echo.Catalog.new()
+    assert catalog.add(key, .None).is_ok()
+    let captions = Map.new<str, str>()
+    captions.insert("first", "Start")
+    captions.insert("last", "End")
+    let edition = echo.Edition { locale: "en_us", title: "Light", summary: "Turn on", keywords: [], captions: move captions }
+    let lesson = echo.Lesson { anchor: move key, editions: [move edition], frames: [
+        echo.Frame { id: "first", visual: "lamp:off", duration_ms: 50 },
+        echo.Frame { id: "last", visual: "lamp:on", duration_ms: 50 }
+    ] }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [move lesson], "en_us") else {
+        fail std.Malformed { at: 0 }
+    }
+    assert reader.enter(0)
+    desk.reader = move reader
+    move desk
+}
+
+test "lesson keys and buttons drive the same playback" {
+    for clicked in [false, true] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        let app = App { desk: lesson_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            for (key, control, position, playing) in [
+                (marrow.KEY_RIGHT, "next", 1u64, false),
+                (marrow.KEY_LEFT, "previous", 0, false),
+                (marrow.KEY_SPACE, "play", 0, true),
+                (marrow.KEY_SPACE, "play", 0, false),
+                (marrow.KEY_RIGHT, "next", 1, false),
+                (marrow.KEY_R, "replay", 0, true)
+            ] {
+                if clicked { click_app(sim, mut app, control) } else { tap_app(sim, mut app, key) }
+                assert app.desk.reader.position() == position && app.desk.reader.playing() == playing
+            }
+            if clicked { click_app(sim, mut app, "back") } else { tap_app(sim, mut app, marrow.KEY_BACKSPACE) }
+            assert app.desk.reader.current().is_none() && !app.desk.reader.playing()
+        }
+    }
+}
+
+test "playback includes the first interval of a virtual clock starting at zero" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = lesson_fixture()?
+    assert desk.reader.play()
+    provide { marrow.SimHost(sim) } {
+        for time in [0u64, 49999999, 50000000, 100000000] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.time_ns = time })
+            advance_reader(mut desk)
+            assert desk.reader.position() == (if time < 50000000 { 0 } else { 1 })
+            assert desk.reader.playing() == (time < 100000000)
+        }
+    }
 }
 
 test "a replacement screen is not ours even if a later shortcut encounters our old id" {
@@ -164,21 +515,21 @@ test "a title or summary never reaches the button row when a viewport is narrow"
     assert bounded
 }
 
-test "the guide never steals releases from buttons held by the game" {
-    let sim = marrow.sim_new()
-    defer marrow.sim_close(move sim)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.raw_actions = 1u32 << marrow.ACTION_FORWARD })
-    provide { marrow.SimHost(sim) } {
-        tap_binding(sim, "open_guide")
-        assert marrow.Core.state_handle_get() == 0
-        on_input()
-        assert !marrow.sim_event_cancelled(sim)
-    }
-    marrow.sim_advance_frame(sim)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.raw_actions = 1u32 << marrow.ACTION_ATTACK; st.mouse_buttons = 1 })
-    provide { marrow.SimHost(sim) } {
-        tap_binding(sim, "open_guide")
-        assert marrow.Core.state_handle_get() == 0
+test "the guide waits until the player releases held gameplay actions" {
+    for action in [marrow.ACTION_FORWARD, marrow.ACTION_ATTACK] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        for held in [true, false] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.raw_actions = if held { 1u32 << action } else { 0u32 }
+            })
+            marrow.sim_advance_frame(sim)
+            provide { marrow.SimHost(sim) } {
+                tap_binding(sim, "open_guide")
+                assert marrow.Ui.gui_screen_open() == !held
+                assert (marrow.Core.state_handle_get() == 0) == held
+            }
+        }
     }
 }
 

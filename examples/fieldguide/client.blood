@@ -1,35 +1,5 @@
 namespace fieldguide
 
-// A client does not get Marrow's server-side WorldLoad hook. Retry unavailable
-// reads with backoff, but never poll an invalid document or replace it with defaults.
-@derive(Copy)
-priv enum HudRetry {
-    Now
-    OnRequest
-    After { started_ns: u64, delay_ns: u64 }
-}
-
-priv fn hud_due(retry: HudRetry, now: u64) -> bool {
-    match retry {
-        .Now => true,
-        .OnRequest => false,
-        .After { started_ns, delay_ns } => now.wrapping_sub(started_ns) >= delay_ns,
-    }
-}
-
-priv fn hud_retry(previous: HudRetry, reason: ReadFailure, now: u64) -> HudRetry {
-    if !(reason is .Unavailable) { return .OnRequest }
-    let delay_ns = if previous is .After { delay_ns: last, started_ns: _ } {
-        std.num.min(last * 2, 1000000000u64)
-    } else { 1000000u64 }
-    .After { started_ns: now, delay_ns }
-}
-
-priv struct HudBinding {
-    scope: SaveScope
-    data: Result<Dashboard, HudRetry>
-}
-
 priv fn hud_key(scope: SaveScope) -> u64 {
     std.hash.xxh64("fieldguide:hud/${scope.profile}", 0)
 }
@@ -120,15 +90,7 @@ priv fn draw_dashboard(
     inspection: bool, inspect: (mut Dashboard, bool) -> ()
 ) from { read, write, inspect } needs { marrow.Core, marrow.Ui } {
     let scope = current_scope()
-    if client.screen is .OpenLayout(requested) && requested != scope {
-        close_all(mut client)
-    }
-    if client.hud is .Some(old) && old.scope != scope {
-        client.hud = .None
-        if client.screen is .Layout(_) {
-            close_all(mut client)
-        }
-    }
+    retire_dashboard(mut client, scope)
     if persistent && scope.world.is_empty() {
         if client.screen is .OpenLayout(_) { client.screen = .Invalid("Open a local world to edit the HUD.") }
         return
@@ -147,18 +109,6 @@ priv fn draw_dashboard(
     if keep || !board.profile.is_empty() || client.screen is .Layout(_) {
         client.hud = .Some(HudBinding { scope: move scope, data: .Ok(move board) })
     }
-}
-
-priv fn hidden(client: Client) -> bool needs { marrow.Core, marrow.Ui } {
-    if modal(client) {
-        if !owns_screen(client) { return true }
-    } else if marrow.Ui.gui_screen_open() { return true }
-    hud_hidden()
-}
-
-priv fn hud_hidden() -> bool needs { marrow.Core } {
-    let flag = marrow.Core.cfg_get_str("hud.hidden", "false")
-    flag == "true" || flag == "1"
 }
 
 priv fn error_closed(error: str) -> bool needs { marrow.Ui } {
@@ -208,7 +158,11 @@ priv fn draw_client(
     inspection: bool, inspect: (mut Dashboard, bool) -> ()
 ) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
     with_client(persistent || inspection, |mut client: Client| {
-        if hidden(client) { close_all(mut client); return }
+        if hidden(client) {
+            if client.hud.is_some() { retire_dashboard(mut client, current_scope()) }
+            close_all(mut client)
+            return
+        }
         // Restore on the next draw so the same Escape cannot close both layers.
         if client.screen is .Closed && client.return_to.is_some() {
             if std.mem.replace(mut client.return_to, .None) is .Some(app) { client.screen = .Guide(move app) }

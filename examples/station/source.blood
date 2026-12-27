@@ -42,6 +42,15 @@ priv fn read_mirror(site: Position) -> Mirror needs { marrow.WorldRead } {
     }
 }
 
+priv struct Report {
+    position: str
+    event: str
+    raw: str
+    sample: str
+    clock: str
+    outcome: str
+}
+
 @derive(Copy)
 priv enum Limitation { OverrideOnly }
 
@@ -63,15 +72,4 @@ priv fn open_probe() -> Option<Probe> needs { marrow.Assets } {
     // vanilla measurement. Never treat a diagnostic byte as live evidence.
     let _ = meter.record(site, .Unsupported(.OverrideOnly))
     .Some(Probe { site, meter: move meter })
-}
-
-priv fn server_step(mut probe: Probe) needs { marrow.Core, marrow.WorldRead } {
-    let frame = marrow.Core.tick()
-    if probe.last_frame is .Some(last) && (frame <= last || frame - last != 1) {
-        probe.diverged = true
-    }
-    probe.last_frame = .Some(frame)
-    let .Some(request) = probe.pending.take() else { return }
-    let mirror = read_mirror(probe.site)
-    probe.report = .Some(describe(probe, request, mirror))
 }

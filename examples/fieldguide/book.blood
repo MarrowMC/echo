@@ -14,34 +14,76 @@ priv struct Book {
 
 priv fn can_switch_language(book: Book) -> bool { book.locales.len() > 1 }
 
+// A tick requests focus and the next draw applies it.
+@derive(Copy)
+priv enum SearchFocus { Idle, Requested, Focused }
+
+// A tick queues Enter for the next draw. Ignored lasts through the next tick,
+// which may still see the Enter that Search lost with its focus.
+@derive(Copy)
+priv enum EnterKey { Idle, Queued, Ignored }
+
+@derive(Copy)
+priv enum Survey {
+    Idle
+    Requested { first: u64, count: u64 }
+    Sample { result: echo.BlockCheck }
+}
+
+// Layer zero is the assembly. Other layers index occupied heights, not the
+// (potentially enormous) range between the bottom and top blocks.
+priv struct PlanView {
+    turns: u64 = 0
+    layer: u64 = 0
+    start: u64 = 0
+    legend: u64 = 0
+    survey: Survey = .Idle
+}
+
+// A library preview and an open lesson may use the same key. A click belongs
+// to the previous draw only if the model, frame and available width still agree.
+priv struct ShownBuild { id: str, frame: Option<u64>, width: f32 }
+
+priv fn bind_drawing(mut shown: Option<ShownBuild>, mut view: PlanView, key: echo.Ref, frame: Option<u64>, w: f32) -> bool {
+    if shown is .Some(last) && last.id == key.id && last.frame == frame {
+        if last.width == w { return true }
+        view.survey = .Idle
+    } else { view = PlanView {} }
+    shown = .Some(ShownBuild { id: key.id.clone(), frame, width: w })
+    false
+}
+
 priv struct Desk {
     book: Book
     art: Art
     reader: echo.Reader
     paragraph: Paragraph = Paragraph {}
+    plan: PlanView = PlanView {}
+    shown_build: Option<ShownBuild> = .None
     language: u64
     style: ReadingStyle = default_style()
-    last_ms: u64 = 0
-    submit: bool = false
-    focus_search: bool = false
+    last_ms: Option<u64> = .None
+    search: SearchFocus = .Idle
+    enter: EnterKey = .Idle
     message: str = ""
-    inspected: Option<Shortcut> = .None
+    inspected: Option<Inspected> = .None
 }
 
-priv fn read_asset(name: str, mut data: Vec<u8>) -> Option<str> needs { marrow.Assets } {
-    let n = marrow.Assets.read_asset(echo.marrow_asset_hash(name)?, mut data.view_of_mut())
-    if n <= 0 || n.to_u64() > data.len() { return .None }
-    (try std.text.from_utf8_slice(data.view_of()[0..n.to_u64()])).ok()
+// Call this whenever the library stops being drawn. Focus given up here is not
+// a blur, so the first Enter after the library returns still counts.
+priv fn leave_search(mut desk: Desk) needs { marrow.Ui } {
+    marrow.Ui.set_focus(0)
+    desk.search = .Idle
+    desk.enter = .Idle
 }
 
-priv fn optional_document<T: std.Json>(path: str, mut data: Vec<u8>) -> Result<Option<T>, str> needs { marrow.Assets } {
-    let .Some(text) = read_asset(path, mut data) else {
-        let .Some(key) = echo.marrow_asset_hash(path) else { return .Err("Invalid guide asset: $path") }
-        if marrow.Assets.asset_exists(key) { return .Err("Unreadable guide asset: $path") }
-        return .Ok(.None)
-    }
-    let .Ok(value) = try std.json.decode<T>(text) else { return .Err("Invalid guide asset: $path") }
-    .Ok(.Some(move value))
+// A check is opt-in and anchored at the exact last displayed hit. Merely
+// opening a different chapter cannot aim a model at an unrelated block.
+priv fn inspection_site(desk: Desk, model: echo.Blueprint) -> Option<InspectionSite> {
+    let .Some(link) = desk.inspected else { return .None }
+    let .Some(subject) = model.subject_at(echo.BlockPos {}) else { return .None }
+    if subject != link.target { return .None }
+    link.site
 }
 
 priv fn read_pages(book: Book, language: u64, mut data: Vec<u8>) -> Result<echo.Reader, str> needs { marrow.Assets } {
@@ -96,17 +138,21 @@ priv enum Action {
     Previous
     Toggle
     Replay
+    Inspect { plan: PlanView }
 }
 
 priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
     if action is .Idle { return }
     desk.message = ""
+    if !(action is .Inspect(_) || action is .Toggle || action is .Focus || action is .Submit) {
+        desk.plan = PlanView {}
+    }
     match move action {
         .Idle | .Close | .Settings | .Layout | .Projects => (),
         .Back => { let _ = desk.reader.back() },
         .Related => { let _ = desk.reader.open_related() },
-        .Submit => { desk.submit = true },
-        .Focus => { desk.focus_search = true },
+        .Submit => { desk.enter = .Queued },
+        .Focus => { desk.search = .Requested },
         .SearchAndOpen(text) => {
             desk.reader.search(text)
             let _ = desk.reader.enter(0)
@@ -125,6 +171,8 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
             let next = (desk.language + 1) % desk.book.locales.len()
             match load_reader(desk.book, next) {
                 .Ok(reader) => {
+                    // A related list has no query. Return to the search beneath it.
+                    while desk.reader.back() {}
                     reader.search(desk.reader.query().to_owned())
                     desk.language = next
                     desk.reader = move reader
@@ -138,5 +186,9 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
             if desk.reader.playing() { desk.reader.pause() } else { let _ = desk.reader.play() }
         },
         .Replay => { let _ = desk.reader.replay() },
+        .Inspect(plan) => {
+            desk.reader.pause()
+            desk.plan = plan
+        },
     }
 }

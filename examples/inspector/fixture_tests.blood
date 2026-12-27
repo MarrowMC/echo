@@ -1,0 +1,36 @@
+namespace inspector
+
+priv fn marker(id: str) -> echo.Ref {
+    echo.Ref { id: id.clone(), kind: "test:marker", version: 1 }
+}
+
+priv fn put_asset(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, path: str, content: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/$path", 0), std.bytes.of_str(content))
+    })
+}
+
+priv fn load_catalog(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, name: str) {
+    put_asset(sim, "inspector/$name.json", echo.index_json([], []))
+    put_asset(sim, "inspector/queries.json", "[]")
+}
+
+priv fn configure(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, value: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(key.clone(), value.clone())
+    })
+}
+
+priv fn check_active(name: str, height: u64, warning_expected: bool) needs { marrow.Core } {
+    let handle = marrow.Core.state_handle_get()
+    assert handle != 0
+    let .Claimed { value } = std.hot.try_box_claim<Inspector>(handle) else { assert false; return }
+    match value {
+        .Active { session, warning } => {
+            assert session.state().name == name && session.state().row_height == height
+            assert warning.is_some() == warning_expected
+        },
+        .Unavailable(_) => assert false,
+    }
+    let _ = std.hot.try_box_put<Inspector>(handle, move value)
+}

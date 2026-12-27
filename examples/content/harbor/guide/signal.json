@@ -13,6 +13,7 @@
     {
       "id": "power",
       "visual": "harbor:power",
+      "blueprint": {"id":"harbor:direct","kind":"build:recipe","version":1},
       "duration_ms": 3500
     },
     {
@@ -33,7 +34,7 @@
         "pier"
       ],
       "captions": {
-        "place": "Place the lamp on a solid block. Leave one side clear for the power source.",
+        "place": "Build a 3 × 3 stone brick base. Add a 2 × 2 step and place the lamp on its corner.",
         "power": "Place a redstone block beside the lamp. The lamp lights up immediately.",
         "release": "Remove the power source. After four game ticks the lamp turns off."
       }
@@ -49,7 +50,7 @@
         "muelle"
       ],
       "captions": {
-        "place": "Coloca la lámpara sobre un bloque sólido. Deja un lado libre.",
+        "place": "Haz una base de 3 × 3 de ladrillos de piedra. Añade un nivel de 2 × 2 y pon la lámpara en la esquina.",
         "power": "Pon un bloque de redstone junto a la lámpara. Se enciende de inmediato.",
         "release": "Retira la fuente. La lámpara se apaga después de cuatro ticks."
       }

@@ -1,0 +1,140 @@
+namespace fieldguide
+
+priv fn bind_world(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, world: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 640
+        st.viewport_h = 360
+        st.config.insert("world_dir", world.clone())
+    })
+}
+
+priv fn bind_profile(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, profile: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert("fieldguide.profile", profile.clone())
+    })
+}
+
+priv fn configure(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, value: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(key.clone(), value.clone())
+    })
+}
+
+priv fn install_card(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let target = echo.Ref { id: "demo:timber", kind: "minecraft:block", version: 1 }
+    let index = echo.index_json([target], ["trees:logs.json"])
+    let manifest = echo.lesson_index_json([])
+    let note = """
+    {"block":"demo:timber", "page":{"title":"Build","text":"Place a beam."}}
+    """
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), std.bytes.of_str(index))
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/lessons.json", 0), std.bytes.of_str(manifest))
+        st.assets.insert(std.hash.xxh64("assets/trees/logs.json", 0), std.bytes.of_str(note))
+    })
+}
+
+priv fn article(key: echo.Ref) -> echo.Lesson {
+    let edition = echo.Edition {
+        locale: "en_us", title: key.id.clone(), summary: "An article", keywords: [], captions: Map.new<str, str>()
+    }
+    echo.Lesson { anchor: key.clone(), editions: [move edition], frames: [] }
+}
+
+priv fn reading_fixture(linked: bool = false) -> Desk fails { std.Malformed } {
+    let reference = echo.Ref { id: "demo:map", kind: "demo:text", version: 1 }
+    let other = echo.Ref { id: "demo:signal", kind: "demo:text", version: 1 }
+    let draft = echo.Catalog.new()
+    assert draft.add(reference, .None).is_ok()
+    assert draft.add(other, .None).is_ok()
+    let chapters: Vec<echo.Lesson> = [article(reference), article(other)]
+    if linked { chapters[0].links.push(other.clone()) }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move chapters, "en_us") else {
+        fail std.Malformed { at: 0 }
+    }
+    let art = Art { tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>() }
+    let book = Book { locales: ["en_us"], shortcuts: [Shortcut { target: move other, label: "Open" }] }
+    Desk { book: move book, art: move art, reader: move reader, language: 0 }
+}
+
+priv fn test_dashboard(persistent: bool) -> Dashboard fails { std.Malformed } {
+    let .Ok(board) = dashboard("test", persistent, .None) else { fail std.Malformed { at: 0 } }
+    move board
+}
+
+// A blank tile whose last row carries the pixels under test.
+priv fn one_tile_art(last_row: str, height: u64 = 16) -> Art {
+    let rows = Vec.filled<str>(height, "................")
+    rows[height - 1] = last_row.clone()
+    let tiles = Map.new<str, Tile>()
+    tiles.insert("lamp", Tile { palette: [INK, GOLD], rows: move rows })
+    let diagrams = Map.new<str, Diagram>()
+    diagrams.insert("lamp:on", Diagram { left: "lamp", right: "lamp", link: false })
+    Art { tiles: move tiles, diagrams: move diagrams }
+}
+
+// SimHost supplies logical action edges separately from raw keyboard events.
+priv fn tap_binding(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, action: str) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        marrow.sim_tap_keybind(mut st, content.id_hash("fieldguide", action))
+    })
+    on_client_tick()
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.keybinds.just_pressed.clear() })
+}
+
+priv fn press_binding(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, action: str) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    marrow.sim_advance_frame(sim)
+    tap_binding(sim, action)
+    draw_session()
+}
+
+priv fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: u32) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    marrow.sim_advance_frame(sim)
+    marrow.sim_tap_key(sim, key)
+    on_client_tick()
+    draw_session()
+}
+
+// One client tick followed by one HUD draw, as the world build runs them.
+priv fn tap_app(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut app: App, key: u32) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui, marrow.Save } {
+    marrow.sim_advance_frame(sim)
+    marrow.sim_tap_key(sim, key)
+    handle_keys(mut app)
+    assert world_frame(mut app)
+}
+
+priv fn click_app(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut app: App, id: str) needs { marrow.Core, marrow.Assets, marrow.Ui, marrow.Save } {
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, id)
+    assert world_frame(mut app)
+}
+
+priv fn shown(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> bool {
+    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+        for node in st.tree { if node.id == id { return true } }
+        false
+    })
+}
+
+priv fn glyph(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> str {
+    std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| {
+        for run in st.glyphs { if run.id == id { return run.content.clone() } }
+        ""
+    })
+}
+
+priv fn captured(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| { st.mouse_captured })
+}
+
+priv fn cursor_grabbed(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| { st.cursor_grabbed })
+}
+
+priv fn input_ids(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<str>>(sim, |mut st: marrow.SimState| {
+        let ids = Vec.new<str>()
+        for node in st.tree { if node.role is .Input { ids.push(node.id.clone()) } }
+        move ids
+    })
+}

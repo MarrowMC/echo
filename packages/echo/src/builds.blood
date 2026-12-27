@@ -1,0 +1,63 @@
+namespace echo
+
+// Count by exact inventory identity, not registry state or a translated label.
+// Keep the first palette label and order. Never truncate an oversized checklist.
+priv fn blueprint_recipe(model: Blueprint, key: Ref) -> Result<Recipe, str> {
+    if !project_name(model.name()) { return .Err("blueprint.name must be nonblank and at most $NAME_LIMIT bytes for a recipe") }
+    let rows = Vec.new<Material>()
+    let slots = Map.new<Ref, u64>()
+    for total in model.totals() {
+        let part = model.parts()[total.part.to_u64()]
+        let .Some(item) = part.item else { return .Err("part ${total.part} needs an explicit item to offer a recipe") }
+        if !project_name(part.name) {
+            return .Err("blueprint.palette[${total.part}].name must be nonblank and at most $NAME_LIMIT bytes for a recipe")
+        }
+        let slot = if slots.lookup(item) is .Some(existing) { existing } else {
+            if rows.len() >= MATERIAL_LIMIT { return .Err("too many distinct items for a project recipe") }
+            let next = rows.len()
+            slots.insert(item.clone(), next)
+            rows.push(Material { item: .Some(item.clone()), name: part.name.clone(), quantity: 0 })
+            next
+        }
+        if total.count > 4294967295u64 - rows[slot].quantity.to_u64() { return .Err("item quantity exceeds the project limit") }
+        rows[slot].quantity += total.count.to_u32()
+    }
+    .Ok(Recipe { key: key.clone(), name: model.name().to_owned(), materials: move rows })
+}
+
+/// One declaration, one edge. A build may also supply a normal project recipe;
+/// neither its geometry nor a host-local palette index gets saved in the notebook.
+pub fn Catalog.add_blueprint(mut c: Catalog, key: Ref, target: Ref, move spec: BlueprintSpec) -> Result<(), Issue> {
+    register_blueprint(mut c, key, target, move spec, .None)
+}
+
+priv fn register_blueprint(mut c: Catalog, key: Ref, target: Ref, move spec: BlueprintSpec, origin: Option<Origin>) -> Result<(), Issue> {
+    let offer = spec.as_recipe
+    let model = Blueprint.compile(move spec).map_err { move reason =>
+        Issue.InvalidExtension { id: key.id.clone(), origin: origin.clone(), reason: move reason }
+    }?
+    if offer {
+        let recipe = blueprint_recipe(model, key).map_err { move reason =>
+            Issue.InvalidExtension { id: key.id.clone(), origin: origin.clone(), reason: move reason }
+        }?
+        register_recipe(mut c, target, move recipe)?
+    } else { c.add(key, .Some(target.clone()))? }
+    append_group(mut c.blueprints, target, BlueprintOffer { key: key.clone(), model: move model })
+    .Ok(())
+}
+
+pub fn Snapshot.blueprints(s: Snapshot, anchor: Ref) -> Result<[BlueprintOffer], Issue> from { s } {
+    s.data.require_path(anchor)?
+    if s.data.blueprints.get_view(anchor) is .Some(group) { return .Ok(group.view_of()) }
+    .Ok(s.no_builds[0..0])
+}
+
+/// Resolve an exact key within the same sorted group returned to browsers.
+@budget(max_heap_allocs: 0)
+pub fn Snapshot.blueprint(s: Snapshot, anchor: Ref, key: Ref) -> Option<view Blueprint> from { s } {
+    if !s.has_path(anchor) { return .None }
+    let rows = s.data.blueprints.get_view(anchor)?
+    let slot = std.slice.partition_point(rows.view_of(), { row => row.key.id < key.id })
+    if slot == rows.len() || rows[slot].key != key { return .None }
+    .Some(rows[slot].model)
+}

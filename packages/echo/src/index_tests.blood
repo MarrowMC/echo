@@ -6,7 +6,10 @@ test "canonical pack index ignores both discovery and subject order" {
     let first = index_json([a.clone(), b.clone()], ["two:second.json", "one:first.json"])
     let second = index_json([b.clone(), a.clone()], ["one:first.json", "two:second.json"])
     assert first == second
-    assert Catalog.load(first, { _ => .Some("[]") }).is_ok()
+    let read = Vec.new<str>()
+    let .Ok(catalog) = Catalog.load(first, { name => read.push(name.clone()); .Some("[]") }) else { assert false; return }
+    assert std.text.join(read, ",") == "one:first.json,two:second.json"
+    assert catalog.require_path(a).is_ok() && catalog.require_path(b).is_ok()
     let duplicate = index_json([], ["one:first.json", "one:first.json"])
     assert Catalog.load(duplicate, { _ => .Some("[]") }) is .Err(.Duplicate("one:first.json"))
 }

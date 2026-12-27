@@ -5,6 +5,14 @@ namespace echo
 @derive(Copy, Eq)
 pub enum Destination { Opened, Choices, NoMatch }
 
+@derive(Copy)
+priv struct Playback {
+    page: u64
+    position: u64 = 0
+    elapsed_ms: u64 = 0
+    running: bool = false
+}
+
 priv struct Results {
     // None denotes a topic chooser. Some("") is a full, unfiltered search.
     query: Option<str>
@@ -45,6 +53,11 @@ pub fn Reader.new(move snapshot: Snapshot, move lessons: Vec<Lesson>, locale: st
     for lesson in move lessons {
         let start = sibling_start(snapshot, lesson.anchor).map_err { move error => GuideError.Reference(move error) }?
         if pages.contains(lesson.anchor.id) { return .Err(.Duplicate(lesson.anchor.id.clone())) }
+        for frame in lesson.frames {
+            if frame.blueprint is .Some(key) && snapshot.blueprint(lesson.anchor, key).is_none() {
+                return .Err(invalid(lesson, "frame ${frame.id} needs blueprint ${key.id} (${key.kind}@${key.version}) on this page"))
+            }
+        }
         let page = compile_page(move lesson, locale)?
         if start is .Some(group) { linked.push(LinkedPage { group, page: pages.len() }) }
         hits.push(pages.len())
@@ -86,31 +99,6 @@ pub fn Reader.result(r: Reader, index: u64) -> Option<view Page> from { r } {
     .Some(page[r.results.hits[index]])
 }
 
-priv fn matches_words(searchable: str, words: [str]) -> bool {
-    for word in words { if !searchable.contains(word) { return false } }
-    true
-}
-
-// A prefix after lowercasing can only extend the last word or add words.
-// Check the transformed text too: Unicode casing may depend on surrounding letters.
-@inline
-priv fn filter_hits(mut hits: Vec<u64>, size: u64, previous: str, query: str, matches: (u64, [str]) -> bool) from { matches } {
-    let lower = std.text.lower(query)
-    let words = std.text.split_whitespace(lower)
-    let narrow = hits.len() < size && !previous.is_empty() && query.len() > previous.len()
-        && query.starts_with(previous) && lower.starts_with(std.text.lower(previous))
-    // Compact in order: kept never overtakes the index being read.
-    let count = if narrow { hits.len() } else { hits.clear(); size }
-    let kept = 0u64
-    for i in 0..count {
-        let index = if narrow { hits[i] } else { i }
-        if !matches(index, words.view_of()) { continue }
-        if narrow { hits[kept] = index } else { hits.push(index) }
-        kept += 1
-    }
-    if narrow { hits.truncate(kept) }
-}
-
 /// Match every word in the selected translation. Search only when the query changes.
 pub fn Reader.search(mut r: Reader, query: str) {
     let previous = if r.results.query is .Some(text) {
@@ -128,7 +116,10 @@ pub fn Reader.search(mut r: Reader, query: str) {
 
 priv fn remember(mut r: Reader, move results: Option<Results>) {
     if r.history.len() == 32 {
-        let .Ok(_) = try r.history.remove(0) else { assert false; return }
+        // Keep the way back to the library and the most recent 31 steps.
+        // A chooser may be the only owner of the original search it replaced.
+        let .Ok(removed) = try r.history.remove(1) else { assert false; return }
+        if r.history[0].results.is_none() { r.history[0].results = move removed.results }
     }
     r.pause()
     r.history.push(Location { playback: r.playback, results: move results })
@@ -316,4 +307,15 @@ pub fn Reader.current(r: Reader) -> Option<view Page> from { r } {
     let .Some(player) = r.playback else { return .None }
     let pages = r.pages.values_view()
     .Some(pages[player.page])
+}
+
+/// Borrow the visible frame. Text-only pages and result lists have none.
+pub fn Reader.frame(r: Reader) -> Option<view Frame> from { r } {
+    let .Some(p) = r.playback else { return .None }
+    r.pages.values_view()[p.page].frames.get_view(p.position)
+}
+
+/// Pause without losing the elapsed part of the current frame.
+pub fn Reader.pause(mut r: Reader) {
+    if r.playback is .Some(p) { r.playback = .Some(Playback { running: false, ..p }) }
 }

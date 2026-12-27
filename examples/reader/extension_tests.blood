@@ -85,7 +85,8 @@ test "binding selects a direct exact contract before checking the chosen payload
     let .Err(.Ambiguous { candidates, .. }) = snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .None) else { assert false; return }
     assert std.text.join(candidates, ",") == "gauges:bare,gauges:good"
     assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(good.id.clone())) is .Ok(b) && b.key() == good
-    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(bare.id.clone())) is .Err(.InvalidExtension { .. })
+    assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(bare.id.clone()))
+        is .Err(.InvalidExtension { id: "gauges:bare", reason: "missing extension payload", .. })
     assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(nested.id.clone())) is .Err(.Unavailable { .. })
     assert snapshot.bind<KilnAlarm, KilnSample, KilnDecision, KilnPanel>(target, .Some(newer.id.clone())) is .Err(.Unavailable { .. })
 }
@@ -106,9 +107,11 @@ priv fn kiln_bind(snapshot: echo.Snapshot) -> Result<echo.Binding<KilnAlarm, Kil
 }
 
 test "source ownership is checked at load but payload shape belongs to the extension" {
-    assert kiln_load(KILN_SOURCE.replace("gauges:warning", "other:warning")) is .Err(.WrongPublisher { .. })
+    assert kiln_load(KILN_SOURCE.replace("gauges:warning", "other:warning"))
+        is .Err(.WrongPublisher { asset: "gauges:alarms.json", id: "other:warning" })
     let .Ok(draft) = kiln_load(KILN_SOURCE.replace("500", "false")) else { assert false; return }
-    assert echo.Catalog.prepare(move draft, kiln_bind) is .Err(.InvalidExtension { .. })
+    assert echo.Catalog.prepare(move draft, kiln_bind)
+        is .Err(.InvalidExtension { id: "gauges:warning", reason: "invalid payload for gauges:alarm@1", .. })
 }
 
 test "a rejected kiln config preserves the binding and a late candidate cannot undo replacement" {
@@ -118,7 +121,8 @@ test "a rejected kiln config preserves the binding and a late candidate cannot u
     let old = active.revision()
     let sample = KilnSample { degrees: 450 }
     let .Ok(bad) = kiln_load(KILN_SOURCE.replace("500", "0")) else { assert false; return }
-    assert echo.Catalog.prepare(move bad, kiln_bind) is .Err(.InvalidExtension { .. })
+    assert echo.Catalog.prepare(move bad, kiln_bind)
+        is .Err(.InvalidExtension { id: "gauges:warning", reason: "expected a positive limit", .. })
     assert active.revision() == old && active.state().evaluate(sample) is .Safe
     let .Ok(slow) = kiln_load(KILN_SOURCE) else { assert false; return }
     let .Ok(late) = echo.Catalog.prepare(move slow, kiln_bind) else { assert false; return }

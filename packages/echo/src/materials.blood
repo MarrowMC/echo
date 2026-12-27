@@ -1,0 +1,48 @@
+namespace echo
+
+/// Maximum number of manual materials per pin.
+pub const MATERIAL_LIMIT: u64 = 32
+
+/// Maximum material name length in UTF-8 bytes.
+pub const NAME_LIMIT: u64 = 48
+
+/// An ingredient or a manual row. Ready is a player's mark, not an inventory claim.
+/// Authored ingredients require an exact item reference, independent of display text.
+@derive(std.Json, Eq)
+pub struct Material {
+    pub name: str
+    pub quantity: u32
+    pub ready: bool = false
+    @std.Json(omit_empty)
+    pub item: Option<Ref> = .None
+}
+
+/// An authored bill of materials attached to a public subject. A saved copy
+/// keeps both ingredient identities and their readable names across removals.
+@derive(std.Json, Eq)
+pub struct Recipe {
+    pub key: Ref
+    pub name: str
+    pub materials: Vec<Material>
+}
+
+priv fn project_name(text: str) -> bool {
+    fits_line(text, NAME_LIMIT) && !text.trim_view().is_empty()
+}
+
+priv fn valid_material(row: Material) -> bool {
+    if row.item is .Some(item) && !item.valid() { return false }
+    row.quantity > 0 && project_name(row.name)
+}
+
+priv fn valid_recipe(recipe: Recipe, saved: bool) -> bool {
+    if !recipe.key.valid() || !project_name(recipe.name) { return false }
+    if recipe.materials.is_empty() || recipe.materials.len() > MATERIAL_LIMIT { return false }
+    for i in 0..recipe.materials.len() {
+        let row = recipe.materials[i]
+        if row.item.is_none() || !valid_material(row) || (row.ready && !saved) { return false }
+        // At most 32 rows. Do not build a set of cloned item IDs per edit.
+        for j in 0..i { if recipe.materials[j].item == row.item { return false } }
+    }
+    true
+}

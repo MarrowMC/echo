@@ -4,9 +4,53 @@ priv fn point(i: u64) -> echo.Ref {
     echo.Ref { id: "walk:point_$i", kind: "walk:marker", version: 1 }
 }
 
-priv fn check_walk(snapshot: echo.Snapshot, target: echo.Ref) {
-    let .Ok(path) = snapshot.read().trace(target) else { assert false; return }
-    let .Ok(below) = snapshot.read().descendants(target) else { assert false; return }
+// These oracles scan the authored declarations. They use neither the catalog's
+// reverse index nor the published queue, so an index fault cannot hide in both.
+priv fn declared_path(edges: Vec<echo.Contribution>, target: echo.Ref) -> Vec<str> {
+    let path = Vec.new<str>()
+    let next = target.clone()
+    while path.len() < edges.len() {
+        let slot = for i in 0..edges.len() { if edges[i].key == next { break i } } else { assert false; return [] }
+        path.push(next.id.clone())
+        let .Some(parent) = edges[slot].target else { break }
+        next = parent.clone()
+    }
+    path
+}
+
+priv fn declared_children(edges: Vec<echo.Contribution>, target: echo.Ref) -> Vec<echo.Ref> {
+    let children = Vec.new<echo.Ref>()
+    for edge in edges {
+        if edge.target is .Some(parent) && parent == target { children.push(edge.key.clone()) }
+    }
+    children.sort_by { a, b => a.id.cmp(b.id) }
+    children
+}
+
+priv fn declared_descendants(edges: Vec<echo.Contribution>, target: echo.Ref) -> Vec<echo.Discovered> {
+    let found = Vec.new<echo.Discovered>()
+    for key in declared_children(edges, target) { found.push(echo.Discovered { key: key.clone(), depth: 1 }) }
+    let i = 0u64
+    while i < found.len() {
+        let depth = found[i].depth + 1
+        let children = declared_children(edges, found[i].key)
+        found[i].is_leaf = children.is_empty()
+        for key in children { found.push(echo.Discovered { key: key.clone(), depth }) }
+        i += 1
+    }
+    found
+}
+
+priv fn check_walk(snapshot: echo.Snapshot, edges: Vec<echo.Contribution>, target: echo.Ref) {
+    let path = declared_path(edges, target)
+    let below = declared_descendants(edges, target)
+    assert snapshot.read().trace(target) is .Ok(owned) && owned == path
+    let .Ok(owned) = snapshot.read().descendants(target) else { assert false; return }
+    assert owned.len() == below.len()
+    for i in 0..below.len() {
+        assert owned[i].key == below[i].key
+        assert owned[i].depth == below[i].depth && owned[i].is_leaf == below[i].is_leaf
+    }
     let i: u64 = 0
     assert snapshot.visit_path(target, { key =>
         assert i < path.len()
@@ -27,8 +71,9 @@ priv fn check_walk(snapshot: echo.Snapshot, target: echo.Ref) {
     assert j == below.len()
 }
 
-test "snapshot walks agree with owned queries from every root, subtree and leaf" (seed: u64) {
+test "every walk agrees with the authored declarations from every root, subtree and leaf" (seed: u64) {
     let draft = echo.Catalog.new()
+    let edges = Vec.new<echo.Contribution>()
     let random = seed
     for offset in 0u64..48u64 {
         let i = 47u64 - offset
@@ -46,24 +91,24 @@ test "snapshot walks agree with owned queries from every root, subtree and leaf"
             _ => if i < 24 { .None } else { .Some(point((random >> 32u32) % i)) },
         }
         assert draft.add(point(i), parent).is_ok()
+        edges.push(echo.Contribution { key: point(i), target: move parent })
     }
     let snapshot = echo.Catalog.publish(move draft)
-    for i in 0u64..46u64 { check_walk(snapshot, point(i)) }
+    for i in 0u64..46u64 { check_walk(snapshot, edges, point(i)) }
 }
 
-// This oracle uses the owned catalog walk, independent of the published
-// queue boundaries and the reader's page index.
-priv fn expected_links(catalog: echo.Catalog, target: echo.Ref, pages: Set<str>) -> Vec<str> {
-    let .Ok(path) = catalog.trace(target) else { assert false; return [] }
-    for id in path { if pages.contains(id) { return [id.clone()] } }
-    let .Ok(below) = catalog.descendants(target) else { assert false; return [] }
+priv fn expected_links(edges: Vec<echo.Contribution>, target: echo.Ref, pages: Set<str>) -> Vec<str> {
+    for id in declared_path(edges, target) { if pages.contains(id) { return [id.clone()] } }
     let ids = Vec.new<str>()
-    for item in below { if pages.contains(item.key.id) { ids.push(item.key.id.clone()) } }
+    for item in declared_descendants(edges, target) {
+        if pages.contains(item.key.id) { ids.push(item.key.id.clone()) }
+    }
     ids
 }
 
-test "guide links agree with a full catalog scan from every branch" (seed: u64) {
+test "guide links agree with a scan of the authored declarations from every branch" (seed: u64) {
     let draft = echo.Catalog.new()
+    let edges = Vec.new<echo.Contribution>()
     let pages = Set.new<str>()
     let lessons = Vec.new<echo.Lesson>()
     let random = seed
@@ -73,6 +118,7 @@ test "guide links agree with a full catalog scan from every branch" (seed: u64) 
         let parent: Option<echo.Ref> = if i < 3 { .None } else { .Some(point((random >> 32u32) % i)) }
         let key = point(i)
         assert draft.add(key, parent).is_ok()
+        edges.push(echo.Contribution { key: key.clone(), target: move parent })
         if random % 5 != 0 { continue }
         assert pages.insert(key.id.clone())
         let text = echo.Edition { locale: "en_us", title: "Port", summary: "Pier", keywords: [], captions: Map.new<str, str>() }
@@ -81,7 +127,7 @@ test "guide links agree with a full catalog scan from every branch" (seed: u64) 
     let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), move lessons, "en_us") else { assert false; return }
     for i in 0u64..64u64 {
         let key = point(i)
-        let expected = expected_links(reader.snapshot().read(), key, pages)
+        let expected = expected_links(edges, key, pages)
         assert reader.can_follow(key) == !expected.is_empty()
         let result = reader.follow(key)
         if expected.is_empty() {
@@ -121,7 +167,16 @@ test "stopping a snapshot walk succeeds without visiting the rest of the path or
     assert below.len() == 1 && below[0] == point(1)
 }
 
-test "invalid chains fail at the exact broken edge before either visitor can stop" {
+priv fn broken_edge(issue: echo.Issue) -> str {
+    match issue {
+        .Missing(id) => "missing $id",
+        .Cycle(id) => "cycle $id",
+        .Incompatible { id, expected, actual } => "$id wanted ${expected.version}, found ${actual.version}",
+        other => other.describe(),
+    }
+}
+
+test "invalid chains fail at the exact broken edge in every read, before either visitor can stop" {
     let draft = echo.Catalog.new()
     assert draft.add(point(0), .None).is_ok()
     assert draft.add(point(1), .Some(point(99))).is_ok()
@@ -133,12 +188,18 @@ test "invalid chains fail at the exact broken edge before either visitor can sto
         assert draft.add(point(i + 8), .Some(point(i + 4))).is_ok()
     }
     let snapshot = echo.Catalog.publish(move draft)
-    for i in 5u64..9u64 {
+    let broken: Vec<(u64, str)> = [
+        (5, "missing walk:point_99"),
+        (6, "walk:point_0 wanted 2, found 1"),
+        (7, "cycle walk:point_3"),
+        (8, "cycle walk:point_4"),
+    ]
+    for (i, expected) in broken {
         let target = point(i)
-        let .Err(expected) = snapshot.read().trace(target) else { assert false; return }
+        let .Err(trace) = snapshot.read().trace(target) else { assert false; return }
+        let .Err(links) = snapshot.discover_view(target) else { assert false; return }
         let .Err(path) = snapshot.visit_path(target, { _ => assert false; .Stop }) else { assert false; return }
         let .Err(below) = snapshot.visit_descendants(target, { _, _, _ => assert false; .Stop }) else { assert false; return }
-        assert path.describe() == expected.describe()
-        assert below.describe() == expected.describe()
+        for issue in [trace, links, path, below] { assert broken_edge(issue) == expected }
     }
 }

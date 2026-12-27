@@ -54,7 +54,8 @@ test "a rejected card cannot leak a root, a page or a line into a working catalo
     let detail = echo.BlockDetail { label: "Load", property: .Some("load") }
     let bad = echo.BlockDetail { text: .Some("conflicting"), ..detail.clone() }
     let target = echo.Ref { id: "works:press", kind: "minecraft:block", version: 1 }
-    assert catalog.add_block_card("mill:guide", echo.BlockCard { detail: .Some(bad), ..note.clone() }).is_err()
+    assert catalog.add_block_card("mill:guide", echo.BlockCard { detail: .Some(bad), ..note.clone() }) is .Err(issue)
+        && issue.describe() == "mill:guide: Select text or property"
     assert catalog.require_path(target) is .Err(.Missing(_))
     let taken = echo.Ref { id: "mill:guide#detail", kind: "other:role", version: 1 }
     assert catalog.add(taken, .None).is_ok()
@@ -148,6 +149,9 @@ test "card errors pinpoint a missing field, a duplicate mapping and a second ide
     assert card_failure(incomplete).contains("page.text")
     assert card_failure(duplicate).contains("detail.values.x")
     assert card_failure(spoofed).contains("Unknown field id")
+    // JSON may spell a field with escapes. Its nested fields still need checking.
+    let escaped = "{\"block\":\"minecraft:oak_log\",\"p\\u0061ge\":{\"title\":\"Beam\",\"text\":\"Stand it up\",\"txet\":\"\"}}"
+    assert card_failure(escaped).contains("Unknown field page.txet")
 }
 
 test "nested page links validate the author path and share the direct article budget" {
@@ -227,9 +231,33 @@ priv fn check_bad_article(page: echo.Article, field: str) {
     assert error.contains("grove:logs.json") && error.contains(field)
 }
 
+test "inspection lines reject Unicode breaks in direct and JSON cards before publication" {
+    for bad in ["A\u{0085}B", "A\u{009b}B", "A\u{2028}B", "A\u{2029}B"] {
+        let values = Map.new<str, str>()
+        values.insert("x", bad.clone())
+        let rules = [
+            echo.BlockDetail { label: bad.clone(), text: .Some("Café") },
+            echo.BlockDetail { label: "Café", text: .Some(bad.clone()) },
+            echo.BlockDetail { label: "Café", property: .Some("axis"), values: .Some(move values) },
+        ]
+        let reasons = ["Invalid inspection label", "Invalid static text", "Invalid property label"]
+        for i in 0..rules.len() {
+            let card = echo.BlockCard { block: "grove:beam", detail: .Some(rules[i].clone()) }
+            let catalog = echo.Catalog.new()
+            assert catalog.add_block_card("grove:logs", card) is .Err(issue) && issue.describe() == "grove:logs: ${reasons[i]}"
+            assert card_failure(std.json.encode(card)) == "grove:logs.json: ${reasons[i]}"
+        }
+    }
+    let valid = echo.BlockDetail { label: "Café", text: .Some("Crème brûlée") }
+    let card = echo.BlockCard { block: "grove:beam", detail: .Some(move valid) }
+    assert card_failure(std.json.encode(card)) == "accepted"
+}
+
 test "article controls name the field for direct calls and JSON without losing paragraph breaks" {
     let page = echo.Article { title: "Café", locale: "fr_fr", text: "Fermer.\r\nOuvrir.\nFin." }
     check_bad_article(echo.Article { title: "Two\nlines", ..page.clone() }, "page.title")
+    check_bad_article(echo.Article { title: "Two\u{2028}lines", ..page.clone() }, "page.title")
+    check_bad_article(echo.Article { text: "Two\u{2029}lines", ..page.clone() }, "page.text")
     check_bad_article(echo.Article { text: "Escape\x1b", ..page.clone() }, "page.text")
     check_bad_article(echo.Article { text: "Bare\rreturn", ..page.clone() }, "page.text")
     check_bad_article(echo.Article { text: "Trailing\r", ..page.clone() }, "page.text")

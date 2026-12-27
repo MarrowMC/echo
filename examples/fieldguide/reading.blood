@@ -1,30 +1,32 @@
 namespace fieldguide
 
-priv fn read_frame(mut app: App) -> bool needs { marrow.Core, marrow.Ui, marrow.Assets } {
+priv fn read_frame(mut app: App, accepts: Accepts) -> bool needs { marrow.Core, marrow.Ui, marrow.Assets } {
     advance_reader(mut app.desk)
-    let action = render(mut app.desk)
-    app.desk.submit = false
+    let action = render(mut app.desk, accepts is .Reader)
+    if app.desk.enter is .Queued { app.desk.enter = .Idle }
+    if !(accepts is .Reader || accepts is .ReaderTextOnly) { action = .Idle }
     match move action {
         .Close => return false,
         .Settings => open_settings(mut app),
-        .Layout => { app.view = .Layout },
-        .Projects => { app.view = .Opening },
+        .Layout => { leave_search(mut app.desk); app.view = .Layout },
+        .Projects => { leave_search(mut app.desk); app.view = .Opening(current_scope()) },
         other => {
             let was_open = app.desk.reader.current().is_some()
             apply(mut app.desk, move other)
-            if !was_open && app.desk.reader.current().is_some() { marrow.Ui.set_focus(0) }
+            if !was_open && app.desk.reader.current().is_some() { leave_search(mut app.desk) }
         },
     }
+    if app.view is .Reading { app.accepts = .Reader }
     true
 }
 
 priv fn advance_reader(mut desk: Desk) needs { marrow.Core, marrow.Ui } {
     let now = marrow.Core.wall_time_ns() / 1000000u64
-    if desk.last_ms > 0 && now >= desk.last_ms { desk.reader.advance(now - desk.last_ms) }
-    desk.last_ms = now
-    if desk.focus_search {
+    if desk.last_ms is .Some(last) && now >= last { desk.reader.advance(now - last) }
+    desk.last_ms = .Some(now)
+    if desk.search is .Requested {
         marrow.Ui.set_focus(std.hash.xxh64("mod:fieldguide/search", 0))
-        desk.focus_search = false
+        desk.search = .Focused
     }
 }
 
@@ -38,10 +40,10 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
     } else {
         if marrow.Input.key_just_pressed(marrow.KEY_TAB) { return .Focus }
         if can_switch_language(desk.book) && marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
-        if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
+        if !(desk.enter is .Ignored) && marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
         if marrow.Input.key_just_pressed(marrow.KEY_DELETE) { return .Search("") }
-        if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(266) { return .Follow(desk.book.shortcuts[0].target.clone()) }
-        if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(267) { return .Follow(desk.book.shortcuts[1].target.clone()) }
+        if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(marrow.KEY_PAGE_UP) { return .Follow(desk.book.shortcuts[0].target.clone()) }
+        if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(marrow.KEY_PAGE_DOWN) { return .Follow(desk.book.shortcuts[1].target.clone()) }
         let selected = desk.reader.selected()
         if marrow.Input.key_just_pressed(marrow.KEY_DOWN) && selected + 1 < desk.reader.count() {
             return .Highlight(selected + 1)
@@ -53,8 +55,33 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
     .Idle
 }
 
-priv fn guide_keys(mut desk: Desk) needs { marrow.Input, marrow.Assets, marrow.Ui } {
-    let action = keyboard(desk)
-    if action is .Follow(_) { marrow.Ui.set_focus(0) }
-    apply(mut desk, move action)
+priv fn guide_keys(mut app: App) needs { marrow.Input, marrow.Assets, marrow.Ui } {
+    let action = keyboard(app.desk)
+    if app.desk.enter is .Ignored { app.desk.enter = .Idle }
+    if action is .Back || action is .Follow(_) { leave_search(mut app.desk) }
+    // These put other controls under a click that is already queued.
+    if action is .Back || action is .Language || action is .Follow(_) || action is .Search(_) { app.accepts = .Neither }
+    if action is .Highlight(_) && app.accepts is .Reader { app.accepts = .ReaderTextOnly }
+    apply(mut app.desk, move action)
+}
+
+// Only the two WorldRead entry points can consume requests. A click pauses
+// playback and samples this drawing once, not once per HUD pass.
+priv fn inspect_guide(mut app: App, draw: (mut App) -> bool) -> bool from { draw } needs { marrow.WorldRead } {
+    if app.desk.inspected is .Some(link) && link.site is .Some(site) && marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID) != site.dim {
+        app.desk.inspected = .None
+    }
+    if app.desk.inspected.is_none() { app.desk.plan.survey = .Idle }
+    if !draw(mut app) { return false }
+    if !(app.view is .Reading) { app.desk.plan.survey = .Idle; return true }
+    let plan = app.desk.plan
+    if plan.survey is .Requested { first, count } {
+        app.desk.plan.survey = .Idle
+        let .Some(model) = app.desk.reader.blueprint() else { return true }
+        let .Some(site) = inspection_site(app.desk, model) else { return true }
+        let pose = echo.BlueprintPose { origin: site.pos, turns: plan.turns.to_u8() }
+        let result = model.compare_window(pose, first, count, { pos => observe_block(site.dim, pos) })
+        app.desk.plan.survey = .Sample(move result)
+    }
+    true
 }

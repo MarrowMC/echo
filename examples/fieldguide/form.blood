@@ -9,12 +9,14 @@ priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.Ui } {
     let y = r.y + recipe_space(e)
     let x = r.x + 12.0f32
     let w = r.w - 24.0f32
-    let note = marrow.Ui.text_edit("note", e.draft.note, "Add a note...", echo.NOTE_LIMIT.to_u32(),
-        marrow.rect(x, y + 57.0f32, w, 19.0f32), 0)
-    let item = marrow.Ui.text_edit("material", e.item, "Material...", echo.NAME_LIMIT.to_u32(),
-        marrow.rect(x, y + 100.0f32, w - 108.0f32, 19.0f32), 0)
-    let qty = marrow.Ui.text_edit("quantity", e.count, "Qty", 10,
-        marrow.rect(x + w - 103.0f32, y + 100.0f32, 52.0f32, 19.0f32), marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
+    let note = marrow.Ui.text_edit(e.inputs.note, e.draft.note, "Add a note...", echo.NOTE_LIMIT.to_u32(),
+        marrow.rect(x, y + 57.0f32, w, 19.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    let item = marrow.Ui.text_edit(e.inputs.material, e.item, "Material...", echo.NAME_LIMIT.to_u32(),
+        marrow.rect(x, y + 100.0f32, w - 108.0f32, 19.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    // Tab can focus a retained field without selecting its contents. A real
+    // leading 1 would turn the player's first 2 into 12.
+    let qty = marrow.Ui.text_edit(e.inputs.quantity, e.count, "Qty: 1", QUANTITY_DIGITS + 1,
+        marrow.rect(x + w - 103.0f32, y + 100.0f32, 52.0f32, 19.0f32), marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS | marrow.EDIT_FLAG_NO_HISTORY)
     if note.changed || item.changed || qty.changed {
         e.feedback = .None
     }
@@ -146,7 +148,6 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
     let title_width = if offer { r.w - 91.0f32 } else { r.w - 24.0f32 }
     clipped("project_title", detail, x, r.y + 41.0f32, title_width, GOLD)
     if offer && (button("recipes", "Recipes", right - 62.0f32, r.y + 35.0f32, 62.0f32, false) || key is .Recipes) {
-        marrow.Ui.set_focus(0)
         action = .Recipes
     }
     if e.draft.recipe is .Some(active) {
@@ -156,6 +157,7 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
         clipped("active_recipe", "$prefix: ${active.name}", x, r.y + 58.0f32, r.w - 24.0f32, if warning { GOLD } else { MINT })
     }
     if fields(mut e, r) && action is .Idle { action = .Add }
+    if action is .Recipes { marrow.Ui.set_focus(0) }
     let row = checklist(mut e, r)
     if !(row is .Idle) { action = row }
     let unsaved = dirty(e)

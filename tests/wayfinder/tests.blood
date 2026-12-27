@@ -2,30 +2,25 @@ namespace wayfinder
 
 test "beacons require a single-line name, world coordinates and a v1 waypoint" {
     let point = jetty()
-    let mark = Beacon { name: "Pilot light", x: -30000000, z: 30000000, radius: 128 }
-    assert check_beacon(mark, point).is_ok()
-    mark.x = -30000001
-    assert check_beacon(mark, point).is_err()
-    mark.x = 0
-    mark.z = 30000001
-    assert check_beacon(mark, point).is_err()
-    mark.z = 0
-    mark.radius = 0
-    assert check_beacon(mark, point).is_err()
-    mark.radius = 129
-    assert check_beacon(mark, point).is_err()
-    mark.radius = 1
-    for name in ["   ", "Pilot\nlight", "123456789012345678901234567890123"] {
+    assert check_beacon(Beacon { name: "12345678901234567890123456789012", x: -30000000, z: 30000000, radius: 128 }, point).is_ok()
+    assert check_beacon(Beacon { name: "P", x: 30000000, z: -30000000, radius: 1 }, point).is_ok()
+    for (x, z) in [(-30000001i32, 0i32), (30000001i32, 0i32), (0i32, -30000001i32), (0i32, 30000001i32)] {
+        assert check_beacon(Beacon { name: "Pier", x, z, radius: 1 }, point) is .Err("Coordinates outside world bounds")
+    }
+    for radius in [0u32, 129u32] {
+        assert check_beacon(Beacon { name: "Pier", x: 0, z: 0, radius }, point) is .Err("Radius must be 1-128")
+    }
+    let mark = Beacon { name: "Pier", x: 0, z: 0, radius: 1 }
+    for name in ["", "   ", "Pilot\nlight", "P\u{0085}L", "P\u{2028}L", "P\u{2029}L", "123456789012345678901234567890123"] {
         mark.name = name.clone()
-        assert check_beacon(mark, point).is_err()
+        assert check_beacon(mark, point) is .Err("Expected a single-line name of 1-32 bytes")
     }
     mark.name = "Pier"
-    assert check_beacon(mark, point).is_ok()
     point.version = 2
-    assert check_beacon(mark, point).is_err()
+    assert check_beacon(mark, point) is .Err("Expected voyage:waypoint v1")
     point.version = 1
     point.kind = "voyage:route"
-    assert check_beacon(mark, point).is_err()
+    assert check_beacon(mark, point) is .Err("Expected voyage:waypoint v1")
 }
 
 test "arrival includes the circular boundary only in the Overworld" {
@@ -38,8 +33,14 @@ test "arrival includes the circular boundary only in the Overworld" {
     assert direction(mark, Position { x: 10.0, z: -10.0, dim: -1 }) is .Elsewhere
 }
 
+priv fn install_catalog(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, catalog: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(std.hash.xxh64("assets/wayfinder/catalog.json", 0), std.bytes.of_str(catalog))
+    })
+}
+
 priv fn install_markers(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
-    let catalog = echo.index_json([jetty()], ["pilots:marks.json"])
+    install_catalog(sim, echo.index_json([jetty()], ["pilots:marks.json"]))
     let marks = """
     [{"key":{"id":"pilots:east","kind":"navigation:beacon","version":1},
       "target":{"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1},
@@ -55,9 +56,39 @@ priv fn install_markers(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
       "payload":{"name":"Bad","x":5,"z":0,"radius":0}}]
     """
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.assets.insert(std.hash.xxh64("assets/wayfinder/catalog.json", 0), std.bytes.of_str(catalog))
         st.assets.insert(std.hash.xxh64("assets/pilots/marks.json", 0), std.bytes.of_str(marks))
     })
+}
+
+priv fn reload_marker(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, marker: str) -> Vec<str> needs { marrow.Core, marrow.Assets, marrow.WorldRead, marrow.Ui } {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert("wayfinder.marker", marker.clone())
+    })
+    marrow.sim_advance_frame(sim)
+    on_config_reload()
+    on_hud_2d()
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<str>>(sim, |mut st: marrow.SimState| {
+        let lines = Vec.new<str>()
+        for glyph in st.glyphs { lines.push(glyph.content.clone()) }
+        lines
+    })
+}
+
+test "a failed first load recovers, and later bad catalogs or choices keep the marker" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        on_hud_2d()
+        assert reload_marker(sim, "pilots:east") == ["Missing catalog"]
+        install_markers(sim)
+        assert reload_marker(sim, "pilots:east") == ["Outer light", "Head east"]
+        install_catalog(sim, "{")
+        assert reload_marker(sim, "pilots:west") == ["Outer light", "Head east", "malformed index", "Previous marker kept"]
+        install_markers(sim)
+        assert reload_marker(sim, "") == ["Outer light", "Head east", "Choose a marker", "Previous marker kept"]
+        assert reload_marker(sim, "pilots:west") == ["Inner light", "Head west"]
+        on_shutdown()
+    }
 }
 
 test "HUD placement changes on reload, hides below minimum and recovers on resize" {
@@ -71,6 +102,13 @@ test "HUD placement changes on reload, hides below minimum and recovers on resiz
             st.viewport_w = 427
             st.viewport_h = 240
             st.config.insert("wayfinder.placement", "right")
+        })
+        marrow.sim_advance_frame(sim)
+        on_config_reload()
+        on_hud_2d()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            assert st.glyphs[0].x == 306.0f32 && st.glyphs[0].y == 15.0f32
+            st.config.insert("wayfinder.placement", "sideways")
         })
         marrow.sim_advance_frame(sim)
         on_config_reload()

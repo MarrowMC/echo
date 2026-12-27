@@ -91,38 +91,6 @@ priv fn load_style(scope: SaveScope, read: u64 -> Result<Option<str>, ReadFailur
     proposed_style(preferences_schema(), saved.style, []).map_err { move reason => ReadFailure.Invalid(move reason) }
 }
 
-// Only a transient failure can retry in place. Keep reading with defaults,
-// but never create an editable draft until this owner has a definitive read.
-priv fn bind_preferences(mut app: App, read: u64 -> Result<Option<str>, ReadFailure>) from { read } needs { marrow.Core, marrow.Ui } {
-    let current = current_scope()
-    if app.preferences is .World(scope) && current == scope { return }
-    if app.preferences is .Blocked { scope, .. } && current == scope { return }
-    let previous = HudRetry.Now
-    if app.preferences is .Waiting { scope, retry } && current == scope {
-        if !hud_due(retry, marrow.Core.monotonic_ns()) { return }
-        previous = retry
-    }
-    if app.view is .Settings(_) {
-        marrow.Ui.set_focus(0)
-        app.view = .Reading
-        app.pending = .Idle
-    }
-    match load_style(current, read) {
-        .Ok(style) => {
-            app.desk.style = move style
-            app.preferences = .World(move current)
-        },
-        .Err(failure) => {
-            if previous is .Now { app.desk.style = default_style() }
-            let retry = hud_retry(previous, failure, marrow.Core.monotonic_ns())
-            app.preferences = match move failure {
-                .Unavailable => .Waiting { scope: move current, retry },
-                .Invalid(reason) => .Blocked { scope: move current, reason: move reason },
-            }
-        },
-    }
-}
-
 priv fn accept_style(binding: PreferenceBinding, style: ReadingStyle, write: (u64, str) -> bool) -> Result<(), str> from { write } needs { marrow.Core } {
     if binding is .Session { return .Ok(()) }
     let .World(scope) = binding else { return .Err("Settings unavailable. Reopen the guide.") }

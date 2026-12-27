@@ -98,6 +98,25 @@ test "pause, skip, replay and timing use the same captioned timeline" {
     assert reader.back() && !reader.back() && reader.frame().is_none()
 }
 
+test "leftover time reaches the next caption, a seek drops it and play restarts a finished timeline" {
+    let .Ok(reader) = Reader.new(catalog(), [lesson()], "en_us") else { assert false; return }
+    assert reader.enter(0) && reader.play()
+    reader.advance(300)
+    assert reader.position() == 1 && reader.playing()
+    reader.advance(449)
+    assert reader.playing()
+    reader.advance(1)
+    assert !reader.playing() && reader.caption() == "Observe the glow"
+    assert reader.play() && reader.playing() && reader.position() == 0
+    reader.advance(249)
+    assert !reader.seek(2) && reader.playing() && reader.position() == 0
+    assert reader.seek(0) && !reader.playing() && reader.play()
+    reader.advance(249)
+    assert reader.position() == 0
+    reader.advance(1)
+    assert reader.position() == 1
+}
+
 priv fn named_frame(id: str) -> Lesson {
     let lines = Map.new<str, str>()
     lines.insert(id.clone(), "Open the gate")
@@ -118,24 +137,54 @@ test "a published frame ID can also be saved and resumed without truncation" {
     let .Ok(reopened) = Projects.open("owner", .Some(saved)) else { assert false; return }
     assert reader.back() && reader.resume(reopened.entries()[0])
     assert reader.frame() is .Some(frame) && frame.id == limit
-    for bad in ["${limit}x", "a\nb", "a\tb", "a\x7fb", "   "] {
+    for bad in ["${limit}x", "a\nb", "a\tb", "a\x7fb", "a\u{0085}b", "a\u{2028}b", "a\u{2029}b", "   "] {
         assert Reader.new(catalog(), [named_frame(bad)], "en_us") is .Err(.Invalid { .. })
         plan.step = .Some(bad.clone())
         assert book.put(plan, { _ => assert false; false }) is .Err(.InvalidTarget)
     }
 }
 
-test "reject detached pages, repeated identities and impossible frames before publication" {
-    assert Reader.new(catalog(), [lesson(), lesson()], "en_us") is .Err(.Duplicate(_))
+test "reject detached pages and repeated identities before publication" {
+    assert Reader.new(catalog(), [lesson(), lesson()], "en_us") is .Err(.Duplicate("port:signal#test"))
     let wrong = lesson()
     wrong.anchor = key("port:gone", "book:step")
-    assert Reader.new(catalog(), [move wrong], "en_us") is .Err(.Reference(_))
-    let empty = lesson()
-    empty.frames[0].duration_ms = 0
-    assert Reader.new(catalog(), [move empty], "en_us") is .Err(.Invalid { .. })
-    let missing = lesson()
-    missing.editions[0].captions.clear()
-    assert Reader.new(catalog(), [move missing], "en_us") is .Err(.Invalid { .. })
+    assert Reader.new(catalog(), [move wrong], "en_us") is .Err(.Reference(.Missing("port:gone")))
+}
+
+priv fn check_rejected(broken: Lesson, reason: str) {
+    let result = Reader.new(catalog(), [broken.clone()], "en_us")
+    assert result is .Err(error) && error.describe() == "port:signal#test: $reason"
+}
+
+test "an incomplete frame or a translation nobody selected still rejects the lesson" {
+    let bare = lesson()
+    bare.editions.clear()
+    check_rejected(bare, "no translation")
+    let repeated = lesson()
+    repeated.frames[1].id = "dark"
+    check_rejected(repeated, "duplicate frame ID")
+    let instant = lesson()
+    instant.frames[0].duration_ms = 0
+    let unseen = lesson()
+    unseen.frames[1].visual = " "
+    for frame in [instant, unseen] { check_rejected(frame, "each frame needs a visual and a positive duration") }
+
+    // Readers see en_us here. Each fault is in the Spanish edition.
+    let untitled = lesson()
+    untitled.editions[1].title = " "
+    let unexplained = lesson()
+    unexplained.editions[1].summary = ""
+    for edition in [untitled, unexplained] { check_rejected(edition, "each edition needs a title and summary") }
+    let extra = lesson()
+    extra.editions[1].captions.insert("dim", "Atenúa")
+    check_rejected(extra, "caption count does not match frames")
+    let misnamed = lesson()
+    misnamed.editions[1].captions.clear()
+    for id in ["dark", "dim"] { misnamed.editions[1].captions.insert(id.clone(), "Mira") }
+    check_rejected(misnamed, "missing caption for lit")
+    let silent = lesson()
+    silent.editions[1].captions = captions("Conecta", " ")
+    check_rejected(silent, "empty caption")
 }
 
 test "links and back preserve a paused lesson, search and stable selection" {
@@ -261,7 +310,7 @@ priv fn read_page(name: str) -> Option<str> {
 test "independent publishers load the same guide in any source order" {
     let sources: Vec<str> = ["sail:guide/path.json", "port:guide/lamp.json"]
     let index = lesson_index_json(sources)
-    assert index == lesson_index_json(["port:guide/lamp.json", "sail:guide/path.json"])
+    assert index == "{\"format\":1,\"sources\":[\"port:guide/lamp.json\",\"sail:guide/path.json\"]}"
     assert sources[0] == "sail:guide/path.json"
     let .Ok(reader) = Reader.load(catalog(), index, read_page, "es_es") else { assert false; return }
     assert reader.count() == 2 && reader.follow(hint()) is .Ok(.Opened)
@@ -281,19 +330,35 @@ test "a lesson asset cannot claim another publisher's anchor or replace it" {
 
 test "a guide validates asset names before reading and rejects missing or malformed documents" {
     for name in ["../port:guide/a.json", "port:guide/../a.json", "port:.json", "port:guide/.x.json", "port:guide/a.json#step", "port:guide/a:b.json"] {
-        assert Reader.load(catalog(), lesson_index_json([name.clone()]), read_page, "en_us") is .Err(.Invalid { .. })
+        let result = Reader.load(catalog(), lesson_index_json([name.clone()]), { _ => assert false; .None }, "en_us")
+        assert result is .Err(error) && error.describe() == "$name: expected publisher:guide/file.json"
     }
     let index = lesson_index_json(["port:guide/x.json"])
     assert Reader.load(catalog(), index, read_page, "en_us") is .Err(.Reference(.Unreadable("port:guide/x.json")))
     assert Reader.load(catalog(), index, { _ => .Some("?") }, "en_us") is .Err(.Reference(.Malformed("port:guide/x.json")))
-    assert Reader.load(catalog(), "{}", read_page, "en_us").is_err()
-    assert Reader.load(catalog(), "{\"format\":2,\"sources\":[]}", read_page, "en_us").is_err()
-    let many = Vec.filled<str>(SOURCE_LIMIT + 1, "port:guide/x.json")
-    assert Reader.load(catalog(), lesson_index_json(many), read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
-    let huge = ""
-    for _ in 0..ASSET_LIMIT + 1 { huge.push(" ") }
-    assert Reader.load(catalog(), huge, read_page, "en_us") is .Err(.Reference(.TooLarge(_)))
-    assert Reader.load(catalog(), index, { _ => .Some(huge.clone()) }, "en_us") is .Err(.Reference(.TooLarge("port:guide/x.json")))
+    assert Reader.load(catalog(), "{}", read_page, "en_us") is .Err(.Reference(.Malformed("guide index")))
+    assert Reader.load(catalog(), "{\"format\":2,\"sources\":[]}", read_page, "en_us")
+        is .Err(.Invalid { id: "guide index", reason: "unsupported format 2" })
+}
+
+test "guide limits admit the last source and byte before rejecting one more" {
+    // Only the last name in index order is unreadable, so its error proves the loader reached it.
+    let document = std.json.encode(lesson())
+    let sources: Vec<str> = ["port:guide/last.json"]
+    for i in 1..SOURCE_LIMIT { sources.push("port:guide/$i.json") }
+    assert Reader.load(catalog(), lesson_index_json(sources), { name => if name == "port:guide/last.json" { .None } else { .Some(document.clone()) } }, "en_us")
+        is .Err(.Reference(.Unreadable("port:guide/last.json")))
+    sources.push("port:guide/more.json")
+    assert Reader.load(catalog(), lesson_index_json(sources), { _ => assert false; .None }, "en_us") is .Err(.Reference(.TooLarge("guide index")))
+
+    let index = lesson_index_json(["port:guide/x.json"])
+    document.push(std.text.repeat(" ", ASSET_LIMIT - document.len()))
+    let manifest = "$index${std.text.repeat(" ", ASSET_LIMIT - index.len())}"
+    assert Reader.load(catalog(), manifest, { _ => .Some(document.clone()) }, "en_us") is .Ok(reader) && reader.count() == 1
+    document.push(" ")
+    assert Reader.load(catalog(), index, { _ => .Some(document.clone()) }, "en_us") is .Err(.Reference(.TooLarge("port:guide/x.json")))
+    manifest.push(" ")
+    assert Reader.load(catalog(), manifest, { _ => assert false; .None }, "en_us") is .Err(.Reference(.TooLarge("guide index")))
 }
 
 test "a bookmark resumes the named frame after a reorder and restores the prior selection" {
@@ -470,6 +535,42 @@ test "page links and backlinks use exact contracts and return to the paused step
     assert reader.back() && reader.query() == "señal" && reader.count() == 1
 }
 
+test "bounded history always returns to the library after repeated single-page links" {
+    for traversals in [31u64, 32, 96] {
+        let a = lesson()
+        a.links = [route()]
+        let .Ok(reader) = Reader.new(catalog(), [move a, article()], "en_us") else { assert false; return }
+        reader.search("tide")
+        assert reader.enter(0)
+        for _ in 0..traversals { assert reader.open_related() is .Opened }
+        for _ in 0..32 { assert reader.back() }
+        assert reader.current().is_none() && !reader.can_back()
+        assert reader.query() == "tide" && reader.count() == 1 && reader.selected() == 0
+        assert !reader.back()
+    }
+}
+
+test "bounded history keeps the original search when a chooser replaces it partway through" {
+    let a = lesson()
+    a.links = [hint(), route()]
+    let extra = Lesson { anchor: hint(), ..article() }
+    let .Ok(reader) = Reader.new(catalog(), [move a, article(), move extra], "en_us") else { assert false; return }
+    reader.search("sailing")
+    assert reader.count() == 2 && reader.highlight(1)
+    assert reader.open_exact(step()) && reader.next()
+    for _ in 0..22 {
+        assert reader.open_related() is .Choices && reader.enter(0)
+        assert reader.open_related() is .Opened && reader.next()
+    }
+    assert reader.back() && reader.current() is .Some(row) && row.anchor == hint()
+    assert reader.back() && reader.count() == 2 && reader.query().is_empty()
+    assert reader.back() && reader.position() == 1
+    for _ in 3..32 { assert reader.back() }
+    assert reader.current().is_none() && !reader.can_back()
+    assert reader.query() == "sailing" && reader.selected() == 1
+    assert reader.result(1) is .Some(last) && last.anchor == route()
+}
+
 test "a missing page never redirects a wiki link to a nearby page or another version" {
     let page = article()
     page.links = [Ref { version: 2, ..step() }, lamp(), hint()]
@@ -479,5 +580,5 @@ test "a missing page never redirects a wiki link to a nearby page or another ver
     assert reader.back() && !reader.can_back()
     let bad = article()
     bad.links = [Ref { version: 0, ..step() }]
-    assert Reader.new(catalog(), [move bad], "en_us") is .Err(.Invalid { .. })
+    assert Reader.new(catalog(), [move bad], "en_us") is .Err(.Invalid { id: "sail:path", reason: "invalid page link: port:signal#test" })
 }

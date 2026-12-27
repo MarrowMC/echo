@@ -1,6 +1,6 @@
 namespace fieldguide
 
-priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
+priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32, clicks: bool) -> Action needs { marrow.Ui } {
     let nav = if w < 350.0f32 { 111.0f32 } else { 137.0f32 }
     let query = desk.reader.query().to_owned()
     let count = desk.reader.count()
@@ -8,18 +8,14 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
     let choice: Action = .Idle
     bevel(x, y, nav, h, 0x1D2B35FFu32, EDGE, 0x405661FFu32)
     let field = marrow.rect(x + 6.0f32, y + 7.0f32, nav - 34.0f32, 18.0f32)
-    let search = marrow.Ui.text_edit("search", query, "Search...", 80, field, 0)
-    if button("clear", "x", x + nav - 24.0f32, y + 6.0f32, 18.0f32, false) {
-        choice = .Search("")
-    } else if search.changed {
-        if search.submitted || desk.submit {
-            choice = .SearchAndOpen(move search.value)
-        } else {
-            choice = .Search(move search.value)
-        }
-    } else if count > 0 && (search.submitted || desk.submit) {
-        choice = .Open(cursor)
+    let search = marrow.Ui.text_edit("search", query, "Search...", 80, field, marrow.EDIT_FLAG_NO_HISTORY)
+    // A click outside blurs Search before it reads queued text and Enter. That
+    // Enter must not open the old selection, even if the tick sees it later.
+    if desk.search is .Focused && !search.focused && !search.submitted {
+        desk.enter = if desk.enter is .Queued { .Idle } else { .Ignored }
     }
+    desk.search = if search.focused { .Focused } else { .Idle }
+    let clear = button("clear", "x", x + nav - 24.0f32, y + 6.0f32, 18.0f32, false)
     let top = y + 49.0f32
     let reserve = if desk.book.shortcuts.is_empty() { 6.0f32 } else { 17.0f32 + desk.book.shortcuts.len().to_f32() * 24.0f32 }
     let links = y + h - reserve
@@ -70,31 +66,48 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs 
     let inset = 0.0f32
     if desk.inspected is .Some(link) && !desk.reader.can_back() {
         let text = if width(link.label) <= pw - 10.0f32 { link.label.clone() } else { "About block" }
-        if button("inspect_page", text, px, y + 3.0f32, pw, false) { return .Follow(link.target.clone()) }
+        if button("inspect_page", text, px, y + 3.0f32, pw, false) { choice = .Follow(link.target.clone()) }
         inset = 27.0f32
     }
-    if preview(mut desk, cursor, px, y + inset, pw, h - inset) { return .Open(cursor) }
-    move choice
+    let panel = preview(mut desk, cursor, px, y + inset, pw, h - inset)
+    // Every row above still belongs to the old query. Process submitted text
+    // against the new results, never against a stale row index.
+    if clear && clicks { return .Search("") }
+    let submit = search.submitted || desk.enter is .Queued
+    if search.changed {
+        if submit { return .SearchAndOpen(move search.value) }
+        return .Search(move search.value)
+    }
+    if submit && count > 0 { return .Open(cursor) }
+    if clicks && !(panel is .Idle) { return move panel }
+    if clicks { move choice } else { .Idle }
 }
 
-priv fn preview(mut desk: Desk, cursor: u64, px: f32, y: f32, pw: f32, h: f32) -> bool needs { marrow.Ui } {
+priv fn preview(mut desk: Desk, cursor: u64, px: f32, y: f32, pw: f32, h: f32) -> Action needs { marrow.Ui } {
+    let action: Action = .Idle
     if !desk.message.is_empty() {
         lines(mut desk.paragraph, "message", desk.message, px, y + 18.0f32, pw, h - 26.0f32, GOLD)
     } else if desk.reader.result(cursor) is .Some(page) {
         clipped("preview", page.title, px, y + 8.0f32, pw, GOLD)
         let show_picture = !page.frames.is_empty() && (h >= 192.0f32 || (pw >= 204.0f32 && h >= 154.0f32))
-        if show_picture {
+        if !page.frames.is_empty() && page.frames[0].blueprint is .Some(key) &&
+            desk.reader.snapshot().blueprint(page.anchor, key) is .Some(model) {
+            show_picture = true
+            let ready = bind_drawing(mut desk.shown_build, mut desk.plan, key, .None, pw)
+            let requested = draw_blueprint(model, desk.plan, px, y + 24.0f32, pw)
+            if ready { action = move requested }
+        } else if show_picture {
             picture(desk.art, page.frames[0].visual, px, y + 24.0f32, pw)
         }
         let py = if show_picture { y + 115.0f32 } else { y + 30.0f32 }
         lines(mut desk.paragraph, "summary", page.summary, px, py, pw, y + h - 28.0f32 - py, INK)
         let open = if page.frames.is_empty() { "Read article" } else { "Open lesson" }
-        return button("open", open, px, y + h - 23.0f32, pw, true)
+        if button("open", open, px, y + h - 23.0f32, pw, true) { return .Open(cursor) }
     } else {
         label("empty", "No lessons found", px, y + 18.0f32, GOLD)
         lines(mut desk.paragraph, "advice", "Try a different term or clear the search.", px, y + 38.0f32, pw, h - 66.0f32, MUTED)
     }
-    false
+    move action
 }
 
 priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
@@ -108,6 +121,7 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
         action = .Back
     }
     let .Some(frame) = desk.reader.frame() else {
+        desk.shown_build = .None
         fill(x + 6.0f32, y + 26.0f32, 2.0f32, 58.0f32, MINT)
         lines(mut desk.paragraph, "article", page.summary, x + 16.0f32, y + 27.0f32, w - 30.0f32, h - 56.0f32, INK)
         return action
@@ -115,7 +129,19 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
     let position = desk.reader.position()
     let frames = page.frames.len()
     let strip = w - 12.0f32
-    picture(desk.art, frame.visual, x + 6.0f32, y + 21.0f32, strip)
+    if frame.blueprint is .Some(key) && desk.reader.blueprint() is .Some(model) {
+        let ready = bind_drawing(mut desk.shown_build, mut desk.plan, key, .Some(position), strip)
+        let can_check = inspection_site(desk, model).is_some()
+        let inspected = draw_blueprint(model, desk.plan, x + 6.0f32, y + 21.0f32, strip, can_check)
+        if can_check && desk.plan.survey is .Sample(sample) {
+            let text = "Sample: ${sample.matches} OK  ${sample.missing} missing  ${sample.different} wrong  ${sample.unknown} ?"
+            clipped("blueprint.sample", text, x + 77.0f32, y + 118.0f32, w - 83.0f32, MUTED)
+        }
+        if ready && !(inspected is .Idle) { action = move inspected }
+    } else {
+        desk.shown_build = .None
+        picture(desk.art, frame.visual, x + 6.0f32, y + 21.0f32, strip)
+    }
     let progress = y + 109.0f32
     let done = std.f32.floor(strip * (position + 1).to_f32() / frames.to_f32())
     fill(x + 6.0f32, progress, strip, 3.0f32, EDGE)
@@ -136,46 +162,6 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
     } else { centered("next_disabled", "Next", sx + 2.0f32 * dx, by + 6.0f32, group_w, MUTED) }
     if button("replay", "Replay", sx + 3.0f32 * dx, by, group_w, false) { action = .Replay }
     action
-}
-
-priv fn bounds(sw: f32, sh: f32) -> Option<marrow.Rect> {
-    let frame = echo.Panel {
-        width: 396.0f32, height: 248.0f32, min_width: 280.0f32, min_height: 218.0f32,
-        horizontal: .Center, vertical: .Center
-    }
-    let margins = echo.Insets { left: 6.0f32, right: 6.0f32, top: 5.0f32, bottom: 5.0f32 }
-    let r = frame.place(sw, sh, margins)?
-    .Some(marrow.rect(r.x, r.y, r.w, r.h))
-}
-
-priv fn small_window() -> bool needs { marrow.Ui } {
-    let (sw, sh) = marrow.Ui.viewport()
-    let prompt = "Reduce GUI scale to read Echo"
-    let show_prompt = width(prompt) + 4.0f32 <= sw && sh >= 40.0f32
-    let compact = echo.Panel {
-        width: 60.0f32, height: 20.0f32, min_width: 20.0f32, min_height: 20.0f32,
-        horizontal: .Center, vertical: .Center
-    }
-    let top = if show_prompt { 18.0f32 } else { 1.0f32 }
-    let safe = echo.Insets { left: 1.0f32, right: 1.0f32, top, bottom: 1.0f32 }
-    let .Some(r) = compact.place(sw, sh, safe) else { return false }
-    if show_prompt { centered("small", prompt, 0.0f32, r.y - 16.0f32, sw, GOLD) }
-    let text = if r.w < 44.0f32 { "X" } else { "Close" }
-    button("close", text, r.x, r.y, r.w, false)
-}
-
-priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {
-    let (x, y, w, h) = (r.x, r.y, r.w, r.h)
-    fill(0.0f32, 0.0f32, sw, sh, 0x0C122093u32)
-    fill(x + 2.0f32, y + 3.0f32, w, h, 0x0E1827A8u32)
-    fill(x, y, w, h, EDGE)
-    bevel(x + 1.0f32, y + 1.0f32, w - 2.0f32, h - 2.0f32, SLATE, 0x617483FFu32, 0x1B2832FFu32)
-    fill(x + 3.0f32, y + 3.0f32, w - 6.0f32, 29.0f32, 0x1C2A34FFu32)
-    book_icon(x + 11.0f32, y + 11.0f32)
-    label("brand", "ECHO", x + 36.0f32, y + 13.0f32, MINT)
-    fill(x + 68.0f32, y + 10.0f32, 1.0f32, 14.0f32, 0x4A606CFFu32)
-    label("title", heading, x + 77.0f32, y + 13.0f32, INK)
-    button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false)
 }
 
 priv fn navigation(desk: Desk, r: marrow.Rect) -> Action needs { marrow.Ui } {
@@ -228,15 +214,33 @@ priv fn navigation(desk: Desk, r: marrow.Rect) -> Action needs { marrow.Ui } {
     .Idle
 }
 
-priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
-    let (sw, sh) = marrow.Ui.viewport()
-    let .Some(r) = bounds(sw, sh) else { return if small_window() { .Close } else { .Idle } }
-    let (x, y, w, h) = (r.x, r.y, r.w, r.h)
-    let chooser = desk.reader.current().is_none() && desk.reader.can_back()
+priv fn header(desk: Desk, r: marrow.Rect, sw: f32, sh: f32) -> Action needs { marrow.Ui } {
+    let reading = desk.reader.current().is_some()
+    let chooser = !reading && desk.reader.can_back()
     let heading = if chooser { "Related pages" } else { "Field guide" }
     if window(r, heading, sw, sh) { return .Close }
-    let nav = navigation(desk, r)
-    if !(nav is .Idle) { return move nav }
+    let action = navigation(desk, r)
+    if reading || !(action is .Idle) { return move action }
+    let y = r.y + 7.0f32
+    if chooser && button("topic_back", "< Back", r.x + r.w - 139.0f32, y, 50.0f32, false) { return .Back }
+    let language = desk.book.locales[desk.language]
+    if can_switch_language(desk.book) && button("language", language, r.x + r.w - 84.0f32, y, 52.0f32, false) {
+        return .Language
+    }
+    .Idle
+}
+
+// With `clicks` off, a draw still takes typed text and Enter.
+priv fn render(mut desk: Desk, clicks: bool = true) -> Action needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
+    let .Some(r) = bounds(sw, sh) else {
+        desk.shown_build = .None
+        leave_search(mut desk)
+        return if small_window() && clicks { .Close } else { .Idle }
+    }
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h)
+    let clicked = header(desk, r, sw, sh)
+    if clicks && !(clicked is .Idle) { return move clicked }
     if desk.style.key_hints && sh >= h + 45.0f32 {
         let hint = if desk.reader.frame().is_some() {
             "Left / Right: Step    Space: Play    R: Replay    Backspace: Back    Esc: Close"
@@ -252,14 +256,8 @@ priv fn render(mut desk: Desk) -> Action needs { marrow.Ui } {
         if width(hint) < sw - 10.0f32 { centered("keys", hint, x, y + h + 9.0f32, w, INK) }
     }
     if desk.reader.current().is_some() {
-        return lesson(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32)
+        let action = lesson(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32)
+        return if clicks { move action } else { .Idle }
     }
-    if desk.reader.can_back() {
-        if button("topic_back", "< Back", x + w - 139.0f32, y + 7.0f32, 50.0f32, false) { return .Back }
-    }
-    let language = desk.book.locales[desk.language]
-    if can_switch_language(desk.book) && button("language", language, x + w - 84.0f32, y + 7.0f32, 52.0f32, false) {
-        return .Language
-    }
-    library(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32)
+    library(mut desk, x + 7.0f32, y + 38.0f32, w - 14.0f32, h - 45.0f32, clicks)
 }

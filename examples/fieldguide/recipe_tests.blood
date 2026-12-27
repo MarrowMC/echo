@@ -34,15 +34,12 @@ test "an article without recipes offers neither an empty button nor a keyboard t
     bind_world(sim, "pier")
     let desk = reading_fixture()?
     assert desk.reader.enter(0)
-    let app = App { desk: move desk, view: .Opening }
     provide { marrow.SimHost(sim) } {
-        assert world_frame(mut app) && shown(sim, "note") && !shown(sim, "recipes")
-        marrow.sim_advance_frame(sim)
-        marrow.sim_tap_key(sim, marrow.KEY_F7)
-        handle_keys(mut app)
-        assert world_frame(mut app)
+        let app = App { desk: move desk, view: .Opening(current_scope()) }
+        assert world_frame(mut app) && input_ids(sim).len() == 3 && !shown(sim, "recipes")
+        tap_app(sim, mut app, marrow.KEY_F7)
         assert app.view is .Editing(editor) && editor.picker.is_none()
-        assert shown(sim, "note") && !shown(sim, "recipe_heading")
+        assert input_ids(sim).len() == 3 && !shown(sim, "recipe_heading")
     }
 }
 
@@ -66,6 +63,8 @@ test "a saved recipe can still be removed after the supplier disappears" {
         marrow.sim_advance_frame(sim)
         assert project_form(mut reloaded, desk.reader, r, .Idle) is .Idle && !shown(sim, "recipes")
         assert reloaded.draft.recipe.is_none() && dirty(reloaded)
+        assert change(write_world, mut reloaded, mut desk.reader, .Save) is .Stay
+        assert load_plans() is .Ok(saved) && saved.book.entries()[0].recipe.is_none()
     }
 }
 
@@ -133,7 +132,7 @@ test "minimum width picker pages ingredients safely and never applies an invalid
                     let b = node.bounds
                     if b.x >= r.x + 12.0f32 && b.x + b.w <= r.x + r.w - 12.0f32 && b.y + b.h <= r.y + r.h { visible += 1 }
                 }
-                if node.id == "save" || node.id == "note" { return 0 }
+                if node.id == "save" || node.role is .Input { return 0 }
             }
             visible
         })
@@ -151,9 +150,29 @@ test "minimum width picker pages ingredients safely and never applies an invalid
         assert e.draft == original && e.picker.is_some()
         assert change(write_world, mut e, mut reader, .Back) is .Stay
         marrow.sim_advance_frame(sim)
-        marrow.sim_click(sim, "remove.0")
         assert project_form(mut e, reader, r, .Idle) is .Idle
+        assert shown(sim, "check.0") && !shown(sim, "remove.0")
         assert load_plans() is .Ok(journal) && journal.book.entries().is_empty()
+    }
+}
+
+test "F7 reads the focused field before moving to the recipe picker" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let reader = recipe_reader()?
+    let .Some(r) = bounds(640.0f32, 360.0f32) else { assert false; return }
+    provide { marrow.SimHost(sim) } {
+        let .Ok(editor) = open_editor(load_plans, reader) else { assert false; return }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.focused_id = editor.inputs.quantity.clone() })
+        assert project_form(mut editor, reader, r, .Recipes) is .Recipes
+        let read_before_blur = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+            for node in st.tree {
+                if node.id == editor.inputs.quantity { return node.checked && st.focused_id.is_empty() }
+            }
+            false
+        })
+        assert read_before_blur
     }
 }
 
@@ -163,23 +182,25 @@ test "the recipe picker owns navigation and Enter without saving the hidden form
     bind_world(sim, "pier")
     let desk = reading_fixture()?
     desk.reader = recipe_reader()?
-    let app = App { desk: move desk, view: .Opening }
     provide { marrow.SimHost(sim) } {
+        let app = App { desk: move desk, view: .Opening(current_scope()) }
         assert world_frame(mut app)
         for key in [marrow.KEY_F7, marrow.KEY_RIGHT, marrow.KEY_F8, marrow.KEY_F9] {
-            marrow.sim_advance_frame(sim)
-            marrow.sim_tap_key(sim, key)
-            handle_keys(mut app)
-            assert world_frame(mut app)
+            tap_app(sim, mut app, key)
+            if key == marrow.KEY_F7 {
+                marrow.sim_advance_frame(sim)
+                assert world_frame(mut app) && shown(sim, "recipe_name")
+            }
         }
         assert app.view is .Editing(editor) && editor.picker is .Some(cursor) && cursor.index == 1
         assert load_plans() is .Ok(journal) && journal.book.entries().is_empty()
-        marrow.sim_advance_frame(sim)
-        marrow.sim_tap_key(sim, marrow.KEY_ENTER)
-        handle_keys(mut app)
-        assert world_frame(mut app)
+        tap_app(sim, mut app, marrow.KEY_ENTER)
         assert app.view is .Editing(editor) && editor.picker.is_none() && editor.draft.recipe is .Some(r) && r.key.id == "demo:wood"
+        // The previous frame still showed Use Recipe, directly over Save.
+        click_app(sim, mut app, "save")
         assert load_plans() is .Ok(empty) && empty.book.entries().is_empty()
+        click_app(sim, mut app, "save")
+        assert load_plans() is .Ok(saved) && saved.book.entries().len() == 1
     }
 }
 

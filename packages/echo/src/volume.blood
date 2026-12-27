@@ -1,0 +1,55 @@
+namespace echo
+
+/// The dimensions and offset of a decoded YZX palette volume. File formats,
+/// decompression, entities and game data versions belong to the supplying host.
+@derive(Copy)
+pub struct BlockVolume {
+    pub width: u16
+    pub height: u16
+    pub length: u16
+    pub offset: BlockPos = BlockPos {}
+}
+
+/// Borrow the host's decoded voxels. None in the palette means skip this entry
+/// (for example air). Limit generated runs, not merely the input file size.
+pub fn BlueprintSpec.from_volume(
+    name: str, volume: BlockVolume, palette: [Option<BlockPart>], blocks: [u16], max_runs: u64
+) -> Result<BlueprintSpec, str> {
+    let w = volume.width.to_u64()
+    let h = volume.height.to_u64()
+    let depth = volume.length.to_u64()
+    if w == 0 || h == 0 || depth == 0 || w * depth * h != blocks.len() { return .Err("invalid volume dimensions") }
+    if palette.len() > 65536 { return .Err("a volume palette uses 16-bit indices") }
+    let base = volume.offset
+    if position(base.x.to_i64() + w.to_i64() - 1, base.y.to_i64() + h.to_i64() - 1, base.z.to_i64() + depth.to_i64() - 1).is_none() {
+        return .Err("volume exceeds the coordinate range")
+    }
+    let parts = Vec.new<BlockPart>()
+    let remap = Vec.with_capacity<Option<u32>>(palette.len())
+    for entry in palette {
+        if entry is .Some(part) {
+            remap.push(.Some(parts.len().to_u32()))
+            parts.push(part.clone())
+        } else { remap.push(.None) }
+    }
+    let runs = Vec.new<BlockRun>()
+    for row in 0..h * depth {
+        let start = row * w
+        let x = 0u64
+        while x < w {
+            let first = x
+            let slot = blocks[start + x]
+            if slot.to_u64() >= remap.len() { return .Err("unknown volume palette index $slot") }
+            x += 1
+            while x < w && blocks[start + x] == slot { x += 1 }
+            let .Some(part) = remap[slot.to_u64()] else { continue }
+            if runs.len() >= max_runs { return .Err("volume exceeds the run budget") }
+            runs.push(BlockRun {
+                x: base.x + first.to_i32(), y: base.y + (row / depth).to_i32(), z: base.z + (row % depth).to_i32(),
+                part, length: (x - first).to_u32()
+            })
+        }
+    }
+    if runs.is_empty() { return .Err("the volume contains no selected blocks") }
+    .Ok(BlueprintSpec { name: name.clone(), palette: move parts, runs: move runs })
+}

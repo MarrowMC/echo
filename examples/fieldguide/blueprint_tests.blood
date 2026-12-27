@@ -1,0 +1,259 @@
+namespace fieldguide
+
+priv fn blueprint_fixture(pair: bool = false) -> Desk fails { std.Malformed } {
+    let anchor = echo.Ref { id: "demo:forge", kind: "demo:build", version: 1 }
+    let key = echo.Ref { id: "demo:kiln", kind: "demo:plan", version: 1 }
+    let catalog = echo.Catalog.new()
+    assert catalog.add(anchor, .None).is_ok()
+    let spec = echo.BlueprintSpec { name: "Kiln", palette: [
+        echo.BlockPart { state: "demo:firebrick", name: "Firebrick" },
+        echo.BlockPart { state: "demo:flue" }
+    ], runs: [
+        echo.BlockRun { x: -2, y: -3, z: 0, part: 0, length: 3 },
+        echo.BlockRun { x: 0, y: 0, z: 0, part: 1 }
+    ] }
+    assert catalog.add_blueprint(key, anchor, move spec).is_ok()
+    let captions = Map.new<str, str>()
+    captions.insert("build", "Stack")
+    captions.insert("light", "Light")
+    let edition = echo.Edition { locale: "en_us", title: "Forge", summary: "Fire", keywords: [], captions: move captions }
+    let lesson = echo.Lesson { anchor: move anchor, editions: [move edition], frames: [
+        echo.Frame { id: "build", visual: "", duration_ms: 50, blueprint: .Some(move key) },
+        echo.Frame { id: "light", visual: "lamp:on", duration_ms: 50 }
+    ] }
+    let lessons: Vec<echo.Lesson> = []
+    if pair {
+        let key2 = echo.Ref { id: "demo:line", kind: "demo:plan", version: 1 }
+        let second = echo.Ref { id: "demo:second", kind: "demo:build", version: 1 }
+        assert catalog.add(second, .None).is_ok()
+        let spec2 = echo.BlueprintSpec { name: "Wide", palette: [echo.BlockPart { state: "demo:flue" }], runs: [
+            echo.BlockRun { x: 0, y: 0, z: 0, part: 0 }, echo.BlockRun { x: 56, y: 0, z: 0, part: 0 }
+        ] }
+        assert catalog.add_blueprint(key2, second, move spec2).is_ok()
+        lesson.frames[1].blueprint = lesson.frames[0].blueprint.clone()
+        let other = lesson.clone()
+        other.anchor = move second
+        for frame in mut other.frames { frame.blueprint = .Some(key2.clone()) }
+        lessons.push(move other)
+    }
+    lessons.push(move lesson)
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, "en_us") else {
+        fail std.Malformed { at: 0 }
+    }
+    Desk { book: Book { locales: ["en_us"], shortcuts: [] }, art: one_tile_art("0101............"), reader: move reader, language: 0 }
+}
+
+test "blueprint controls respect library click gating, pause playback and disappear on tile frames" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = blueprint_fixture()?
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_click(sim, "blueprint.rotate")
+        assert render(mut desk, false) is .Idle
+        assert glyph(sim, "blueprint.name") == "Kiln" && glyph(sim, "blueprint.count") == "4/4"
+        assert glyph(sim, "blueprint.part.0") == "Firebrick" && glyph(sim, "blueprint.part.1") == "demo:flue"
+        assert shown(sim, "blueprint.rotate") && shown(sim, "blueprint.layer") && !shown(sim, "blueprint.page")
+        for (control, expected) in [
+            ("blueprint.rotate", "All / 90"), ("blueprint.layer", "Y -3 / 90"),
+            ("blueprint.layer", "Y 0 / 90"), ("blueprint.layer", "All / 90"),
+            ("open", "All / 0"), ("play", "All / 0"), ("blueprint.layer", "Y -3 / 0")
+        ] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, control)
+            let action = render(mut desk)
+            apply(mut desk, move action)
+            marrow.sim_advance_frame(sim)
+            let _ = render(mut desk)
+            assert glyph(sim, "blueprint.view") == expected
+            assert desk.reader.playing() == (control == "play")
+            if expected == "Y -3 / 0" {
+                assert glyph(sim, "blueprint.quantity.0") == "x3"
+                assert glyph(sim, "blueprint.count") == "3/3" && !shown(sim, "blueprint.part.1")
+            }
+            if expected == "Y 0 / 90" {
+                assert glyph(sim, "blueprint.count") == "1/1" && glyph(sim, "blueprint.part.0") == "demo:flue"
+            }
+        }
+        apply(mut desk, .Toggle)
+        desk.reader.advance(51)
+        marrow.sim_advance_frame(sim)
+        let _ = render(mut desk)
+        assert !shown(sim, "blueprint.rotate") && !shown(sim, "blueprint.layer") && !shown(sim, "fallback")
+        apply(mut desk, .Previous)
+        marrow.sim_advance_frame(sim)
+        let _ = render(mut desk)
+        assert glyph(sim, "blueprint.view") == "All / 0"
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "back")
+        let back = render(mut desk)
+        assert back is .Back
+        apply(mut desk, move back)
+        assert desk.reader.current().is_none()
+    }
+}
+
+test "blueprint depth order follows the camera, including coincident screen centers" {
+    let spec = echo.BlueprintSpec { name: "Corner", palette: [
+        echo.BlockPart { state: "demo:bronze" }, echo.BlockPart { state: "demo:brass" }
+    ], runs: [
+        echo.BlockRun { x: -1, y: 0, z: -1, part: 0 },
+        echo.BlockRun { x: 0, y: 1, z: 0, part: 1 }
+    ] }
+    let .Ok(model) = echo.Blueprint.compile(move spec) else { assert false; return }
+    let before = std.perf.heap_allocs()
+    let front = drawing(model, PlanView {}, 0, 2, 110.0f32, 60.0f32)
+    assert front.voxels[0].u == front.voxels[1].u && front.voxels[0].v == front.voxels[1].v
+    assert front.voxels[1].slot == 1
+    let back = drawing(model, PlanView { turns: 2 }, 0, 2, 110.0f32, 60.0f32)
+    assert back.voxels[0].slot == 1 && back.voxels[1].slot == 0
+    assert std.perf.heap_allocs() - before == 0
+}
+
+test "blueprint dense pages and extra legend rows stay within a fixed drawing budget" {
+    let runs = Vec.new<echo.BlockRun>()
+    let parts = Vec.new<echo.BlockPart>()
+    for z in 0u64..4u64 {
+        parts.push(echo.BlockPart { state: "demo:metal_$z" })
+        for y in 0u64..4u64 {
+            runs.push(echo.BlockRun { x: 0, y: y.to_i32(), z: z.to_i32(), part: z.to_u32(), length: 4 })
+        }
+    }
+    let spec = echo.BlueprintSpec { name: "Foundry", palette: move parts, runs: move runs }
+    let .Ok(model) = echo.Blueprint.compile(move spec) else { assert false; return }
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_click(sim, "blueprint.legend")
+        let .Inspect(next) = draw_blueprint(model, PlanView {}, 0.0f32, 0.0f32, 370.0f32) else { assert false; return }
+        assert glyph(sim, "blueprint.count") == "32/64" && shown(sim, "blueprint.page")
+        assert glyph(sim, "blueprint.quantity.0") == "x8" && glyph(sim, "blueprint.quantity.2") == "x8"
+        assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+            st.tree.len() < 20 && st.surfaces.len() < 750
+        })
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.page")
+        let .Inspect(page) = draw_blueprint(model, next, 0.0f32, 0.0f32, 370.0f32) else { assert false; return }
+        assert glyph(sim, "blueprint.part.0") == "demo:metal_3"
+        assert page.start == 32 && page.legend == 0
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.page")
+        let .Inspect(first) = draw_blueprint(model, page, 0.0f32, 0.0f32, 370.0f32) else { assert false; return }
+        assert glyph(sim, "blueprint.offset") == "#33" && first.start == 0
+    }
+}
+
+test "blueprint pages fit extreme spans without walking a long run or leaking surfaces" {
+    let spec = echo.BlueprintSpec { name: "Span", palette: [echo.BlockPart { state: "demo:metal" }], runs: [
+        echo.BlockRun { x: -2147483647, y: 0, z: 0, part: 0 },
+        echo.BlockRun { x: 0, y: 0, z: 0, part: 0, length: 1000000 }
+    ] }
+    let .Ok(model) = echo.Blueprint.compile(move spec) else { assert false; return }
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_click(sim, "blueprint.page")
+        let action = draw_blueprint(model, PlanView {}, 10.0f32, 5.0f32, 370.0f32)
+        assert glyph(sim, "blueprint.count") == "1/1000001" && glyph(sim, "blueprint.offset") == "#1"
+        let .Inspect(next) = action else { assert false; return }
+        assert next.start == 1
+        marrow.sim_advance_frame(sim)
+        let _ = draw_blueprint(model, next, 10.0f32, 5.0f32, 139.0f32)
+        assert shown(sim, "blueprint.page") && glyph(sim, "blueprint.offset") == "#2"
+        let compact = if width("25/1000001") > 52.0f32 { "25 shown" } else { "25/1000001" }
+        assert glyph(sim, "blueprint.count") == compact
+        assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| {
+            if st.tree.len() > 16 || st.surfaces.len() > 900 { return false }
+            for (_, r, _) in st.surfaces {
+                if r.x < 10.0f32 || r.y < 5.0f32 || r.x + r.w > 149.0f32 || r.y + r.h > 87.0f32 { return false }
+            }
+            true
+        })
+    }
+}
+
+test "a comparison samples the visible slice only on request and a new view discards the sample" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "site")
+    let desk = blueprint_fixture()?
+    assert desk.reader.enter(0)
+    let site = InspectionSite { dim: 0, pos: echo.BlockPos { x: 2, y: 80, z: 4 } }
+    let target = echo.Ref { id: "demo:flue", kind: "minecraft:block", version: 1 }
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_register_block_state(sim, 81, "demo:flue", true, 0, 1.0f32, [])
+        marrow.sim_set_chunk_loaded(sim, 0, 0, 0, true)
+        marrow.WorldWrite.set_block(0, 2, 80, 4, 81)
+        assert session_frame(mut app) && !shown(sim, "blueprint.check")
+        app.desk.inspected = .Some(Inspected { label: "Part", target, site: .Some(site) })
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.check")
+        assert inspect_guide(mut app, session_frame)
+        marrow.sim_set_chunk_loaded(sim, 0, 0, 0, false)
+        marrow.sim_advance_frame(sim)
+        assert inspect_guide(mut app, session_frame)
+        assert glyph(sim, "blueprint.sample") == "Sample: 1 OK  3 missing  0 wrong  0 ?"
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.layer")
+        assert inspect_guide(mut app, session_frame)
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.check")
+        assert inspect_guide(mut app, session_frame) && !shown(sim, "blueprint.sample")
+        marrow.sim_advance_frame(sim)
+        assert inspect_guide(mut app, session_frame)
+        assert glyph(sim, "blueprint.sample") == "Sample: 0 OK  0 missing  0 wrong  3 ?"
+        marrow.sim_advance_frame(sim)
+        app.desk.inspected = .None
+        assert inspect_guide(mut app, session_frame) && !shown(sim, "blueprint.sample") && !shown(sim, "blueprint.check")
+    }
+}
+
+test "blueprint interactions require the previously drawn model, frame and viewport" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "works")
+    let desk = blueprint_fixture(true)?
+    let site = InspectionSite { dim: 0, pos: echo.BlockPos {} }
+    let target = echo.Ref { id: "demo:flue", kind: "minecraft:block", version: 1 }
+    desk.inspected = .Some(Inspected { label: "Origin", target, site: .Some(site) })
+    assert desk.reader.enter(0)
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        assert inspect_guide(mut app, session_frame)
+        for timed in [false, true] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, "blueprint.check")
+            if timed {
+                assert app.desk.reader.play()
+                app.desk.reader.advance(51)
+            } else { apply(mut app.desk, .Next) }
+            assert inspect_guide(mut app, session_frame)
+            assert app.desk.reader.position() == 1 && app.desk.plan.survey is .Idle
+            apply(mut app.desk, .Previous)
+            marrow.sim_advance_frame(sim)
+            assert inspect_guide(mut app, session_frame)
+        }
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.rotate")
+        assert inspect_guide(mut app, session_frame)
+        assert app.desk.plan.turns == 1
+        let anchor = echo.Ref { id: "demo:second", kind: "demo:build", version: 1 }
+        assert app.desk.reader.resume(echo.Plan { anchor, step: .Some("build") })
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 408 })
+        marrow.sim_advance_frame(sim)
+        assert inspect_guide(mut app, session_frame)
+        assert glyph(sim, "blueprint.view") == "All / 0" && glyph(sim, "blueprint.count") == "2/2"
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.check")
+        assert inspect_guide(mut app, session_frame)
+        assert app.desk.plan.survey is .Sample(_)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = 292 })
+        marrow.sim_advance_frame(sim)
+        assert inspect_guide(mut app, session_frame)
+        assert glyph(sim, "blueprint.count") == "1/2" && !shown(sim, "blueprint.sample")
+    }
+}

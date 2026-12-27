@@ -28,6 +28,13 @@ priv struct Report {
     row_height: u64 = 13
 }
 
+// An invalid first load has no previous view. Once active, a failed reload
+// keeps the whole session and changes only its diagnostic.
+priv enum Inspector {
+    Unavailable { reason: str }
+    Active { session: echo.Session<Report>, warning: Option<str> }
+}
+
 priv fn show_branch(snapshot: echo.Snapshot, root: echo.Ref, mut rows: Vec<Row>) -> Result<(), str> {
     // Reserve one row for the subject. A single excess leaf rejects the report,
     // so don't build paths or copy the rest of an oversized branch.
@@ -138,17 +145,21 @@ priv fn draw_inspector(inspector: Inspector) needs { marrow.Ui } {
     }
 }
 
-/// The first HUD frame reads current config. Later updates arrive through
-/// Marrow's reload hook, never by scanning assets in the draw loop.
+priv fn install(move inspector: Inspector) -> u64 needs { marrow.Core } {
+    let .Ok(handle) = std.hot.try_box_new_shared<Inspector>(move inspector) else { return 0 }
+    marrow.Core.state_handle_set(handle)
+    if marrow.Core.state_handle_get() == handle { return handle }
+    let _ = std.hot.try_box_drop<Inspector>(handle)
+    0
+}
+
+/// Either a HUD frame or a reload can open the inspector first.
 priv fn hud(open: () -> Inspector) from { open } needs { marrow.Core, marrow.Ui } {
     let handle = marrow.Core.state_handle_get()
     if handle == 0 {
         let inspector = open()
         draw_inspector(inspector)
-        if std.hot.try_box_new_shared<Inspector>(move inspector) is .Ok(h) {
-            marrow.Core.state_handle_set(h)
-            if marrow.Core.state_handle_get() != h { let _ = std.hot.try_box_drop<Inspector>(h) }
-        }
+        let _ = install(move inspector)
         return
     }
     match std.hot.try_box_claim<Inspector>(handle) {
@@ -161,11 +172,32 @@ priv fn hud(open: () -> Inspector) from { open } needs { marrow.Core, marrow.Ui 
     }
 }
 
-priv fn update(change: (move Inspector) -> Inspector) from { change } needs { marrow.Core } {
+// Anchor the pre-edit report before a reload can save a next-launch catalog.
+priv fn update(open: () -> Inspector, change: (move echo.Session<Report>, move Option<str>) -> Inspector) from { open, change } needs { marrow.Core } {
     let handle = marrow.Core.state_handle_get()
-    if handle == 0 { return }
-    if std.hot.try_box_claim<Inspector>(handle) is .Claimed { value } {
-        let _ = std.hot.try_box_put<Inspector>(handle, change(move value))
+    loop {
+        let fresh = handle == 0
+        if fresh {
+            handle = install(open())
+            if handle == 0 { return }
+        }
+        match std.hot.try_box_claim<Inspector>(handle) {
+            .Claimed { value } => {
+                let current = if !fresh && value is .Unavailable(_) { open() } else { move value }
+                let next: Inspector = match move current {
+                    .Active { session, warning } => change(move session, move warning),
+                    .Unavailable(reason) => .Unavailable(move reason),
+                }
+                let _ = std.hot.try_box_put<Inspector>(handle, move next)
+                return
+            },
+            .Busy => return,
+            .Invalid => {
+                marrow.Core.state_handle_set(0)
+                if fresh { return }
+                handle = 0
+            },
+        }
     }
 }
 

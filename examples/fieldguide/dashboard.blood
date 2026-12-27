@@ -175,3 +175,33 @@ priv fn overlay(mut board: Dashboard) needs { marrow.Ui } {
         marrow.Ui.pop_clip()
     }
 }
+
+priv fn inspect_block(mut board: Dashboard, passive: bool) needs { marrow.Assets, marrow.Core, marrow.WorldRead } {
+    if board.lens.slot.is_none() {
+        let .Ok(slot) = meter(.Block) else { return }
+        let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+        board.lens = match load_lens(mut data) {
+            .Ok(lens) => move lens,
+            .Err(reason) => { marrow.Core.log(.Warn, reason); Lens {} },
+        }
+        match optional_document<OverlaySettings>("fieldguide:book.json", mut data) {
+            .Ok(.None) => (),
+            .Ok(.Some(settings)) => {
+                let scale = settings.inspection.widget.scale
+                if scale >= echo.MIN_WIDGET_SCALE && scale <= echo.MAX_WIDGET_SCALE {
+                    board.lens.style = settings.inspection
+                } else { marrow.Core.log(.Warn, "Invalid inspection scale; using default") }
+            },
+            .Err(reason) => marrow.Core.log(.Warn, reason),
+        }
+        slot.fallback = board.lens.style.widget
+        slot.text = "Aim at a block"
+        board.lens.slot = .Some(board.meters.len())
+        board.meters.push(move slot)
+        resolve_widgets(mut board)
+    }
+    board.lens.displayed = false
+    let .Some(i) = board.lens.slot else { return }
+    if !passive || !board.meters[i].widget.visible { board.lens.card = .None; return }
+    observe(mut board.lens)
+}

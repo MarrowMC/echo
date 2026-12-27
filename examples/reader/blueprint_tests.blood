@@ -1,0 +1,413 @@
+namespace reader
+
+priv fn tower() -> echo.BlueprintSpec {
+    let wall = echo.Ref { id: "works:brick", kind: "demo:part", version: 2 }
+    let lamp = echo.Ref { id: "works:lamp", kind: "demo:part", version: 1 }
+    echo.BlueprintSpec {
+        name: "Beacon", as_recipe: true,
+        palette: [
+            echo.BlockPart { state: "works:casing", name: "Brick", item: .Some(wall.clone()) },
+            echo.BlockPart { state: "works:light[lit=true]", name: "Lamp", item: .Some(move lamp) },
+            echo.BlockPart { state: "works:casing[cap=yes]", name: "Brick", item: .Some(move wall) }
+        ],
+        runs: [
+            echo.BlockRun { x: 2, y: 8, z: -2, part: 1 },
+            echo.BlockRun { x: -1, y: -1, z: 4, part: 0, length: 3 },
+            echo.BlockRun { x: 3, y: 8, z: -2, part: 2 },
+            echo.BlockRun { x: 0, y: -1, z: -2, part: 0 }
+        ]
+    }
+}
+
+test "blueprint layers and cells use signed local positions, not input order or bounding volume" {
+    let .Ok(model) = echo.Blueprint.compile(tower()) else { assert false; return }
+    assert model.name() == "Beacon" && model.count() == 6
+    assert model.parts().len() == 3 && model.parts()[1].state == "works:light[lit=true]"
+    let layers = model.layers()
+    assert layers.len() == 2 && layers[0].y == -1 && layers[1].y == 8
+    assert layers[0].first == 0 && layers[0].count == 4 && layers[1].first == 4 && layers[1].count == 2
+    assert layers[0].totals.len() == 1 && layers[0].totals[0].part == 0 && layers[0].totals[0].count == 4
+    assert layers[1].totals.len() == 2 && model.totals().len() == 3
+    let cells: [(i32, i32, i32, u32); 6] = [(0,-1,-2,0), (-1,-1,4,0), (0,-1,4,0), (1,-1,4,0), (2,8,-2,1), (3,8,-2,2)]
+    for i in 0..cells.len() {
+        let (x,y,z,part) = cells[i]
+        let pos = echo.BlockPos { x, y, z }
+        assert model.cell(i) is .Some(cell) && cell.pos == pos && cell.part == part
+        assert model.part_at(pos) == .Some(part)
+    }
+    assert model.cell(6).is_none() && model.cell(0xFFFF_FFFF_FFFF_FFFFu64).is_none()
+    for gap in [echo.BlockPos { x: 2, y: -1, z: 4 }, echo.BlockPos { x: 2, y: 0, z: -2 }, echo.BlockPos { y: -1, z: -1 }] {
+        assert model.part_at(gap).is_none()
+    }
+}
+
+test "blueprint paging reaches the far end of a million cells without constructing the prefix" {
+    let spec = tower()
+    spec.runs = [echo.BlockRun { x: -500000, y: 0, z: 0, part: 2, length: 1000000 }]
+    let .Ok(model) = echo.Blueprint.compile(move spec) else { assert false; return }
+    assert model.count() == 1000000 && model.layers()[0].totals[0].count == 1000000
+    let seen = 0u64
+    let after = model.visit(999990, 8, { cell =>
+        assert cell.pos.x.to_i64() == 499990 + seen.to_i64() && cell.part == 2
+        seen += 1
+        if seen == 3 { .Stop } else { .Continue }
+    })
+    assert seen == 3 && after == 999993
+    assert model.visit(after, 0, { _ => assert false; .Continue }) == after
+    let end = model.visit(after, 0xFFFF_FFFF_FFFF_FFFFu64, { cell =>
+        assert cell.pos.x.to_i64() == 499990 + seen.to_i64()
+        seen += 1
+        .Continue
+    })
+    assert seen == 10 && end == 1000000
+    assert model.visit(end, 1, { _ => assert false; .Stop }) == end
+}
+
+test "blueprint compiler rejects overlap, wraparound and invalid palette references before publication" {
+    for bad in [
+        echo.BlockRun { x: -2, y: -1, z: 4, part: 0, length: 2 },
+        echo.BlockRun { x: 1, y: -1, z: 4, part: 1 },
+        echo.BlockRun { x: 2, y: 8, z: -2, part: 1 },
+        echo.BlockRun { x: 2147483647, y: 0, z: 0, length: 2, part: 1 },
+        echo.BlockRun { x: 0, y: 0, z: 0, length: 0, part: 1 },
+        echo.BlockRun { x: 0, y: 0, z: 0, part: 3 }
+    ] {
+        let spec = tower()
+        spec.runs.push(bad)
+        assert echo.Blueprint.compile(move spec).is_err()
+    }
+    for state in ["", "lamp", "demo:lamp[lit=]", "demo:lamp[lit=true,lit=false]"] {
+        let spec = tower()
+        spec.palette[0].state = state.clone()
+        assert echo.Blueprint.compile(move spec).is_err()
+    }
+}
+
+test "blueprint placement rotates around the pivot, reflects before rotation and refuses overflow" {
+    let point = echo.BlockPos { x: 2, y: -3, z: 5 }
+    let origin = echo.BlockPos { x: -40, y: 100, z: 20 }
+    let offsets: [(i32, i32); 4] = [(2,5), (-5,2), (-2,-5), (5,-2)]
+    for i in 0..4 {
+        let pose = echo.BlueprintPose { origin, turns: i.to_u8() }
+        let (x,z) = offsets[i]
+        let placed = echo.BlockPos { x: -40 + x, y: 97, z: 20 + z }
+        assert pose.project(point) == .Some(placed)
+        assert pose.local(placed) == .Some(point)
+    }
+    let flipped = echo.BlueprintPose { origin, turns: 5, mirror_x: true }
+    let placed = echo.BlockPos { x: -45, y: 97, z: 18 }
+    assert flipped.project(point) == .Some(placed) && flipped.local(placed) == .Some(point)
+    let edge = echo.BlockPos { x: -2147483648, z: 2147483647 }
+    let pose = echo.BlueprintPose { turns: 2 }
+    assert pose.project(edge).is_none() && pose.local(edge).is_none()
+    let translated = echo.BlueprintPose { origin: edge }
+    assert translated.project(echo.BlockPos { z: 1 }).is_none()
+    assert translated.local(echo.BlockPos {}).is_none()
+}
+
+test "blueprint comparison never turns a missing reading or omitted property into a mismatch" {
+    let .Ok(b) = echo.Blueprint.compile(tower()) else { assert false; return }
+    let light = echo.BlockPos { x: 2, y: 8, z: -2 }
+    assert b.compare(light, .Unknown) == .Unknown
+    assert b.compare(light, .Empty) == .Missing
+    assert b.compare(echo.BlockPos {}, .Empty) == .Unspecified
+    let samples: [(str, echo.BlockMatch); 4] = [
+        ("works:light[waterlogged=false,lit=true]", .Matches),
+        ("works:light[lit=false]", .Different), ("works:light", .Unknown), ("other:light[lit=true]", .Different)
+    ]
+    for (text, expected) in samples {
+        let .Some(state) = echo.BlockState.parse(text) else { assert false; return }
+        assert b.compare(light, .Loaded(move state)) == expected
+    }
+}
+
+test "blueprint volume bridge respects YZX offsets, skipped slots, row boundaries and an explicit run budget" {
+    let palette: Vec<Option<echo.BlockPart>> = [.Some(echo.BlockPart { state: "test:wall" }), .None, .Some(echo.BlockPart { state: "test:core" })]
+    let blocks: [u16; 12] = [1,0,0, 0,0,1, 1,2,1, 1,1,1]
+    let volume = echo.BlockVolume { width: 3, height: 2, length: 2, offset: echo.BlockPos { x: -2, z: 3 } }
+    let .Ok(spec) = echo.BlueprintSpec.from_volume("Mill", volume, palette, blocks, 3) else { assert false; return }
+    assert spec.runs.len() == 3 && spec.runs[0].length == 2 && spec.runs[1].length == 2
+    let .Ok(model) = echo.Blueprint.compile(move spec) else { assert false; return }
+    assert model.count() == 5 && model.layers().len() == 2
+    assert model.part_at(echo.BlockPos { x: -2, z: 3 }).is_none()
+    assert model.part_at(echo.BlockPos { x: -2, z: 4 }) is .Some(w) && model.parts()[w.to_u64()].state == "test:wall"
+    assert model.part_at(echo.BlockPos { x: -1, y: 1, z: 3 }) is .Some(c) && model.parts()[c.to_u64()].state == "test:core"
+    assert echo.BlueprintSpec.from_volume("Mill", volume, palette, blocks, 2).is_err()
+    assert echo.BlueprintSpec.from_volume("Mill", volume, palette, blocks[0..11], 3).is_err()
+    assert echo.BlueprintSpec.from_volume("Mill", volume, palette.view_of()[0..2], blocks, 3).is_err()
+    volume.offset.x = 2147483647
+    assert echo.BlueprintSpec.from_volume("Mill", volume, palette, blocks, 3).is_err()
+}
+
+priv fn furnace() -> echo.Ref { echo.Ref { id: "works:furnace", kind: "works:machine", version: 4 } }
+priv fn shell() -> echo.Ref { echo.Ref { id: "brick:shell", kind: "brick:assembly", version: 2 } }
+
+test "a registered build is discoverable by exact contract and derives one bill of materials without owning the browser" {
+    let c = echo.Catalog.new()
+    let key = shell()
+    let anchor = furnace()
+    let other = echo.Ref { id: "works:mill", kind: anchor.kind.clone(), version: 4 }
+    assert c.add_blueprint(key, anchor, tower()).is_ok()
+    assert c.add(other, .None).is_ok()
+    assert c.add(anchor, .None).is_ok()
+    assert c.add_blueprint(key, other, tower()) is .Err(.Duplicate(_))
+    let s = echo.Catalog.publish(move c)
+    let .Ok(children) = s.discover_view(anchor) else { assert false; return }
+    assert children.len() == 1 && children[0] == key
+    assert s.blueprint(anchor, key) is .Some(model) && model.count() == 6
+    assert s.blueprint(other, key).is_none()
+    let wrong = key.clone()
+    wrong.version = 3
+    assert s.blueprint(anchor, wrong).is_none()
+    let .Ok(offers) = s.recipes(anchor) else { assert false; return }
+    assert offers.len() == 1 && offers[0].key == key && offers[0].name == "Beacon"
+    let plan = echo.Plan { anchor: anchor.clone() }
+    assert plan.choose(s, key).is_ok()
+    let .Some(recipe) = plan.recipe else { assert false; return }
+    assert recipe.materials.len() == 2
+    assert recipe.materials[0].quantity == 5 && recipe.materials[0].item is .Some(item) && item.id == "works:brick" && item.version == 2
+    assert recipe.materials[1].quantity == 1 && recipe.materials[1].name == "Lamp"
+    assert plan.recipe_status(s) == .Available
+    let next = echo.Catalog.new()
+    let larger = tower()
+    larger.runs[1].length = 4
+    assert next.add(anchor, .None).is_ok() && next.add_blueprint(key, anchor, move larger).is_ok()
+    assert plan.recipe_status(echo.Catalog.publish(move next)) == .Changed
+}
+
+test "failed blueprint registration never leaves a stub or a partial recipe" {
+    let draft = echo.Catalog.new()
+    assert draft.add(furnace(), .None).is_ok()
+    let missing = tower()
+    missing.palette[1].item = .None
+    assert draft.add_blueprint(shell(), furnace(), move missing).is_err()
+    let huge = tower()
+    huge.runs = [echo.BlockRun { x: -2147483648, y: 0, z: 0, part: 0, length: 4294967295 }, echo.BlockRun { x: 0, y: 1, z: 0, part: 2 }]
+    assert draft.add_blueprint(shell(), furnace(), move huge).is_err()
+    let preview = tower()
+    preview.as_recipe = false
+    assert draft.add_blueprint(shell(), furnace(), move preview).is_ok()
+    let s = echo.Catalog.publish(move draft)
+    assert s.recipes(furnace()) is .Ok(rows) && rows.is_empty()
+    assert s.blueprint(furnace(), shell()).is_some()
+    let orphan = echo.Catalog.new()
+    assert orphan.add_blueprint(shell(), furnace(), tower()).is_ok()
+    let disconnected = echo.Catalog.publish(move orphan)
+    assert disconnected.blueprint(furnace(), shell()).is_none()
+}
+
+priv const BUILD_ASSET: str = """
+[{"key":{"id":"brick:shell","kind":"brick:assembly","version":2},
+  "target":{"id":"works:furnace","kind":"works:machine","version":4},
+  "blueprint":{"name":"Arch","palette":[{"state":"brick:frame"}],"runs":[{"x":0,"y":2,"z":1,"part":0,"length":3}]}}]
+"""
+
+priv const BUILD_PAGE: str = """
+{"anchor":{"id":"works:furnace","kind":"works:machine","version":4},
+ "frames":[{"id":"fit","duration_ms":20,"blueprint":{"id":"brick:shell","kind":"brick:assembly","version":2}},
+           {"id":"test","duration_ms":30,"visual":"works:test"}],
+ "editions":[{"locale":"en_us","title":"Furnace","summary":"Build it","keywords":[],"captions":{"fit":"Lay bricks","test":"Light"}}]}
+"""
+
+test "a guide frame resolves only its exact blueprint from the same published asset snapshot" {
+    let assets = Map.new<str, str>()
+    assets.insert("brick:model.json", BUILD_ASSET.clone())
+    let .Ok((catalog, _)) = echo.index_content([furnace()], assets) else { assert false; return }
+    let lessons = echo.lesson_index_json(["works:guide/furnace.json"])
+    assets.insert("works:guide/furnace.json", BUILD_PAGE.clone())
+    let .Ok(reader) = echo.Reader.from_pack(catalog, lessons, { name => assets.lookup(name) }, "en_us") else { assert false; return }
+    assert reader.blueprint().is_none() && reader.enter(0)
+    assert reader.blueprint() is .Some(b) && b.name() == "Arch" && b.count() == 3
+    assert reader.next() && reader.blueprint().is_none()
+    assert reader.previous() && reader.blueprint().is_some()
+    assert reader.back() && reader.blueprint().is_none()
+    assets.insert("works:guide/furnace.json", BUILD_PAGE.replace("brick:assembly", "brick:old"))
+    assert echo.Reader.from_pack(catalog, lessons, { name => assets.lookup(name) }, "en_us") is .Err(error) && error.describe().contains("brick:shell")
+}
+
+test "the pack importer rejects conflicting or malformed geometry at the declaring asset" {
+    let assets = Map.new<str, str>()
+    for raw in [
+        BUILD_ASSET.replace("length", "lenght"), BUILD_ASSET.replace("brick:frame", "bad"),
+        BUILD_ASSET.replace("\"part\":0", "\"part\":1"),
+        BUILD_ASSET.replace("\"blueprint\":", "\"payload\":{},\"blueprint\":"),
+        BUILD_ASSET.replace("\"blueprint\":", "\"recipe\":{\"name\":\"Extra\",\"materials\":[]},\"blueprint\":")
+    ] {
+        assets.insert("brick:model.json", raw.clone())
+        let .Err(issue) = echo.index_content([furnace()], assets) else { assert false; return }
+        assert issue.describe().contains("brick:model.json[0]") && issue.describe().contains("brick:shell")
+    }
+    assets.clear()
+    assets.insert("works:hijack.json", BUILD_ASSET.clone())
+    assert echo.index_content([furnace()], assets) is .Err(.WrongPublisher { .. })
+}
+
+test "a browser can page just builds without decoding every provider or requiring a recipe" {
+    let target = furnace()
+    let draft = echo.Catalog.new()
+    assert draft.add(target, .None).is_ok()
+    for i in 0..200 {
+        let decoration = echo.Ref { id: "art:label_$i", kind: "decor:caption", version: 1 }
+        assert draft.add(decoration, .Some(target.clone())).is_ok()
+    }
+    for id in ["works:west", "addon:arch", "works:east"] {
+        let spec = tower()
+        spec.name = "Drawing $id"
+        spec.as_recipe = id == "works:east"
+        let key = echo.Ref { id: id.clone(), kind: "works:example", version: 1 }
+        assert draft.add_blueprint(key, target, move spec).is_ok()
+    }
+    let s = echo.Catalog.publish(move draft)
+    let .Ok(builds) = s.blueprints(target) else { assert false; return }
+    assert builds.len() == 3 && builds[0].key.id == "addon:arch" && builds[2].key.id == "works:west"
+    assert builds[1].model.name() == "Drawing works:east"
+    assert s.recipes(target) is .Ok(offers) && offers.len() == 1 && offers[0].key == builds[1].key
+    for offer in builds {
+        assert s.blueprint(target, offer.key) is .Some(b) && b.name() == "Drawing ${offer.key.id}"
+        assert s.blueprints(offer.key) is .Ok(none) && none.is_empty()
+    }
+    let older = echo.Ref { id: target.id.clone(), kind: target.kind.clone(), version: 3 }
+    assert s.blueprints(older) is .Err(.Incompatible { .. }) && s.blueprint(older, builds[0].key).is_none()
+}
+
+test "a projection clips spans to a requested row, preserving gaps and i32 endpoints" {
+    let spec = tower()
+    spec.runs = [
+        echo.BlockRun { x: -10, y: 1, z: -4, part: 0, length: 10 },
+        echo.BlockRun { x: 0, y: 1, z: -4, part: 1 },
+        echo.BlockRun { x: 4, y: 1, z: -4, part: 2, length: 7 },
+        echo.BlockRun { x: -10, y: 1, z: -3, part: 0, length: 10 },
+        echo.BlockRun { x: 2147483646, y: 2, z: -4, part: 0, length: 2 }
+    ]
+    let .Ok(b) = echo.Blueprint.compile(move spec) else { assert false; return }
+    let start = echo.BlockPos { x: -3, y: 1, z: -4 }
+    let spans = Vec.new<echo.BlockRun>()
+    b.visit_row(start, 9, { run => spans.push(run); .Continue })
+    assert spans.len() == 3
+    assert spans[0].x == -3 && spans[0].length == 3 && spans[0].part == 0
+    assert spans[1].x == 0 && spans[1].length == 1 && spans[1].part == 1
+    assert spans[2].x == 4 && spans[2].length == 2 && spans[2].part == 2
+    b.visit_row(start, 0, { _ => assert false; .Stop })
+    b.visit_row(echo.BlockPos { x: 1, y: 1, z: -4 }, 3, { _ => assert false; .Stop })
+    let clipped = 0u64
+    b.visit_row(start, 4294967295, { _ => clipped += 1; .Stop })
+    assert clipped == 1
+    b.visit_row(echo.BlockPos { x: 2147483647, y: 2, z: -4 }, 12, { cell =>
+        assert cell.x == 2147483647 && cell.length == 1
+        clipped += 1
+        .Continue
+    })
+    assert clipped == 2
+    let pivot = echo.BlueprintPose { turns: 1, mirror_x: true }
+    let (x,z) = pivot.offset_xz(echo.BlockPos { x: -2147483648, z: 7 })
+    assert x == -7 && z == 2147483648i64
+}
+
+test "checking a build samples only an explicit transformed window and never reads overflow coordinates" {
+    let .Ok(b) = echo.Blueprint.compile(tower()) else { assert false; return }
+    let pose = echo.BlueprintPose { origin: echo.BlockPos { x: 100, y: 64, z: 10 }, turns: 1 }
+    let calls = Vec.new<echo.BlockPos>()
+    let sampled = b.compare_window(pose, 2, 4, { pos =>
+        calls.push(pos)
+        if pos.z == 10 { echo.BlockSample.Empty }
+        else if pos.z == 11 { echo.BlockSample.Unknown }
+        else {
+            let .Some(state) = echo.BlockState.parse("works:light[lit=true]") else { assert false; return .Unknown }
+            echo.BlockSample.Loaded(move state)
+        }
+    })
+    assert calls.len() == 4 && calls[0] == echo.BlockPos { x: 96, y: 63, z: 10 }
+    assert calls[3] == echo.BlockPos { x: 102, y: 72, z: 13 }
+    assert sampled.matches == 1 && sampled.missing == 1 && sampled.different == 1 && sampled.unknown == 1
+    let edge = echo.BlueprintPose { origin: echo.BlockPos { y: 2147483647 } }
+    let unknown = b.compare_window(edge, 4, 32, { _ => assert false; .Empty })
+    assert unknown.unknown == 2 && unknown.missing == 0 && unknown.matches == 0
+    assert b.subject_at(echo.BlockPos { x: 2, y: 8, z: -2 }) is .Some(part) && part.id == "works:light"
+    assert b.subject_at(echo.BlockPos {}).is_none()
+}
+
+test "misspelled declarations and excessive recipe labels identify the publisher and field" {
+    let assets = Map.new<str, str>()
+    let name = std.text.repeat("x", 49)
+    let offered = BUILD_ASSET.replace("\"name\":\"Arch\"", "\"name\":\"Arch\",\"as_recipe\":true")
+        .replace("\"state\":\"brick:frame\"", "\"state\":\"brick:frame\",\"name\":\"Frame\",\"item\":{\"id\":\"brick:frame\",\"kind\":\"demo:item\",\"version\":1}")
+    for (bad, field) in [(BUILD_ASSET.replace("blueprint", "bluepirnt"), "bluepirnt"),
+        (offered.replace("Arch", name), "blueprint.name"), (offered.replace("Frame", name), "palette[0].name")] {
+        assets.insert("brick:model.json", bad.clone())
+        let .Err(error) = echo.index_content([furnace()], assets) else { assert false; return }
+        let reason = error.describe()
+        assert reason.contains("brick:model.json[0]") && reason.contains(field)
+        if field != "bluepirnt" { assert reason.contains("48") }
+    }
+}
+
+test "an optional frame attachment cannot disappear behind an otherwise valid diagram" {
+    let assets = Map.new<str, str>()
+    assets.insert("brick:model.json", BUILD_ASSET.clone())
+    let .Ok((index, _)) = echo.index_content([furnace()], assets) else { assert false; return }
+    let page = "works:guide/furnace.json"
+    let lessons = echo.lesson_index_json([page.clone()])
+    let fallback = BUILD_PAGE.replace("\"blueprint\":", "\"visual\":\"works:diagram\",\"blueprint\":")
+    assets.insert(page.clone(), fallback.clone())
+    assert echo.Reader.from_pack(index, lessons, { name => assets.lookup(name) }, "en_us").is_ok()
+    assets.insert(page.clone(), fallback.replace("blueprint", "bluepirnt"))
+    let .Err(problem) = echo.Reader.from_pack(index, lessons, { name => assets.lookup(name) }, "en_us") else { assert false; return }
+    assert problem.describe().contains(page) && problem.describe().contains("frames[0].bluepirnt")
+}
+
+test "a streaming declaration reader accepts exactly one complete array" {
+    let assets = Map.new<str, str>()
+    for bad in ["[] []", "[]{}", "[", "[true]", "42", "${BUILD_ASSET}garbage", BUILD_ASSET.replace("\"length\":3", "\"length\":3,\"length\":4")] {
+        assets.insert("brick:bad.json", bad.clone())
+        assert echo.index_content([furnace()], assets).is_err()
+    }
+    assets.insert("brick:bad.json", " \t${BUILD_ASSET}\r\n")
+    assert echo.index_content([furnace()], assets).is_ok()
+}
+
+// This oracle enumerates the original dense grid, never the model's runs.
+test "sparse windows match the original volume across row breaks, holes and rotated pivots" (seed: u64) {
+    let labels: Vec<Option<echo.BlockPart>> = [.Some(echo.BlockPart { state: "a:left" }), .None, .Some(echo.BlockPart { state: "b:right" })]
+    let volume = echo.BlockVolume { width: 11, height: 5, length: 7, offset: echo.BlockPos { x: -5, y: -2, z: -3 } }
+    let raw = Vec.new<u16>()
+    let expected = Vec.new<echo.BlueprintCell>()
+    let random = seed
+    for i in 0u64..385u64 {
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let slot = (random >> 32u32) % 3
+        raw.push(slot.to_u16())
+        if slot == 1 { continue }
+        let pos = echo.BlockPos { x: (i % 11).to_i32() - 5, y: (i / 77).to_i32() - 2, z: (i / 11 % 7).to_i32() - 3 }
+        expected.push(echo.BlueprintCell { pos, part: (slot / 2).to_u32() })
+    }
+    let .Ok(spec) = echo.BlueprintSpec.from_volume("Mosaic", volume, labels, raw, 385) else { assert false; return }
+    spec.runs.reverse()
+    let .Ok(b) = echo.Blueprint.compile(move spec) else { assert false; return }
+    assert b.count() == expected.len()
+    let cursor = 0u64
+    let pose = echo.BlueprintPose { origin: echo.BlockPos { x: -100, y: 65, z: 200 }, turns: (seed % 4).to_u8(), mirror_x: seed % 3 == 0 }
+    let before = std.perf.heap_allocs()
+    while cursor < expected.len() {
+        let next = b.visit(cursor, 13, { cell =>
+            assert cell == expected[cursor] && b.part_at(cell.pos) == .Some(cell.part)
+            let .Some(world) = pose.project(cell.pos) else { assert false; return .Stop }
+            assert pose.local(world) == .Some(cell.pos)
+            cursor += 1
+            .Continue
+        })
+        assert cursor == next
+    }
+    assert std.perf.heap_allocs() == before
+    for y in 0u64..5u64 {
+        for z in 0u64..7u64 {
+            let start = echo.BlockPos { x: -3, y: y.to_i32() - 2, z: z.to_i32() - 3 }
+            let sampled: [u16; 6] = [1u16; 6]
+            b.visit_row(start, 6, { run =>
+                let x = (run.x + 3).to_u64()
+                for j in x..x + run.length.to_u64() { sampled[j] = run.part.to_u16() * 2 }
+                .Continue
+            })
+            for j in 0..6 { assert sampled[j] == raw[y * 77 + z * 11 + j + 2] }
+        }
+    }
+}

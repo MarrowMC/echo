@@ -1,0 +1,73 @@
+namespace wayfinder
+
+priv fn signal_frame() -> schematic.Schematic {
+    // Air is slot 1, not 0. The upper light starts a new Litematica packed word.
+    let frame = schematic.Schematic {
+        width: 5, height: 2, length: 4, offset_x: -3, offset_y: 6, offset_z: -1,
+        palette: ["minecraft:oak_log[axis=x]", "minecraft:air", "wayfinder:signal[facing=east,lit=true]"],
+        blocks: Vec.filled<u16>(40, 1), data_version: 3700,
+    }
+    frame.set(1, 0, 0, 0)
+    frame.set(2, 0, 0, 0)
+    frame.set(4, 0, 0, 0)
+    frame.set(0, 0, 3, 2)
+    frame.set(2, 1, 2, 2)
+    frame
+}
+
+priv fn import_frame(s: schematic.Schematic) -> Result<echo.Blueprint, str> {
+    let palette = Vec.new<Option<echo.BlockPart>>()
+    for state in s.palette {
+        if state == "minecraft:air" {
+            palette.push(.None)
+        } else if state == "minecraft:oak_log[axis=x]" {
+            palette.push(.Some(echo.BlockPart { state: state.clone(), name: "Beam",
+                item: .Some(echo.Ref { id: "minecraft:oak_log", kind: "minecraft:item", version: 1 }) }))
+        } else {
+            palette.push(.Some(echo.BlockPart { state: state.clone(), name: "Light" }))
+        }
+    }
+    let volume = echo.BlockVolume {
+        width: s.width, height: s.height, length: s.length,
+        offset: echo.BlockPos { x: s.offset_x, y: s.offset_y, z: s.offset_z },
+    }
+    let spec = echo.BlueprintSpec.from_volume("Signal frame", volume, palette.view_of(), s.blocks.view_of(), 4)?
+    echo.Blueprint.compile(move spec)
+}
+
+priv fn check_frame(raw: [u8], x: i32, y: i32, z: i32) {
+    let .Ok(decoded) = (try schematic.decode_schematic_auto(raw, 40)) else { assert false; return }
+    let .Ok(frame) = import_frame(decoded) else { assert false; return }
+    assert frame.name() == "Signal frame"
+    assert frame.count() == 5
+    assert frame.parts().len() == 2
+    assert frame.parts()[0].state == "minecraft:oak_log[axis=x]"
+    assert frame.parts()[0].name == "Beam"
+    assert frame.parts()[0].item is .Some(item) && item.id == "minecraft:oak_log"
+    assert frame.parts()[1].state == "wayfinder:signal[facing=east,lit=true]"
+    assert frame.parts()[1].name == "Light"
+    assert frame.parts()[1].item is .None
+    let i: u64 = 0
+    for (dx, dy, dz, part) in [(1i32, 0i32, 0i32, 0u32), (2, 0, 0, 0), (4, 0, 0, 0), (0, 0, 3, 1), (2, 1, 2, 1)] {
+        let .Some(cell) = frame.cell(i) else { assert false; return }
+        assert cell.pos.x == x + dx && cell.pos.y == y + dy && cell.pos.z == z + dz
+        assert cell.part == part
+        i += 1
+    }
+    assert frame.part_at(echo.BlockPos { x: x + 3, y, z }) is .None
+    assert frame.part_at(echo.BlockPos { x: x + 2, y: y + 1, z: z + 2 }) is .Some(1)
+}
+
+test "Marrow Sponge v2 and v3 preserve nonzero air, properties and offset in Echo" {
+    let frame = signal_frame()
+    check_frame(schematic.encode_sponge_v2(frame).view_of(), -3, 6, -1)
+    check_frame(schematic.encode_sponge_v3(frame).view_of(), -3, 6, -1)
+}
+
+test "Marrow structure NBT imports in local coordinates without a world offset" {
+    check_frame(schematic.encode_structure_nbt(signal_frame()).view_of(), 0, 0, 0)
+}
+
+test "Marrow Litematica preserves both light positions across the word boundary" {
+    check_frame(schematic.encode_litematic(signal_frame()).view_of(), -3, 6, -1)
+}

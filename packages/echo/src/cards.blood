@@ -1,8 +1,8 @@
 namespace echo
 
 /// A plain guide page. Only text may include LF or CRLF line breaks.
-/// Title, text, locale and keywords share ASSET_LIMIT UTF-8 bytes, including
-/// one separator per keyword. Use Lesson for timelines or multiple editions.
+/// Title, text, locale, keywords, and link IDs and kinds share ASSET_LIMIT UTF-8 bytes,
+/// including one separator per keyword. Use Lesson for timelines or multiple editions.
 @derive(std.Json)
 pub struct Article {
     pub title: str
@@ -36,35 +36,6 @@ priv fn is_card(raw: str) -> bool {
     false
 }
 
-// The derived decoder tolerates unknown fields. In a hand-written card that
-// can silently lose an entire guide page or an inspection line.
-priv fn named_field(names: [str], key: str) -> bool {
-    for name in names { if name == key { return true } }
-    false
-}
-
-priv fn check_fields(cursor: std.json.Cursor, path: str, required: [str], optional: [str]) -> Option<str> fails { std.json.Bad } {
-    if cursor.kind()? != .Object { return .Some("Expected an object for $path") }
-    let it = cursor
-    let seen = Set.new<str>()
-    loop {
-        let .Some(field) = it.next_field()? else { break }
-        let key = field.key_str()?
-        if !text_ok(key, ASSET_LIMIT) { return .Some("Invalid field name in $path") }
-        if !seen.insert(key.clone()) { return .Some("Duplicate field $path$key") }
-        // The values dictionary has open keys, not a schema of its own.
-        if required.is_empty() && optional.is_empty() { continue }
-        if named_field(required, key) || named_field(optional, key) { continue }
-        let names = required.to_vec()
-        for name in optional { names.push(name.clone()) }
-        return .Some("Unknown field $path$key. Expected: ${std.text.join(names, ", ")}")
-    }
-    for name in required {
-        if !seen.contains(name) { return .Some("Missing field $path$name") }
-    }
-    .None
-}
-
 priv fn card_problem(raw: str) -> Option<str> fails { std.json.Bad } {
     let root = std.json.Cursor.new(raw)
     if check_fields(root, "", ["block"], ["page", "detail"])? is .Some(error) { return .Some(move error) }
@@ -72,15 +43,8 @@ priv fn card_problem(raw: str) -> Option<str> fails { std.json.Bad } {
         let problem = check_fields(page, "page.", ["title", "text"], ["locale", "keywords", "links"])?
         if problem.is_some() { return move problem }
         if page.opt_field("links")? is .Some(links) {
-            if links.kind()? != .Array { return .Some("Expected an array for page.links") }
-            let items = links
-            let i = 0u64
-            loop {
-                let .Some(link) = items.next_elem()? else { break }
-                let issue = check_fields(link, "page.links[$i].", ["id", "kind", "version"], [])?
-                if issue.is_some() { return move issue }
-                i += 1
-            }
+            let issue = check_rows(links, "page.links", ["id", "kind", "version"], [])?
+            if issue.is_some() { return move issue }
         }
     }
     if root.opt_field("detail")? is .Some(detail) && detail.kind()? != .Null {
@@ -137,7 +101,7 @@ priv fn article_field(id: str, field: str, value: str, mut remaining: u64, multi
         if multiline && ch == '\n' { after_cr = false; continue }
         if after_cr { return .Err(invalid_card(id, "Use LF or CRLF for line breaks in $field")) }
         if multiline && ch == '\r' { after_cr = true; continue }
-        if ch < 32 || (ch >= 127 && ch <= 159) { return .Err(invalid_card(id, "Invalid control character in $field")) }
+        if line_control(ch) { return .Err(invalid_card(id, "Invalid control character in $field")) }
     }
     if after_cr { return .Err(invalid_card(id, "Use LF or CRLF for line breaks in $field")) }
     remaining -= value.len()

@@ -1,0 +1,20 @@
+namespace echo
+
+// A typo in an optional field such as length must not turn a wall into a
+// single block. Use the same closed-field check as single-file block cards.
+priv fn blueprint_problem(root: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    let error = check_fields(root, "blueprint.", ["name", "palette", "runs"], ["as_recipe"])?
+    if error.is_some() { return move error }
+    let .Some(parts) = root.opt_field("palette")? else { return .Some("missing blueprint.palette") }
+    let problem = check_rows(parts, "blueprint.palette", ["state"], ["name", "item"], "item")?
+    if problem.is_some() { return move problem }
+    let .Some(runs) = root.opt_field("runs")? else { return .Some("missing blueprint.runs") }
+    check_rows(runs, "blueprint.runs", ["x", "y", "z", "part"], ["length"])?
+}
+
+priv fn read_blueprint(root: std.json.Cursor) -> Result<BlueprintSpec, str> {
+    let .Ok(problem) = try blueprint_problem(root) else { return .Err("malformed blueprint") }
+    if problem is .Some(reason) { return .Err(move reason) }
+    let .Ok(spec) = try std.json.Cursor.decode<BlueprintSpec>(root) else { return .Err("invalid blueprint field type or coordinate range") }
+    .Ok(move spec)
+}

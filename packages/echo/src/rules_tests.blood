@@ -16,7 +16,8 @@ test "a signal needs a full consecutive window, not a sum of samples" {
     assert !off.met() && off.elapsed == 0 && off.reason is .Failed
     let .Some(absent) = t.observe("jetty", 102, .None) else { assert false; return }
     assert absent.elapsed == 0 && absent.reason is .Unobserved
-    assert absent.explain() != off.explain()
+    assert off.explain() == "0/100 ticks: condition failed"
+    assert absent.explain() == "0/100 ticks: no observation"
 }
 
 test "a gap restarts the clock and stale data cannot extend a streak" {
@@ -36,15 +37,20 @@ test "a gap restarts the clock and stale data cannot extend a streak" {
 }
 
 test "comparisons distinguish inclusive bounds from unknown numbers" {
-    let upper = Threshold { comparison: .AtMost, value: 3.0f64 }
-    let low = Threshold { comparison: .Below, value: 3.0f64 }
-    let exact = Threshold { comparison: .Equal, value: 3.0f64 }
-    assert upper.test(3.0f64) == .Some(true)
-    assert low.test(3.0f64) == .Some(false)
-    assert exact.test(3.0f64) == .Some(true)
-    assert exact.test(2.0f64) == .Some(false)
     let nan = std.f64.from_bits(0x7FF8000000000000u64)
-    assert upper.test(nan).is_none()
-    let unavailable = Threshold { comparison: .Above, value: nan }
-    assert unavailable.test(1.0f64).is_none()
+    for (comparison, below, equal, above) in [
+        (Comparison.Below, true, false, false),
+        (Comparison.AtMost, true, true, false),
+        (Comparison.Equal, false, true, false),
+        (Comparison.AtLeast, false, true, true),
+        (Comparison.Above, false, false, true),
+    ] {
+        let rule = Threshold { comparison, value: 3.0f64 }
+        assert rule.test(2.0f64) == .Some(below)
+        assert rule.test(3.0f64) == .Some(equal)
+        assert rule.test(4.0f64) == .Some(above)
+        assert rule.test(nan).is_none()
+        rule.value = nan
+        assert rule.test(1.0f64).is_none()
+    }
 }

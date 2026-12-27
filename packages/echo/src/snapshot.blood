@@ -7,6 +7,7 @@ pub struct Snapshot {
     priv order: Vec<u64>
     // Empty recipe views must borrow from the same owner as nonempty ones.
     priv no_recipes: [Recipe; 0] = []
+    priv no_builds: [BlueprintOffer; 0] = []
 }
 
 /// Take ownership of the draft and pay ordering and connectivity costs once.
@@ -20,6 +21,8 @@ pub fn Catalog.publish(move draft: Catalog) -> Snapshot {
     for recipes in mut offers {
         recipes.sort_by { a, b => a.key.id.cmp(b.key.id) }
     }
+    let models = draft.blueprints.values_view_mut()
+    for group in mut models { group.sort_by { a, b => a.key.id.cmp(b.key.id) } }
     let (order, starts) = index_forest(draft)
     draft.child_starts = move starts
     Snapshot { data: move draft, order: move order }
@@ -73,10 +76,6 @@ pub fn Snapshot.discover_view(s: Snapshot, target: Ref) -> Result<[Ref], Issue> 
     // Even an empty slice must borrow from the snapshot, not a temporary.
     .Ok(s.data.incoming.keys_view()[0..0])
 }
-
-/// A visitor can stop the walk without turning a successful read into an error.
-@derive(Copy, Eq)
-pub enum Visit { Continue, Stop }
 
 /// Visit the requested key, then each parent up to the root. The entire
 /// path is validated before the first callback, even for an early stop.

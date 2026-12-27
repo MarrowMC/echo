@@ -33,24 +33,27 @@ test "typed bindings decode the selected definition and preserve the source of r
     assert gate.key().id == "bridge:entry" && gate.target() == lane()
     assert !gate.evaluate(6) && gate.present(gate.evaluate(7)) == 7
     assert snapshot.bind<Gate, u32, bool, u32>(Ref { version: 2, ..lane() }, .None) is .Err(.Incompatible { .. })
-    for data in ["null", "{}", "false", "{\"minimum\":0}", "{\"minimum\":-1}"] {
+    let rejected: Vec<(str, str)> = [
+        ("null", "missing extension payload"),
+        ("{}", "invalid payload for test:gate@1"),
+        ("false", "invalid payload for test:gate@1"),
+        ("{\"minimum\":-1}", "invalid payload for test:gate@1"),
+        ("{\"minimum\":0}", "minimum must be positive"),
+    ]
+    for (data, expected) in rejected {
         let .Ok(bad) = gated(data) else { assert false; return }
         let result = Catalog.publish(move bad).bind<Gate, u32, bool, u32>(lane(), .None)
         let .Err(.InvalidExtension { id, origin, reason }) = result else { assert false; return }
-        assert id == "bridge:entry" && !reason.is_empty()
+        assert id == "bridge:entry" && reason == expected
         assert origin is .Some(o) && o.asset == "bridge:rules.json" && o.index == 1
     }
 }
 
 test "duplicate fields are never resolved by their order during payload conversion" {
     for raw in ["{\"minimum\":1,\"minimum\":2}", "{\"minimum\":2,\"minimum\":1}"] {
-        match gated(raw) {
-            .Err(error) => assert error is .Malformed("bridge:rules.json"),
-            .Ok(draft) => {
-                let result = Catalog.publish(move draft).bind<Gate, u32, bool, u32>(lane(), .None)
-                assert result is .Err(.InvalidExtension { .. })
-            },
-        }
+        let .Ok(draft) = gated(raw) else { assert false; return }
+        let result = Catalog.publish(move draft).bind<Gate, u32, bool, u32>(lane(), .None)
+        assert result is .Err(.InvalidExtension { id: "bridge:entry", reason: "invalid payload for test:gate@1", .. })
     }
 }
 
@@ -59,18 +62,23 @@ test "payloads require a parent and cannot compete with a recipe on the same key
     let raw = """
     [{"key":{"id":"bridge:entry","kind":"test:gate","version":1},"target":null,"payload":{"minimum":1}}]
     """
-    assert Catalog.load(index, { _ => .Some(raw.clone()) }) is .Err(.InvalidExtension { .. })
     let both = raw.replace("null", "{\"id\":\"road:west\",\"kind\":\"test:lane\",\"version\":1},\"recipe\":{\"name\":\"Bridge\",\"materials\":[]}")
-    assert Catalog.load(index, { _ => .Some(both.clone()) }) is .Err(.InvalidExtension { .. })
+    for source in [raw, both] {
+        let .Err(.InvalidExtension { id, origin, .. }) = Catalog.load(index, { _ => .Some(source.clone()) }) else { assert false; return }
+        assert id == "bridge:entry" && origin is .Some(o) && o.asset == "bridge:rules.json" && o.index == 0
+    }
 }
 
 test "a failed payload does not reserve its name or leak through a detached subject" {
     let subject = lane()
     let key = Ref { id: "gate:west", kind: "test:gate", version: 1 }
     let draft = Catalog.new()
-    let huge = ""
-    for _ in 0..ASSET_LIMIT { huge.push("a") }
-    assert draft.add_payload(key, subject, huge) is .Err(.TooLarge("gate:west"))
+    // Two quotes bring the encoded payload to exactly 65536 bytes.
+    let text = ""
+    for _ in 0..65534 { text.push("a") }
+    assert draft.add_payload(Ref { id: "gate:full", kind: "test:note", version: 1 }, subject, text).is_ok()
+    text.push("a")
+    assert draft.add_payload(key, subject, text) is .Err(.TooLarge("gate:west"))
     assert draft.add_payload(key, subject, Gate { minimum: 1 }).is_ok()
     assert draft.add_payload(key, subject, Gate { minimum: 2 }) is .Err(.Duplicate("gate:west"))
     let detached = Catalog.publish(move draft)

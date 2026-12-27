@@ -1,7 +1,15 @@
 namespace echo_index
 
 // The tool owns filesystem access. The same parser and resolver also run in game.
+pub struct IndexedContent {
+    catalog: str
+    lessons: Option<str>
+    sources: Map<str, str>
+}
+
 priv struct Build {
+    assets: Map<str, str>
+    pages: Map<str, str>
     index: str
     guide: Option<str>
     problems: Vec<str>
@@ -13,7 +21,7 @@ priv fn read_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
     let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, echo.ASSET_LIMIT) else {
         return .Err("cannot read $path as a regular file of at most 64 KiB")
     }
-    let .Ok(text) = try bytes.to_str() else { return .Err("not UTF-8: $path") }
+    let .Ok(text) = try std.bytes.Bytes.into_str(move bytes) else { return .Err("not UTF-8: $path") }
     .Ok(move text)
 }
 
@@ -70,6 +78,16 @@ priv fn scan_content(root: str, include_guide: bool, mut assets: Map<str, str>, 
     .Ok(())
 }
 
+// Once the draft is published, a failed dependent build cannot recover the
+// declaration site or expected contract from a missing target alone.
+priv fn build_failure(problems: Vec<str>, move reason: str) -> str {
+    if problems.is_empty() { return move reason }
+    let report = std.text.join(problems, "\n")
+    report.push("\n")
+    report.push(reason)
+    move report
+}
+
 priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool) -> Result<Build, str> needs { std.sys.Fs } {
     let assets = Map.new<str, str>()
     let pages = Map.new<str, str>()
@@ -83,13 +101,13 @@ priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool)
         problems.push(diagnostic.describe())
     }
     let snapshot = echo.Catalog.publish(move catalog)
-    let details = snapshot.block_details().map_err { move issue => issue.describe() }?
+    let details = snapshot.block_details().map_err { move issue => build_failure(problems, issue.describe()) }?
     let guide: Option<str> = .None
     let reader: Option<echo.Reader> = .None
     if include_guide {
         let manifest = echo.lesson_index_json(pages.keys())
         let book = echo.Reader.load(move snapshot, manifest, { name => pages.lookup(name) }, "en_us")
-        let built = book.map_err { move error => error.describe() }?
+        let built = book.map_err { move error => build_failure(problems, error.describe()) }?
         for i in 0..built.count() {
             let .Some(page) = built.result(i) else { continue }
             for link in page.links {
@@ -101,7 +119,8 @@ priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool)
         reader = .Some(move built)
         guide = .Some(move manifest)
     }
-    .Ok(Build { index: move index, guide: move guide, problems: move problems, reader: move reader, details: move details })
+    .Ok(Build { assets: move assets, pages: move pages, index: move index, guide: move guide,
+        problems: move problems, reader: move reader, details: move details })
 }
 
 // Resolve existing ancestors as well as the filename. Lexical normalization
@@ -192,8 +211,11 @@ priv fn preview_block(mut report: str, mut reader: echo.Reader, details: echo.Bl
 priv fn preview_batch(root: str, samples: [str], emit: str -> bool) -> Result<(), str> from { emit } needs { std.sys.Fs } {
     let build = compile_sources([], root, true)?
     let .Some(reader) = move build.reader else { return .Err("No guide loaded") }
+    // A broken declaration can be why the first sample has no subject.
+    let warnings = ""
+    for problem in build.problems { warnings.push("Warning: $problem\n") }
+    if !warnings.is_empty() && !emit(warnings) { return .Err("Cannot print preview") }
     let report = ""
-    for warning in build.problems { report.push("Warning: $warning\n") }
     if samples.is_empty() {
         build.details.visit_rules({ target, source, rule =>
             preview_rule(mut report, target, source, rule)
@@ -219,28 +241,39 @@ priv fn build_indexes(args: Vec<str>) -> Result<(), str> needs { std.sys.Stdio, 
     if args.len() != 3 && !include_guide {
         return .Err("usage: echo-index SUBJECTS.json CONTENT OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT [BLOCK_STATE ...] (CONTENT is a folder or publisher/card.json)")
     }
-    let subjects = canonical(args[0])?
+    let lessons: Option<str> = if include_guide { .Some(args[4].clone()) } else { .None }
+    write_indexes(args[0], args[1], args[2], lessons)
+}
+
+/// Keep the exact bytes consumed by the resolver. A pack may be published long
+/// after validation, when the author has already changed or deleted a draft.
+pub fn index_files(subjects: str, content: str, include_guide: bool) -> Result<IndexedContent, str> needs { std.sys.Stdio, std.sys.Fs } {
+    let build = assemble(subjects, content, include_guide)?
+    for message in build.problems { std.sys.Stdio.eprintln(message) }
+    let sources = move build.assets
+    let pages = Map.into_entries(move build.pages)
+    for (key, page) in move pages { sources.insert(move key, move page) }
+    .Ok(IndexedContent { catalog: move build.index, lessons: move build.guide, sources: move sources })
+}
+
+priv fn write_indexes(subjects: str, content: str, output: str, lessons: Option<str>) -> Result<(), str> needs { std.sys.Stdio, std.sys.Fs } {
+    let inputs = canonical(subjects)?
+    let selected = canonical(content)?
     // A single-file build must protect neighboring drafts as well as the input.
-    let content = canonical(args[1])?
-    let root = if content.ends_with(".json") {
-        let .Ok(folder) = try std.path.parent(content) else { return .Err("Expected publisher/card.json") }
+    let root = if selected.ends_with(".json") {
+        let .Ok(folder) = try std.path.parent(selected) else { return .Err("Expected publisher/card.json") }
         move folder
-    } else { move content }
-    let catalog = check_output(args[2], subjects, root)?
-    if include_guide {
-        let guide = check_output(args[4], subjects, root)?
+    } else { move selected }
+    let catalog = check_output(output, inputs, root)?
+    if lessons is .Some(path) {
+        let guide = check_output(path, inputs, root)?
         if catalog == guide { return .Err("use separate catalog and guide outputs") }
     }
-    let build = assemble(args[0], args[1], include_guide)?
-    for message in build.problems { std.sys.Stdio.eprintln(message) }
-    if build.guide is .Some(manifest) {
-        let .Ok(_) = try std.sys.Fs.write_atomic(args[4], manifest) else {
-            return .Err("cannot write ${args[4]}")
-        }
+    let files = index_files(subjects, content, lessons.is_some())?
+    if lessons is .Some(path) && files.lessons is .Some(manifest) {
+        let .Ok(_) = try std.sys.Fs.write_atomic(path, manifest) else { return .Err("cannot write $path") }
     }
-    let .Ok(_) = try std.sys.Fs.write_atomic(args[2], build.index) else {
-        return .Err("cannot write ${args[2]}")
-    }
+    let .Ok(_) = try std.sys.Fs.write_atomic(output, files.catalog) else { return .Err("cannot write $output") }
     .Ok(())
 }
 

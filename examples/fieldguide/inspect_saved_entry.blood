@@ -2,5 +2,5 @@ namespace fieldguide
 
 /// Pack authors opt into inspection and local storage independently.
 pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.WorldRead, marrow.Save } {
-    draw_client(true, world_frame, read_world, write_world, true, inspect_block)
+    draw_client(true, |mut app: App| { inspect_guide(mut app, world_frame) }, read_world, write_world, true, inspect_block)
 }

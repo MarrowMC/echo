@@ -27,16 +27,21 @@ test "contract diagnostics pinpoint a source and an actionable fix, even for a d
     assert issues[1].describe().contains("restore")
 }
 
-test "an isolated dependency loop produces one diagnostic and leaves valid branches intact" {
+test "a dependency loop is reported once at its closing edge, not for branches into it or beside it" {
     let c = Catalog.new()
+    // Sorts first, so the scan enters the loop from outside.
+    let tail = Ref { id: "a:entrance", kind: "a:node", version: 1 }
     let a = Ref { id: "a:link", kind: "a:node", version: 1 }
     let b = Ref { id: "b:link", kind: "a:node", version: 1 }
     let ok = Ref { id: "c:link", kind: "a:node", version: 1 }
     assert c.add(b, .Some(a.clone())).is_ok()
     assert c.add(a, .Some(b.clone())).is_ok()
+    assert c.add(tail, .Some(a.clone())).is_ok()
     assert c.add(ok, .None).is_ok()
+    for id in ["d:left", "d:right"] { assert c.add(Ref { id: id.clone(), ..ok.clone() }, .Some(ok.clone())).is_ok() }
     let problems = c.diagnostics()
     assert problems.len() == 1
-    assert problems[0].issue is .Cycle(_)
-    assert c.discover(ok).is_ok()
+    assert problems[0].owner == b && problems[0].expected == a && problems[0].origin.is_none()
+    assert problems[0].issue is .Cycle("a:link")
+    assert c.discover(ok) is .Ok(children) && children.len() == 2
 }

@@ -11,11 +11,28 @@ priv struct Display {
 
 priv fn valid_height(value: u64) -> bool { value >= 11 && value <= 18 }
 
+// A decoded map folds duplicate keys. Don't let an overwritten edit or an
+// unrecognized saved field disappear when the display is serialized again.
+priv fn all_fields_decoded(raw: str, expected: u64) -> bool {
+    let bytes: [u8] = raw
+    let cursor = std.json.Cursor.new(bytes)
+    let count = 0u64
+    while true {
+        let .Ok(field) = try cursor.next_field() else { return false }
+        if field.is_none() { break }
+        count += 1
+        if count > expected { return false }
+    }
+    count == expected
+}
+
 priv fn read_display() -> Result<Display, str> needs { marrow.Save } {
     let defaults = Display { format: 1, startup: "catalog", row_height: 13 }
     let raw = marrow.Save.cfg_get("display", std.json.encode(defaults))
     let .Ok(value) = try std.json.decode<Display>(raw) else { return .Err("Unreadable display settings") }
-    if value.format != 1 || !valid_height(value.row_height) { return .Err("Invalid display settings") }
+    if value.format != 1 || !valid_height(value.row_height) || !valid_catalog_name(value.startup) || !all_fields_decoded(raw, 3) {
+        return .Err("Invalid display settings")
+    }
     .Ok(move value)
 }
 
@@ -51,6 +68,7 @@ priv fn display_draft(saved: Display) -> Result<echo.Settings, str> {
 // Decode the entire request before accepting anything, including hidden changes.
 priv fn edit_display(mut session: echo.Session<Report>, input: str) -> Result<echo.AppliedSettings, str> needs { marrow.Save, marrow.Assets } {
     let .Ok(edits) = try std.json.decode<Map<str, str>>(input) else { return .Err("Expected a settings object") }
+    if !all_fields_decoded(input, edits.len()) { return .Err("Duplicate display option") }
     let next = read_display()?
     let draft = display_draft(next)?
     for i in 0..edits.len() {
@@ -79,5 +97,20 @@ priv fn edit_display(mut session: echo.Session<Report>, input: str) -> Result<ec
         })
         if !(accepted is .Ok(true)) { return .Err("Display settings not accepted") }
         .Ok(())
+    })
+}
+
+priv fn reload_display() needs { marrow.Core, marrow.Assets, marrow.Save } {
+    let request = marrow.Core.cfg_get_str("inspector.edit", "")
+    // Withdrawing an edit clears its rejection, but never opens an unseen inspector.
+    if request.is_empty() && marrow.Core.state_handle_get() == 0 { return }
+    update(start_configured, { move session, move _ =>
+        let warning: Option<str> = if request.is_empty() { .None } else {
+            match edit_display(mut session, request) {
+                .Ok(_) => .None,
+                .Err(reason) => .Some("Not applied: $reason"),
+            }
+        }
+        .Active { session: move session, warning: move warning }
     })
 }

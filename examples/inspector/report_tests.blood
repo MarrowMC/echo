@@ -1,9 +1,5 @@
 namespace inspector
 
-priv fn marker(id: str) -> echo.Ref {
-    echo.Ref { id: id.clone(), kind: "test:marker", version: 1 }
-}
-
 priv fn rejected_cost(width: u64) -> u64 {
     let root = marker("test:station")
     let draft = echo.Catalog.new()
@@ -23,6 +19,20 @@ priv fn rejected_cost(width: u64) -> u64 {
 
 test "a full inspector never copies the remaining subjects" {
     assert rejected_cost(MAX_ROWS) == rejected_cost(1000)
+}
+
+test "a branch may fill the inspector to its last row" {
+    let root = marker("test:station")
+    let draft = echo.Catalog.new()
+    assert draft.add(root, .None).is_ok()
+    for i in 0..MAX_ROWS - 1 { assert draft.add(marker("test:marker_$i"), .Some(root.clone())).is_ok() }
+    let snapshot = echo.Catalog.publish(move draft)
+    let rows = Vec.new<Row>()
+    assert show_branch(snapshot, root, mut rows).is_ok()
+    assert rows.len() == MAX_ROWS
+    // A second subject has nowhere to go, even without any contributions.
+    assert show_branch(snapshot, marker("test:marker_0"), mut rows) is .Err("Too many results; narrow the queried subjects")
+    assert rows.len() == MAX_ROWS
 }
 
 test "count intermediate links but render only leaves in breadth-first order" {
@@ -66,5 +76,118 @@ test "an unusable viewport emits no invalid or invisible inspector controls" {
             st.surfaces.len() == 1 && st.glyphs.len() == 2 && st.glyphs[0].x == 16.0f32 && st.glyphs[0].y == 37.0f32
         })
         assert visible
+    }
+}
+
+priv fn drawn_lines(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<str> needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    marrow.sim_advance_frame(sim)
+    hud(open_inspector)
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<str>>(sim, |mut st: marrow.SimState| {
+        let lines = Vec.new<str>()
+        for glyph in st.glyphs { lines.push(glyph.content.clone()) }
+        lines
+    })
+}
+
+test "rejected catalogs keep the drawn links and warnings, then a valid one replaces them" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let berth = marker("pier:berth")
+    put_asset(sim, "inspector/catalog.json", echo.index_json([berth.clone()], ["pilots:marks.json"]))
+    put_asset(sim, "inspector/orphan.json", echo.index_json([], []))
+    put_asset(sim, "inspector/unreadable.json", echo.index_json([berth.clone()], ["pilots:lost.json"]))
+    put_asset(sim, "inspector/malformed.json", "{")
+    put_asset(sim, "inspector/quiet.json", echo.index_json([berth], []))
+    put_asset(sim, "pilots/marks.json", """
+    [{"key":{"id":"pilots:light","kind":"test:marker","version":1},
+      "target":{"id":"pier:berth","kind":"test:marker","version":1}},
+     {"key":{"id":"pilots:flag","kind":"test:marker","version":1},
+      "target":{"id":"pier:mast","kind":"test:marker","version":1}},
+     {"key":{"id":"pilots:horn","kind":"test:marker","version":1},
+      "target":{"id":"pier:berth","kind":"test:marker","version":2}}]
+    """)
+    let berth_query = "{\"id\":\"pier:berth\",\"kind\":\"test:marker\",\"version\":1}"
+    put_asset(sim, "inspector/queries.json", "[$berth_query]")
+    let report = [
+        "Echo  /  Extension explorer    1 path    2 issues",
+        "pier:berth  /  1 contributions",
+        "pilots:light / pier:berth",
+        "pilots:flag / missing pier:mast",
+        "pilots:horn / incompatible pier:berth"
+    ]
+    provide { marrow.SimHost(sim) } {
+        let lines = drawn_lines(sim)
+        assert lines[0..5] == report && lines[5] == "Active catalog: catalog"
+        for (name, reason) in [
+            ("absent", "cannot read inspector:absent.json"),
+            ("../catalog", "invalid catalog name"),
+            ("malformed", "malformed index"),
+            ("unreadable", "unreadable pilots:lost.json"),
+            ("orphan", "missing pier:berth")
+        ] {
+            configure(sim, "inspector.catalog", name)
+            reload_catalog()
+            lines = drawn_lines(sim)
+            assert lines.len() == 6 && lines[0..5] == report
+            assert lines[5] == "Kept catalog / $reason"
+        }
+        configure(sim, "inspector.catalog", "quiet")
+        let nine = std.text.join(Vec.filled<str>(9, berth_query.clone()), ",")
+        for (queries, reason) in [
+            ("{}", "Invalid queries"), ("[$nine]", "Inspector accepts at most 8 queries")
+        ] {
+            put_asset(sim, "inspector/queries.json", queries)
+            reload_catalog()
+            lines = drawn_lines(sim)
+            assert lines[0..5] == report && lines[5] == "Kept catalog / $reason"
+        }
+        put_asset(sim, "inspector/queries.json", "[$berth_query]")
+        reload_catalog()
+        lines = drawn_lines(sim)
+        assert lines == [
+            "Echo  /  Extension explorer    0 paths    0 issues",
+            "pier:berth  /  0 contributions", "Active catalog: quiet"
+        ]
+        on_shutdown()
+    }
+}
+
+test "a retired state handle is reopened by either hook" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    provide { marrow.SimHost(sim) } {
+        // Call the bound hooks: this contract holds for either staged entry.
+        on_hud_2d()
+        assert std.hot.try_box_drop<Inspector>(marrow.Core.state_handle_get())
+        on_config_reload()
+        check_active("catalog", 13, false)
+        assert std.hot.try_box_drop<Inspector>(marrow.Core.state_handle_get())
+        // The retired frame is blank; the next one opens a new inspector.
+        assert drawn_lines(sim).is_empty()
+        assert drawn_lines(sim).len() == 2
+        check_active("catalog", 13, false)
+        on_shutdown()
+    }
+}
+
+test "an early catalog reload establishes the fallback for a rejected change before the HUD" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    load_catalog(sim, "catalog")
+    load_catalog(sim, "harbor")
+    provide { marrow.SimHost(sim) } {
+        configure(sim, "inspector.catalog", "harbor")
+        reload_catalog()
+        configure(sim, "inspector.catalog", "missing")
+        reload_catalog()
+        hud(open_inspector)
+        check_active("harbor", 13, true)
+        configure(sim, "inspector.catalog", "catalog")
+        reload_catalog()
+        reload_catalog()
+        check_active("catalog", 13, false)
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
     }
 }

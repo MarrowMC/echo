@@ -80,7 +80,7 @@ test "same name and id cannot substitute a different recipe version, kind or par
     let moved = echo.Catalog.publish(move catalog)
     for snapshot in [stock(newer), stock(other), move moved] {
         assert plan.recipe_status(snapshot) is .Unavailable
-        assert plan.choose(snapshot, recipe.key) is .Err(_)
+        assert plan.choose(snapshot, recipe.key) is .Err(.Unavailable)
         assert plan == original
     }
 }
@@ -126,20 +126,24 @@ test "recipe reads do not rebuild checklists or allocate errors when a publisher
     }
     let snapshot = echo.Catalog.publish(move catalog)
     let missing = echo.Catalog.publish(echo.Catalog.new())
-    let pending = echo.Catalog.new()
-    assert pending.add(anchor, .Some(build_pier())).is_ok()
-    assert pending.add_recipe(anchor, decking("port:spare", 2)).is_ok()
-    let detached = echo.Catalog.publish(move pending)
     let .Ok(options) = snapshot.recipes(anchor) else { assert false; return }
     assert options.len() == 1000 && options[0].key.id == "port:long_decking_offer_10000"
     let plan = echo.Plan { anchor: anchor.clone() }
     let key = options[731].key.clone()
     assert plan.choose(snapshot, key).is_ok()
+    let original = plan.clone()
+    // The exact offer is present; only the anchor's own parent is missing.
+    let pending = echo.Catalog.new()
+    assert pending.add(anchor, .Some(build_pier())).is_ok()
+    assert pending.add_recipe(anchor, options[731]).is_ok()
+    let detached = echo.Catalog.publish(move pending)
     let start = std.perf.heap_allocs()
     for _ in 0..128 {
         assert plan.recipe_status(snapshot) is .Available
         assert plan.recipe_status(missing) is .Unavailable
         assert plan.recipe_status(detached) is .Unavailable
+        assert plan.choose(detached, key) is .Err(.Unavailable)
+        assert plan == original
         assert plan.choose(snapshot, key).is_ok()
         assert plan.row(0) is .Some(row) && row.quantity == 2
         assert plan.ready_count() == 0
@@ -161,7 +165,27 @@ test "renamed and reordered ingredients do not move the player's checkmarks" {
     let revised = stock(offer)
     assert plan.recipe_status(revised) is .Available && plan.choose(revised, offer.key).is_ok()
     assert plan == original
+    let substitute = offer.clone()
+    substitute.materials[0].item = .Some(echo.Ref { id: "port:screw", kind: "port:item", version: 1 })
+    assert plan.recipe_status(stock(substitute)) is .Changed
     offer.materials[0].quantity = 5
     assert plan.recipe_status(stock(offer)) is .Changed
     assert plan == original
+}
+
+test "checklist positions reach manual rows after the recipe and stop at the end" {
+    let recipe = decking("port:oak", 2)
+    let plan = echo.Plan { anchor: build_pier(), materials: [
+        echo.Material { name: "Rope", quantity: 1 }, echo.Material { name: "Tar", quantity: 5 }
+    ] }
+    assert plan.choose(stock(recipe), recipe.key).is_ok()
+    assert plan.toggle(2) && plan.ready_count() == 1
+    assert plan.row(2) is .Some(tar) && tar.name == "Tar" && tar.ready
+    let marked = plan.clone()
+    assert !plan.toggle(3) && plan.row(3).is_none()
+    assert !plan.remove_manual(0) && !plan.remove_manual(3)
+    assert plan == marked
+    assert plan.remove_manual(1)
+    assert plan.recipe == marked.recipe && plan.row_count() == 2
+    assert plan.row(1) is .Some(left) && left.name == "Tar" && left.ready
 }

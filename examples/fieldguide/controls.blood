@@ -28,3 +28,7 @@ priv fn shortcut() -> Option<ShortcutAction> needs { marrow.Core, marrow.Input, 
     }
     .Some(if guide { .Guide } else { .Layout })
 }
+
+priv fn hud_hidden() -> bool needs { marrow.Core } {
+    bcfg.parse_bool_scalar(marrow.Core.cfg_get_str("hud.hidden", "false")) is .Some(true)
+}

@@ -41,16 +41,21 @@ test "verify kind on every hop, not only the first request" {
     let c = Catalog.new()
     assert c.add(a, .Some(Ref { kind: "a:scene", ..b.clone() })).is_ok()
     assert c.add(b, .None).is_ok()
-    assert c.trace(a) is .Err(.Incompatible { id: "b:two", .. })
+    let .Err(.Incompatible { id, expected, actual }) = c.trace(a) else { assert false; return }
+    assert id == "b:two" && expected.kind == "a:scene" && actual == b
 }
 
 test "reject unqualified, empty and ambiguous references even before resolution" {
     let c = Catalog.new()
     let bad: Vec<str> = ["", "step", ":step", "demo:", "a:b#", "a:b#x#y", "a:b:c", "a:bad name", "a:#anchor"]
     for id in bad {
-        assert c.add(example(id), .None).is_err()
-        assert c.add(example("a:test"), .Some(example(id))).is_err()
+        assert c.add(example(id), .None) is .Err(.Invalid(key)) && key == id
+        assert c.add(example("a:test"), .Some(example(id))) is .Err(.Invalid(target)) && target == id
     }
-    assert c.add(Ref { id: "a:test", kind: "bad", version: 1 }, .None).is_err()
-    assert c.add(Ref { id: "a:test", kind: "a:kind", version: 0 }, .None).is_err()
+    for kind in ["bad", "a:kind#part"] {
+        assert c.add(Ref { id: "a:test", kind: kind.clone(), version: 1 }, .None) is .Err(.Invalid("a:test"))
+    }
+    assert c.add(Ref { version: 0, ..example("a:test") }, .None) is .Err(.Invalid("a:test"))
+    // None of the rejected declarations reserved the name.
+    assert c.add(example("a:test"), .None).is_ok()
 }

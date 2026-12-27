@@ -5,5 +5,5 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets } {
 }
 
 pub fn on_config_reload() needs { marrow.Core, marrow.Assets } {
-    update(refresh)
+    reload_catalog()
 }

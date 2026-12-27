@@ -1,14 +1,5 @@
 namespace station
 
-priv struct Report {
-    position: str
-    event: str
-    raw: str
-    sample: str
-    clock: str
-    outcome: str
-}
-
 // Describe the SDK mirror only. The independent vanilla controls decide whether
 // this agrees with the world. Even a positive byte can outlive a loaded chunk.
 priv fn mirror_state(mirror: Mirror) -> str {

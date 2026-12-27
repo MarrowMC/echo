@@ -25,6 +25,30 @@ test "widget alignment and percent scale apply before fitting to reserved edges"
     assert widget.place(200.0f32, 120.0f32, panel) is .None
 }
 
+test "percentage scaling preserves exact pixels and rounds only genuine fractions outward" {
+    let widget = echo.Widget { visible: true, scale: 120 }
+    let panel = echo.Panel { width: 100.0f32, height: 100.0f32, min_width: 100.0f32, min_height: 100.0f32 }
+    let safe = echo.Insets { left: 1.5f32, bottom: 2.5f32 }
+    assert widget.place(122.0f32, 123.0f32, panel, safe) is .Some(exact) && exact.w == 120.0f32 && exact.h == 120.0f32
+    assert widget.place(200.0f32, 200.0f32, panel) is .Some(roomy) && roomy.w == 120.0f32 && roomy.h == 120.0f32
+    panel.width = 100.00001f32
+    panel.min_width = panel.width
+    assert widget.place(120.0f32, 121.0f32, panel).is_none()
+    assert widget.place(121.0f32, 121.0f32, panel) is .Some(fraction) && fraction.w == 121.0f32
+}
+
+test "only the scaled size must fit in a finite float" {
+    let widget = echo.Widget { visible: true, scale: 150 }
+    let panel = echo.Panel { width: 2.0e38f32, height: 10.0f32 }
+    assert widget.place(200.0f32, 200.0f32, panel) is .Some(r) && r.w == 200.0f32
+    widget.scale = 200
+    assert widget.place(200.0f32, 200.0f32, panel).is_none()
+    for bad in [std.f32.INFINITY, std.f32.NAN] {
+        panel.width = bad
+        assert widget.place(200.0f32, 200.0f32, panel).is_none()
+    }
+}
+
 test "shared anchors stack inside the usable area and never cover another widget" {
     let panel = echo.Panel { width: 40.0f32, height: 20.0f32 }
     let top = echo.Widget { visible: true }
@@ -38,14 +62,22 @@ test "shared anchors stack inside the usable area and never cover another widget
     assert center.y == 22.0f32
     let right = echo.Widget { visible: true, horizontal: .End }
     let full = [center, first, last]
+    let below = [center, last]
     let before = std.perf.heap_allocs()
     for _ in 0..128 {
         assert bottom.place(80.0f32, 70.0f32, panel, safe, ends) is .Some(up) && up.y == center.y
-        assert middle.place(80.0f32, 70.0f32, panel, safe, full[0..1]) is .Some(side) && side.y != center.y
+        assert middle.place(80.0f32, 70.0f32, panel, safe, full[0..1]) is .Some(under) && under.y == 42.0f32
+        assert middle.place(80.0f32, 70.0f32, panel, safe, below) is .Some(over) && over.y == 2.0f32
         assert top.place(80.0f32, 70.0f32, panel, safe, full).is_none()
         assert right.place(80.0f32, 70.0f32, panel, safe, full) is .Some(adjacent) && adjacent.x == 40.0f32 && adjacent.y == 2.0f32
     }
     assert std.perf.heap_allocs() == before
+
+    // A neighbor may end between pixels; the next widget still starts on one.
+    let upper = echo.Bounds { x: 0.0f32, y: 2.0f32, w: 40.0f32, h: 20.5f32 }
+    let lower = echo.Bounds { x: 0.0f32, y: 41.5f32, w: 40.0f32, h: 20.5f32 }
+    assert top.place(80.0f32, 70.0f32, panel, safe, [upper]) is .Some(down) && down.y == 23.0f32
+    assert bottom.place(80.0f32, 70.0f32, panel, safe, [lower]) is .Some(up) && up.y == 21.0f32
 }
 
 test "HUD drafts keep absent publishers and reset only an exact contract" {
@@ -81,6 +113,21 @@ priv struct SavedWidget { key: echo.Ref, widget: echo.Widget }
 
 @derive(std.Json)
 priv struct SavedHud { format: u32, owner: str, entries: Vec<SavedWidget> }
+
+test "a stored HUD file keeps its exact field names and values in both directions" {
+    let stored = "{\"format\":1,\"owner\":\"pilot\",\"entries\":[{\"key\":{\"id\":\"gauges:boiler_pressure\",\"kind\":\"factory:overlay_widget\",\"version\":1},\"widget\":{\"horizontal\":\"End\",\"vertical\":\"Center\",\"scale\":125,\"visible\":true}}]}"
+    let .Ok(profile) = echo.HudProfile.open("pilot", .Some(stored.clone())) else { assert false; return }
+    let expected = echo.Widget { horizontal: .End, vertical: .Center, scale: 125, visible: true }
+    assert profile.get(hud_key(), echo.Widget {}) == expected
+    let saved = ""
+    assert profile.save({ data => saved = data.clone(); true }).is_ok()
+    assert saved == stored
+    let padded = stored.clone()
+    while padded.len() < 65536 { padded.push(" ") }
+    assert echo.HudProfile.open("pilot", .Some(padded.clone())).is_ok()
+    padded.push(" ")
+    assert echo.HudProfile.open("pilot", .Some(padded)) is .Err(.TooLarge)
+}
 
 test "HUD rejects malformed, unsupported, invalid and duplicate stored preferences" {
     assert echo.HudProfile.open("  ", .None) is .Err(.WrongOwner)

@@ -20,7 +20,18 @@ priv struct InspectionStyle {
 @derive(Copy, std.Json)
 priv struct OverlaySettings { inspection: InspectionStyle = InspectionStyle {} }
 
+@derive(Copy)
+priv struct InspectionSite { dim: i32, pos: echo.BlockPos }
+
+// Only a live, displayed card can provide a site. Authored shortcuts cannot.
+priv struct Inspected {
+    label: str
+    target: echo.Ref
+    site: Option<InspectionSite> = .None
+}
+
 priv struct Lens {
+    site: Option<InspectionSite> = .None
     style: InspectionStyle = InspectionStyle {}
     slot: Option<u64> = .None
     details: Option<echo.BlockDetails> = .None
@@ -43,17 +54,27 @@ priv fn load_lens(mut data: Vec<u8>) -> Result<Lens, str> needs { marrow.Assets 
     }
 }
 
-// Use the engine's actual crosshair hit, not an approximate ray or a nearby
-// block. A missing section is distinct from air; neither has a tooltip.
-priv fn aimed_state() -> Option<u32> needs { marrow.WorldRead } {
+// A missing section is distinct from an observed air block.
+priv fn state_at(dim: i32, pos: echo.BlockPos) -> Option<u32> needs { marrow.WorldRead } {
+    let out: [u32; 1] = [marrow.BLOCK_UNLOADED]
+    let count = marrow.WorldRead.get_blocks(dim, pos.x, pos.y, pos.z, 1, 1, 1, mut out)
+    if count != 1 || out[0] == marrow.BLOCK_UNLOADED { return .None }
+    .Some(out[0])
+}
+
+priv fn observe_block(dim: i32, pos: echo.BlockPos) -> echo.BlockSample needs { marrow.WorldRead } {
+    let .Some(state) = state_at(dim, pos) else { return .Unknown }
+    if state == 0 { return .Empty }
+    let .Some(block) = registry_state(state) else { return .Unknown }
+    .Loaded(move block)
+}
+
+priv fn aimed_site() -> Option<InspectionSite> needs { marrow.WorldRead } {
     let id = marrow.LOCAL_PLAYER_ID
     let hit = marrow.WorldRead.player_vitals(id)?
     if hit.target_kind != marrow.TARGET_BLOCK { return .None }
-    let dim = marrow.WorldRead.player_dim(id)
-    let out: [u32; 1] = [marrow.BLOCK_UNLOADED]
-    let count = marrow.WorldRead.get_blocks(dim, hit.target_bx, hit.target_by, hit.target_bz, 1, 1, 1, mut out)
-    if count != 1 || out[0] == 0 || out[0] == marrow.BLOCK_UNLOADED { return .None }
-    .Some(out[0])
+    let pos = echo.BlockPos { x: hit.target_bx, y: hit.target_by, z: hit.target_bz }
+    .Some(InspectionSite { dim: marrow.WorldRead.player_dim(id), pos })
 }
 
 priv fn registry_state(state: u32) -> Option<echo.BlockState> needs { marrow.WorldRead } {
@@ -89,50 +110,12 @@ priv fn block_title(id: str) -> str {
     (try std.text.from_utf8_slice(text.view_of()[colon + 1..text.len()])).ok() ?? id.clone()
 }
 
-priv fn inspect_block(mut board: Dashboard, passive: bool) needs { marrow.Assets, marrow.Core, marrow.WorldRead } {
-    if board.lens.slot.is_none() {
-        let .Ok(slot) = meter(.Block) else { return }
-        let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
-        board.lens = match load_lens(mut data) {
-            .Ok(lens) => move lens,
-            .Err(reason) => { marrow.Core.log(.Warn, reason); Lens {} },
-        }
-        match optional_document<OverlaySettings>("fieldguide:book.json", mut data) {
-            .Ok(.None) => (),
-            .Ok(.Some(settings)) => {
-                let scale = settings.inspection.widget.scale
-                if scale >= echo.MIN_WIDGET_SCALE && scale <= echo.MAX_WIDGET_SCALE {
-                    board.lens.style = settings.inspection
-                } else { marrow.Core.log(.Warn, "Invalid inspection scale; using default") }
-            },
-            .Err(reason) => marrow.Core.log(.Warn, reason),
-        }
-        slot.fallback = board.lens.style.widget
-        slot.text = "Aim at a block"
-        board.lens.slot = .Some(board.meters.len())
-        board.meters.push(move slot)
-        resolve_widgets(mut board)
-    }
-    board.lens.displayed = false
-    let .Some(i) = board.lens.slot else { return }
-    if !passive || !board.meters[i].widget.visible { board.lens.card = .None; return }
-    observe(mut board.lens)
-}
-
-// Capture the last displayed subject when opening the guide. Never follow
-// automatically, and never carry a target across a world or profile change.
-priv fn inspection_link(client: Client, reader: echo.Reader) -> Option<Shortcut> needs { marrow.Core } {
-    if client.paused { return .None }
-    let .Some(hud) = client.hud else { return .None }
-    let .Ok(board) = hud.data else { return .None }
-    if !board.lens.displayed { return .None }
-    let .Some(card) = board.lens.card else { return .None }
-    if hud.scope != current_scope() || !reader.can_follow(card.subject) { return .None }
-    .Some(Shortcut { label: "About: ${card.title}", target: card.subject.clone() })
-}
-
 priv fn observe(mut lens: Lens) needs { marrow.WorldRead } {
-    let .Some(state) = aimed_state() else { lens.card = .None; return }
+    // Even an identical state can now be at a different block.
+    lens.site = aimed_site()
+    let .Some(site) = lens.site else { lens.card = .None; return }
+    let .Some(state) = state_at(site.dim, site.pos) else { lens.card = .None; return }
+    if state == 0 { lens.card = .None; return }
     if lens.card is .Some(current) && current.state == state { return }
     let .Some(block) = registry_state(state) else { lens.card = .None; return }
     lens.card = .Some(block_tooltip(lens, state, block))
@@ -154,30 +137,36 @@ priv fn block_tooltip(lens: Lens, state: u32, block: echo.BlockState) -> BlockTo
 priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mut occupied: Vec<echo.Bounds>) -> bool needs { marrow.Ui } {
     let (sw, sh) = marrow.Ui.viewport()
     let scale = widget.scale.to_f32() / 100.0f32
-    // Fit the identity first. Only measure and draw whole rows that can fit.
-    let room = echo.Panel {
-        width: 128.0f32, height: 36.0f32 + card.rows.len().to_f32() * 13.0f32,
-        min_width: 88.0f32, min_height: 36.0f32
-    }
-    let .Some(space) = widget.place(sw, sh, room, safe) else { return false }
-    let extra = std.num.max(0.0f32, space.h / scale - room.min_height)
-    let count = std.num.min(card.rows.len(), std.f32.floor(extra / 13.0f32).to_u64())
-    let rows = card.rows.view_of()[0..count]
-    // Font advances can change between frames. Stop measuring only when the
-    // panel already fills the available width; placement rounds insets inward.
     let limit = sw - safe.right - safe.left
-    let w = room.width
+    let w = 128.0f32
     if w * scale < limit { w = std.num.max(w, width(card.subject.id) + 20.0f32) }
     if w * scale < limit { w = std.num.max(w, width(card.title) + 20.0f32) }
-    for row in rows {
-        if w * scale >= limit { break }
-        w = std.num.max(w, width(row.text) + 20.0f32)
+    let identity = echo.Panel { width: w, height: 36.0f32, min_width: 88.0f32, min_height: 36.0f32 }
+    let .Some(r) = widget.place(sw, sh, identity, safe, occupied.view_of()) else { return false }
+
+    // Longer prefixes only grow in both axes. Double the probe size until a
+    // miss, then bisect. Keep the accepted width so total measuring is linear
+    // in the visible rows, even when a rejected row is unusually wide.
+    let count = 0u64
+    let upper = card.rows.len()
+    while count < upper {
+        let remaining = upper - count
+        let step = if upper == card.rows.len() { std.num.min(count + 1, remaining) } else { (remaining + 1) / 2 }
+        let next = count + step
+        let candidate = w
+        for row in card.rows.view_of()[count..next] {
+            if candidate * scale >= limit { break }
+            candidate = std.num.max(candidate, width(row.text) + 20.0f32)
+        }
+        // Never let Panel.place shrink a probe through its last row.
+        let height = identity.height + next.to_f32() * 13.0f32
+        let panel = echo.Panel { width: candidate, height, min_height: height, ..identity }
+        if widget.place(sw, sh, panel, safe, occupied.view_of()) is .Some(fit) {
+            r = fit
+            w = candidate
+            count = next
+        } else { upper = next - 1 }
     }
-    let panel = echo.Panel {
-        width: w, height: room.min_height + count.to_f32() * 13.0f32,
-        ..room
-    }
-    let .Some(r) = widget.place(sw, sh, panel, safe, occupied.view_of()) else { return false }
     occupied.push(r)
     let h = r.h - 3.0f32 * scale
     fill(r.x, r.y, r.w, h, 0x101D29EDu32)
@@ -186,10 +175,10 @@ priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mu
     marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, h))
     marrow.Ui.glyph_run("inspect.title", card.title, x, r.y + 6.0f32 * scale, 0, scale, MINT, marrow.GLYPH_FLAG_SHADOW)
     marrow.Ui.glyph_run("inspect.id", card.subject.id, x, r.y + 18.0f32 * scale, 0, scale, MUTED, marrow.GLYPH_FLAG_SHADOW)
-    let y = r.y + 31.0f32 * scale
-    for row in rows {
+    for i in 0..count {
+        let row = card.rows[i]
+        let y = r.y + (31.0f32 + i.to_f32() * 13.0f32) * scale
         marrow.Ui.glyph_run(row.id, row.text, x, y, 0, scale, INK, marrow.GLYPH_FLAG_SHADOW)
-        y += 13.0f32 * scale
     }
     marrow.Ui.pop_clip()
     true

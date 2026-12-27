@@ -2,30 +2,21 @@ namespace echo
 
 /// Maximum number of pins per document.
 pub const PIN_LIMIT: u64 = 32
-/// Maximum number of manual materials per pin.
-pub const MATERIAL_LIMIT: u64 = 32
+
 /// Maximum note length in UTF-8 bytes.
 pub const NOTE_LIMIT: u64 = 192
-/// Maximum material name length in UTF-8 bytes.
-pub const NAME_LIMIT: u64 = 48
-
-/// An ingredient or a manual row. Ready is a player's mark, not an inventory claim.
-/// Authored ingredients require an exact item reference, independent of display text.
-@derive(std.Json, Eq)
-pub struct Material {
-    pub name: str
-    pub quantity: u32
-    pub ready: bool = false
-    pub item: Option<Ref> = .None
-}
 
 /// An editable draft. A step is a stable name within the target, not a row number.
 @derive(std.Json, Eq)
 pub struct Plan {
     pub anchor: Ref
+    @std.Json(omit_empty)
     pub step: Option<str> = .None
+    @std.Json(omit_empty)
     pub note: str = ""
+    @std.Json(omit_empty)
     pub materials: Vec<Material> = []
+    @std.Json(omit_empty)
     pub recipe: Option<Recipe> = .None
 }
 
@@ -48,17 +39,12 @@ pub enum ProjectError {
     InvalidMaterial, InvalidRecipe, Unavailable, Full, TooLarge, Rejected
 }
 
-priv fn valid_material(row: Material) -> bool {
-    if row.item is .Some(item) && !item.valid() { return false }
-    row.quantity > 0 && text_ok(row.name, NAME_LIMIT) && !row.name.trim().is_empty()
-}
-
 priv fn validate(plan: Plan) -> Result<(), ProjectError> {
     if !plan.anchor.valid() { return .Err(.InvalidTarget) }
     if plan.step is .Some(id) {
         if !valid_step_id(id) { return .Err(.InvalidTarget) }
     }
-    if !text_ok(plan.note, NOTE_LIMIT) { return .Err(.InvalidNote) }
+    if !fits_line(plan.note, NOTE_LIMIT) { return .Err(.InvalidNote) }
     if plan.materials.len() > MATERIAL_LIMIT { return .Err(.Full) }
     for row in plan.materials {
         if !valid_material(row) { return .Err(.InvalidMaterial) }
@@ -106,11 +92,57 @@ pub fn Projects.index(p: Projects, anchor: Ref) -> Option<u64> {
     .None
 }
 
+// omit_empty handles every optional field except the boolean ready. Only on
+// overflow, omit false marks in both manual and recipe rows. Copy raw JSON
+// tokens so escaped user text is never interpreted as an object member.
+priv fn compact_value(mut src: std.json.Pull, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let first = true
+    match src.peek_kind()? {
+        .Object => {
+            src.enter_object()?
+            out.push_str("{")
+            while src.next_field_key()? is .Some(key) {
+                if std.json.key_eq(key, "ready") {
+                    if !src.read_bool()? { continue }
+                    if !first { out.push_str(",") }
+                    out.push_str("\"ready\":true")
+                } else {
+                    if !first { out.push_str(",") }
+                    out.push_str("\"")
+                    out.push_bytes(key)
+                    out.push_str("\":")
+                    compact_value(mut src, mut out)?
+                }
+                first = false
+            }
+            out.push_str("}")
+        },
+        .Array => {
+            src.enter_array()?
+            out.push_str("[")
+            while src.next_elem_kind()?.is_some() {
+                if !first { out.push_str(",") }
+                first = false
+                compact_value(mut src, mut out)?
+            }
+            out.push_str("]")
+        },
+        _ => out.push_bytes(src.read_raw()?)
+    }
+}
+
 // Only explicit edits serialize. Stage a bounded copy so a failed write never
 // changes any borrowed state or drops an older version of a project.
 priv fn publish(mut p: Projects, move next: Document, store: str -> bool) -> Result<(), ProjectError> from { store } {
     let encoded = std.json.encode(next)
-    if encoded.len() > SAVE_LIMIT { return .Err(.TooLarge) }
+    if encoded.len() > SAVE_LIMIT {
+        let src = std.json.Pull.new(encoded)
+        let out = std.bytes.Bytes.with_capacity(encoded.len())
+        let .Ok(_) = try compact_value(mut src, mut out) else { return .Err(.Malformed) }
+        if out.len() > SAVE_LIMIT { return .Err(.TooLarge) }
+        let .Ok(compact) = try std.bytes.Bytes.into_str(move out) else { return .Err(.Malformed) }
+        encoded = move compact
+    }
     if !store(encoded) { return .Err(.Rejected) }
     p.data = move next
     .Ok(())

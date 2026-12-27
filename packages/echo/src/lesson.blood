@@ -1,11 +1,13 @@
 namespace echo
 
-/// One timed step. The renderer, not the library, interprets the visual key.
+/// A frame can show an exact build on this page, an adapter-defined visual or both.
 @derive(std.Json)
 pub struct Frame {
     pub id: str
-    pub visual: str
+    pub visual: str = ""
     pub duration_ms: u32
+    @std.Json(omit_empty)
+    pub blueprint: Option<Ref> = .None
 }
 
 /// Captions follow stable frame IDs, even when the timeline is reordered.
@@ -69,7 +71,7 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
             return .Err(invalid(lesson, "frame IDs must be nonblank, single-line and at most $STEP_ID_LIMIT UTF-8 bytes"))
         }
         if !frames.insert(frame.id.clone()) { return .Err(invalid(lesson, "duplicate frame ID")) }
-        if frame.duration_ms == 0 || frame.visual.trim().is_empty() {
+        if frame.duration_ms == 0 || (frame.blueprint.is_none() && frame.visual.trim_view().is_empty()) {
             return .Err(invalid(lesson, "each frame needs a visual and a positive duration"))
         }
     }

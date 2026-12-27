@@ -14,16 +14,6 @@ pub fn lesson_index_json(sources: Vec<str>) -> str {
     std.json.encode(LessonIndex { format: 1, sources: move names })
 }
 
-priv fn segment(name: str) -> bool {
-    if name.is_empty() || name.starts_with(".") { return false }
-    for c in name.chars() {
-        if c >= 'a' && c <= 'z' { continue }
-        if c >= '0' && c <= '9' { continue }
-        if c != '_' && c != '-' && c != '.' { return false }
-    }
-    true
-}
-
 // Accept exactly publisher:guide/file.json. No relative paths, secondary
 // namespaces, or part identifiers reach the asset callback.
 priv fn publisher(name: str) -> Option<u64> {
@@ -60,7 +50,18 @@ pub fn Reader.load(move snapshot: Snapshot, index: str, read: str -> Option<str>
         if !lesson.anchor.id.starts_with(name[0..end]) {
             return .Err(.Reference(.WrongPublisher { asset: name.clone(), id: lesson.anchor.id.clone() }))
         }
+        if !lesson.frames.is_empty() { validate_frame_fields(name, raw)? }
         lessons.push(move lesson)
     }
     Reader.new(move snapshot, move lessons, locale)
+}
+
+priv fn validate_frame_fields(name: str, raw: str) -> Result<(), GuideError> {
+    let doc = std.json.Cursor.new(raw)
+    let .Ok(.Some(frames)) = try doc.opt_field("frames") else { return .Err(.Reference(.Malformed(name.clone()))) }
+    let .Ok(problem) = try check_rows(frames, "frames", ["id", "duration_ms"], ["visual", "blueprint"], "blueprint") else {
+        return .Err(.Reference(.Malformed(name.clone())))
+    }
+    if problem is .Some(reason) { return .Err(.Invalid { id: name.clone(), reason: reason.clone() }) }
+    .Ok(())
 }

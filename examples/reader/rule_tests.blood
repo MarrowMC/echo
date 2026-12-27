@@ -28,5 +28,5 @@ test "one definition has independent progress for two research projects" {
     assert c.elapsed == 1 && !c.met()
     let .Some(d) = first.observe(Leg { voyage: "dawn", stop: 2 }, 10, breeze) else { assert false; return }
     assert !d.met() && d.elapsed == 1 && d.reason is .ChangedSubject
-    assert d.explain().contains("subject")
+    assert d.explain() == "1/2 ticks: restarted for a different subject"
 }

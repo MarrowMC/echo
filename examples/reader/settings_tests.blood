@@ -13,10 +13,14 @@ test "settings accept an empty schema but not a blank label or an unusable key" 
     empty.search("map")
     assert empty.count() == 0 && empty.query() == "map" && empty.result(0).is_none()
     assert empty.apply({ _ => assert false; .Ok(()) }) is .Ok(.Unchanged)
-    for key in ["  ", "line\nbreak"] {
+    let longest = ""
+    for _ in 0..1024 { longest.push("k") }
+    for key in ["  ", "line\nbreak", "${longest}k"] {
         let field = echo.Setting { key: key.clone(), label: "Setting", value: "", default_value: "" }
         assert echo.Settings.new([move field]) is .Err(.Invalid(id)) && id == key
     }
+    let usable = echo.Setting { key: longest.clone(), label: "Setting", value: "", default_value: "" }
+    assert echo.Settings.new([move usable]) is .Ok(draft) && draft.count() == 1
     let blank = echo.Setting { key: "blank", label: " ", value: "", default_value: "" }
     assert echo.Settings.new([move blank]) is .Err(.Invalid("blank"))
 }

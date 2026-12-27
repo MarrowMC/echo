@@ -6,14 +6,5 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Save } 
 }
 
 pub fn on_config_reload() needs { marrow.Core, marrow.Assets, marrow.Save } {
-    let request = marrow.Core.cfg_get_str("inspector.edit", "")
-    if request.is_empty() { return }
-    update({ move old =>
-        let .Active { session, .. } = move old else { return start_configured() }
-        let warning: Option<str> = match edit_display(mut session, request) {
-            .Ok(_) => .None,
-            .Err(reason) => .Some("Not applied: $reason"),
-        }
-        .Active { session: move session, warning: move warning }
-    })
+    reload_display()
 }

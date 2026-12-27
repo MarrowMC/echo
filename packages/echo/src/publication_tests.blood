@@ -4,8 +4,35 @@ priv fn node(i: u64) -> Ref {
     Ref { id: "graph:point_$i", kind: "test:point", version: 1 }
 }
 
+priv fn mismatch(expected: Ref, actual: Ref) -> str {
+    "${expected.id} wanted ${expected.kind}@${expected.version}, found ${actual.kind}@${actual.version}"
+}
+
+// Follow the authored targets without any catalog lookup.
+priv fn declared_state(edges: Vec<Contribution>, start: Ref) -> str {
+    let wanted = start.clone()
+    let seen = Set.new<str>()
+    loop {
+        let slot = for i in 0..edges.len() { if edges[i].key.id == wanted.id { break i } } else { return "missing ${wanted.id}" }
+        if edges[slot].key != wanted { return mismatch(wanted, edges[slot].key) }
+        if !seen.insert(wanted.id.clone()) { return "cycle ${wanted.id}" }
+        let .Some(parent) = edges[slot].target else { return "connected" }
+        wanted = parent.clone()
+    }
+}
+
+priv fn published_state(snapshot: Snapshot, target: Ref) -> str {
+    match snapshot.discover_view(target) {
+        .Ok(_) => "connected",
+        .Err(.Missing(id)) => "missing $id",
+        .Err(.Incompatible { id, expected, actual }) => if id == expected.id { mismatch(expected, actual) } else { "mismatch names $id" },
+        .Err(.Cycle(id)) => "cycle $id",
+        .Err(other) => other.describe(),
+    }
+}
+
 // Compare the published index to a scan of the declarations, not to the
-// draft's own reverse index. Include cycles, dangling links and wrong versions.
+// draft's own reverse index. Include cycles, dangling links and wrong contracts.
 test "published edges agree with a scan of mixed author declarations" (seed: u64) {
     let draft = Catalog.new()
     let edges = Vec.new<Contribution>()
@@ -18,6 +45,7 @@ test "published edges agree with a scan of mixed author declarations" (seed: u64
             2 => .Some(node(99)),
             3 => .Some(Ref { version: 2, ..node(pick % 64) }),
             4 => .Some(node(i)),
+            5 => .Some(Ref { kind: "test:other", ..node(pick % 64) }),
             _ => .Some(node(pick % 64)),
         }
         let key = node(i)
@@ -26,14 +54,13 @@ test "published edges agree with a scan of mixed author declarations" (seed: u64
     }
     let published = Catalog.publish(move draft)
     for subject in edges {
-        let actual = published.discover_view(subject.key)
-        assert published.has_path(subject.key) == actual.is_ok()
-        if published.read().trace(subject.key) is .Err(error) {
-            let .Err(got) = actual else { assert false; return }
-            assert got.describe() == error.describe()
-            continue
-        }
-        let .Ok(children) = actual else { assert false; return }
+        let state = declared_state(edges, subject.key)
+        assert published_state(published, subject.key) == state
+        assert published.has_path(subject.key) == (state == "connected")
+        assert !published.has_path(Ref { version: 2, ..subject.key.clone() })
+        assert !published.has_path(Ref { kind: "test:other", ..subject.key.clone() })
+        if state != "connected" { continue }
+        let .Ok(children) = published.discover_view(subject.key) else { assert false; return }
         let expected = Vec.new<str>()
         for edge in edges {
             if edge.target is .Some(parent) && parent == subject.key {

@@ -1,13 +1,5 @@
 namespace echo
 
-@derive(Copy)
-priv struct Playback {
-    page: u64
-    position: u64 = 0
-    elapsed_ms: u64 = 0
-    running: bool = false
-}
-
 /// True only during timed advancement. Opening a lesson starts paused.
 pub fn Reader.playing(r: Reader) -> bool { r.playback is .Some(p) && p.running }
 
@@ -16,23 +8,12 @@ pub fn Reader.position(r: Reader) -> u64 {
     if r.playback is .Some(p) { p.position } else { 0 }
 }
 
-/// Borrow the visible frame. Text-only pages and result lists have none.
-pub fn Reader.frame(r: Reader) -> Option<view Frame> from { r } {
-    let .Some(p) = r.playback else { return .None }
-    r.pages.values_view()[p.page].frames.get_view(p.position)
-}
-
 /// Borrow the translated caption for the visible frame, or empty text.
 pub fn Reader.caption(r: Reader) -> view str {
     let .Some(p) = r.playback else { return "" }
     let lines = r.pages.values_view()[p.page].captions
     if lines.is_empty() { return "" }
     lines[p.position]
-}
-
-/// Pause without losing the elapsed part of the current frame.
-pub fn Reader.pause(mut r: Reader) {
-    if r.playback is .Some(p) { r.playback = .Some(Playback { running: false, ..p }) }
 }
 
 /// Resume where paused or restart a finished timeline. False on a text page.
@@ -93,4 +74,12 @@ pub fn Reader.advance(mut r: Reader, delta_ms: u64) {
         }
     }
     r.playback = .Some(p)
+}
+
+/// Always resolve against the snapshot owning the active page, including after Back.
+pub fn Reader.blueprint(r: Reader) -> Option<view Blueprint> from { r } {
+    let .Some(page) = r.current() else { return .None }
+    let .Some(frame) = r.frame() else { return .None }
+    let .Some(key) = frame.blueprint else { return .None }
+    r.snapshot.blueprint(page.anchor, key)
 }

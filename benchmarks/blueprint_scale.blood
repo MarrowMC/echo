@@ -1,0 +1,47 @@
+namespace benchmarks
+
+// Explicit opt-in load probe, not a per-commit test. A single popular subject
+// receives a million unrelated offers. The checkerboard deliberately defeats
+// compression: every occupied cell is a separate run.
+pub fn blueprint_scale() -> u8 {
+    let draft = echo.Catalog.new()
+    let anchor = echo.Ref { id: "mill:press", kind: "example:machine", version: 1 }
+    let key = echo.Ref { id: "foundry:shell", kind: "example:blueprint", version: 1 }
+    assert draft.add(anchor, .None).is_ok()
+    for i in 0u64..1000000u64 {
+        let note = echo.Ref { id: "publisher$i:note", kind: "example:offer", version: 1 }
+        assert draft.add(note, .Some(anchor.clone())).is_ok()
+    }
+    let runs = Vec.with_capacity<echo.BlockRun>(1000000)
+    for z in 0u64..1000u64 {
+        for x in 0u64..1000u64 {
+            runs.push(echo.BlockRun { x: x.to_i32(), y: 0, z: z.to_i32(), part: ((x + z) % 2).to_u32() })
+        }
+    }
+    let spec = echo.BlueprintSpec { name: "Grid", runs: move runs,
+        palette: [echo.BlockPart { state: "demo:left" }, echo.BlockPart { state: "demo:right" }] }
+    assert draft.add_blueprint(key, anchor, move spec).is_ok()
+    let snapshot = echo.Catalog.publish(move draft)
+    let .Ok(offers) = snapshot.discover_view(anchor) else { return 1 }
+    assert offers.len() == 1000001
+    let .Ok(builds) = snapshot.blueprints(anchor) else { return 2 }
+    assert builds.len() == 1 && builds[0].key == key
+    assert builds[0].model.count() == 1000000 && builds[0].model.totals()[1].count == 500000
+    let visits = 0u64
+    let initial = std.perf.heap_allocs()
+    for i in 0u64..10000u64 {
+        let .Some(model) = snapshot.blueprint(anchor, key) else { return 3 }
+        let start = (i * 61979) % (1000000 - 31)
+        let next = model.visit(start, 32, { cell =>
+            let ordinal = start + visits % 32
+            let x = ordinal % 1000
+            let z = ordinal / 1000
+            assert cell.pos.x.to_u64() == x && cell.pos.z.to_u64() == z && cell.part.to_u64() == (x + z) % 2
+            visits += 1
+            .Continue
+        })
+        assert next == start + 32
+    }
+    assert visits == 320000 && std.perf.heap_allocs() == initial
+    0
+}

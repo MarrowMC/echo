@@ -1,45 +1,11 @@
 namespace echo
 
-/// A zero-based index in a published JSON array. Not part of identity.
-pub struct Origin {
-    pub asset: str
-    pub index: u64
-}
-
 /// A broken edge, not a copy of the same failure for each downstream consumer.
 pub struct Diagnostic {
     pub owner: Ref
     pub origin: Option<Origin>
     pub expected: Ref
     pub issue: Issue
-}
-
-pub fn Issue.describe(issue: Issue) -> str {
-    match issue {
-        .Missing(id) => "missing $id",
-        .Cycle(id) => "cycle at $id; remove a required link",
-        .Invalid(id) => "invalid reference $id",
-        .InvalidRecipe(id) => "invalid recipe $id; supply a name and unique, unchecked item references with positive quantities",
-        .InvalidExtension { id, origin, reason } => {
-            let at = if origin is .Some(o) { "${o.asset}[${o.index}] " } else { "" }
-            "${at}$id: $reason"
-        },
-        .Duplicate(id) => "duplicate $id; give each definition a unique name",
-        .Incompatible { id, expected, actual } => "$id expected ${expected.kind}@${expected.version}, found ${actual.kind}@${actual.version}; update the reference or install a compatible definition",
-        .Unavailable { target, kind, version, requested } => {
-            let choice = requested.clone() ?? "any"
-            "no $kind@$version for $target (choice: $choice)"
-        },
-        .Ambiguous { target, kind, version, candidates } => {
-            let options = std.text.join(candidates, ", ")
-            "$target has multiple $kind@$version offers; choose one of: $options"
-        },
-        .UnsupportedFormat(v) => "unsupported catalog format $v",
-        .WrongPublisher { asset, id } => "$asset cannot publish $id; use the source namespace",
-        .Unreadable(asset) => "unreadable $asset",
-        .TooLarge(asset) => "catalog limit exceeded by $asset",
-        .Malformed(asset) => "malformed $asset",
-    }
 }
 
 pub fn Diagnostic.describe(d: Diagnostic) -> str {

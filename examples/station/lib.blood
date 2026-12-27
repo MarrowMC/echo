@@ -45,6 +45,17 @@ priv fn with_probe(handle: u64, visit: (mut Probe) -> ()) -> bool from { visit }
     ready
 }
 
+priv fn server_step(mut probe: Probe) needs { marrow.Core, marrow.WorldRead } {
+    let frame = marrow.Core.tick()
+    if probe.last_frame is .Some(last) && (frame <= last || frame - last != 1) {
+        probe.diverged = true
+    }
+    probe.last_frame = .Some(frame)
+    let .Some(request) = probe.pending.take() else { return }
+    let mirror = read_mirror(probe.site)
+    probe.report = .Some(describe(probe, request, mirror))
+}
+
 pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.Assets } {
     let handle = marrow.Core.state_handle_get()
     if handle == 0 { handle = install_probe() }

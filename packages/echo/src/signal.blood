@@ -11,7 +11,7 @@ pub struct Signal<T> {
 
 /// An empty unit denotes a unitless measurement.
 pub fn Signal.new<T>(key: Ref, label: str, unit: str) -> Option<Signal<T>> {
-    if !key.valid() || !text_ok(label, 96) || label.trim().is_empty() || !text_ok(unit, 32) {
+    if !key.valid() || !fits_line(label, 96) || label.trim().is_empty() || !fits_line(unit, 32) {
         return .None
     }
     .Some(Signal { key: key.clone(), label: label.clone(), unit: unit.clone(), frame: .None, value: .None })

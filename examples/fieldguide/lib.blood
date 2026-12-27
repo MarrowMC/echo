@@ -1,5 +1,10 @@
 namespace fieldguide
 
+priv struct HudBinding {
+    scope: SaveScope
+    data: Result<Dashboard, HudRetry>
+}
+
 priv enum Screen {
     Closed
     Guide { app: App }
@@ -116,6 +121,23 @@ priv fn close_all(mut client: Client) needs { marrow.Ui } {
     dismiss(mut client)
 }
 
+// Ticks can see a disconnect while the host has suspended HUD draws. A
+// reconnect to the same directory must not revive the previous binding.
+priv fn retire_dashboard(mut client: Client, scope: SaveScope) needs { marrow.Ui } {
+    if client.screen is .OpenLayout(requested) && requested != scope { close_all(mut client) }
+    if client.hud is .Some(old) && old.scope != scope {
+        client.hud = .None
+        if client.screen is .Layout(_) { close_all(mut client) }
+    }
+}
+
+priv fn hidden(client: Client) -> bool needs { marrow.Core, marrow.Ui } {
+    if modal(client) {
+        if !owns_screen(client) { return true }
+    } else if marrow.Ui.gui_screen_open() { return true }
+    hud_hidden()
+}
+
 // The native screen isolates gameplay. In Marrow 0.3.7 cancelling an input
 // event also discards the pending text or click, so only intercept Escape.
 pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui } {
@@ -127,6 +149,18 @@ pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui } {
             escape_screen(mut client)
         }
     })
+}
+
+// Capture the last displayed subject when opening the guide. Never follow
+// automatically, and never carry a target across a world or profile change.
+priv fn inspection_link(client: Client, reader: echo.Reader) -> Option<Inspected> needs { marrow.Core } {
+    if client.paused { return .None }
+    let .Some(hud) = client.hud else { return .None }
+    let .Ok(board) = hud.data else { return .None }
+    if !board.lens.displayed { return .None }
+    let .Some(card) = board.lens.card else { return .None }
+    if hud.scope != current_scope() || !reader.can_follow(card.subject) { return .None }
+    .Some(Inspected { label: "About: ${card.title}", target: card.subject.clone(), site: board.lens.site })
 }
 
 priv fn open_screen(client: Client, action: ShortcutAction) -> Screen needs { marrow.Assets, marrow.Core } {
@@ -144,6 +178,9 @@ priv fn open_screen(client: Client, action: ShortcutAction) -> Screen needs { ma
 pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
     let requested = shortcut()
     with_client(requested.is_some(), |mut client: Client| {
+        if client.hud.is_some() || client.screen is .OpenLayout(_) {
+            retire_dashboard(mut client, current_scope())
+        }
         if !modal(client) {
             if !client.owns_screen && requested is .Some(action) { client.screen = open_screen(client, action) }
             return
@@ -154,10 +191,6 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow
         if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) {
             marrow.Core.cancel_event()
             escape_screen(mut client)
-            return
-        }
-        if client.screen is .Layout(_) && client.hud is .Some(hud) && hud.scope != current_scope() {
-            close_all(mut client)
             return
         }
         let screen = std.mem.replace(mut client.screen, Screen.Closed)

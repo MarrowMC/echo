@@ -16,22 +16,29 @@ priv fn search_book() -> Result<echo.Reader, echo.GuideError> {
     echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, "es_es")
 }
 
-test "mixed search edits agree with a fresh full scan of long translations" {
-    let .Ok(reader) = search_book() else { assert false; return }
-    let .Ok(full) = search_book() else { assert false; return }
-    for query in ["se", "señ", "seña", "señal", "señal ", "señal  東", "señal  東京", "señal  東京駅",
-                  "señal  東京駅前", "señal", "SEÑAL", "  SEÑAL\tPUERTO ", "ΟΣ", "ΟΣΑ", "brújula", "\t ", "", "東", "東京", ""] {
-        full.search("")
-        full.search(query)
-        reader.search(query)
-        assert reader.query() == query && reader.count() == full.count()
-        assert reader.selected() == 0 && !reader.can_back() && reader.result(reader.count()).is_none()
-        for i in 0..full.count() {
-            let .Some(expected) = full.result(i) else { assert false; return }
-            assert reader.result(i) is .Some(hit) && hit.anchor == expected.anchor
-        }
-        if reader.count() > 0 { assert reader.enter(reader.count() - 1) }
+priv fn check_search(mut reader: echo.Reader, query: str, expected: [u64]) {
+    reader.search(query)
+    assert reader.current().is_none() && reader.query() == query && reader.count() == expected.len()
+    assert reader.selected() == 0 && !reader.can_back() && reader.result(expected.len()).is_none()
+    for i in 0..expected.len() {
+        assert reader.result(i) is .Some(hit) && hit.anchor == point(expected[i])
     }
+    // The next edit must also leave an open page and forget this highlight.
+    if !expected.is_empty() { assert reader.enter(expected.len() - 1) }
+}
+
+test "narrowing, widening and unrelated edits each find the exact translated pages" {
+    let .Ok(reader) = search_book() else { assert false; return }
+    for query in ["se", "señ", "seña"] { check_search(mut reader, query, [1, 3, 4]) }
+    for query in ["señal", "señal "] { check_search(mut reader, query, [3, 4]) }
+    for query in ["señal  東", "señal  東京"] { check_search(mut reader, query, [3]) }
+    for query in ["señal  東京駅", "señal  東京駅前"] { check_search(mut reader, query, []) }
+    for query in ["señal", "SEÑAL", "  SEÑAL\tPUERTO "] { check_search(mut reader, query, [3, 4]) }
+    for query in ["ΟΣ", "ΟΣΑ"] { check_search(mut reader, query, [4]) }
+    check_search(mut reader, "brújula", [2])
+    for query in ["\t ", ""] { check_search(mut reader, query, [1, 2, 3, 4]) }
+    for query in ["東", "東京"] { check_search(mut reader, query, [3]) }
+    check_search(mut reader, "", [1, 2, 3, 4])
 }
 
 test "a chooser is not an empty search and back restores the original search domain" {
@@ -42,9 +49,10 @@ test "a chooser is not an empty search and back restores the original search dom
     assert reader.back() && reader.selected() == 2 && reader.query() == "seña"
     assert reader.enter(2)
     reader.search("seña")
+    assert reader.current() is .Some(page) && page.anchor == point(4)
     assert reader.selected() == 2 && reader.can_back()
     reader.search("señal")
-    assert reader.count() == 2 && reader.selected() == 0 && !reader.can_back()
+    assert reader.current().is_none() && reader.count() == 2 && reader.selected() == 0 && !reader.can_back()
     assert reader.follow(point(0)) is .Ok(.Choices)
     reader.search("東京")
     assert reader.count() == 1 && reader.result(0) is .Some(hit) && hit.anchor == point(3)

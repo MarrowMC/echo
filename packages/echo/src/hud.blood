@@ -45,10 +45,14 @@ priv fn clear_lane(initial: Bounds, occupied: [Bounds], edge: f32, down: bool) -
 @budget(max_heap_allocs: 0)
 pub fn Widget.place(widget: Widget, w: f32, h: f32, panel: Panel, safe: Insets = Insets {}, occupied: [Bounds] = EMPTY_LANE) -> Option<Bounds> {
     if !widget.visible || !valid_scale(widget.scale) { return .None }
-    let factor = widget.scale.to_f32() / 100.0f32
+    // Multiply by the integer percentage in a wider type before dividing.
+    // A rounded f32 factor can push an exact pixel over the next fit threshold.
+    let percent = widget.scale.to_f64()
     let scaled = Panel {
-        width: panel.width * factor, height: panel.height * factor,
-        min_width: panel.min_width * factor, min_height: panel.min_height * factor,
+        width: (panel.width.to_f64() * percent / 100.0f64).to_f32(),
+        height: (panel.height.to_f64() * percent / 100.0f64).to_f32(),
+        min_width: (panel.min_width.to_f64() * percent / 100.0f64).to_f32(),
+        min_height: (panel.min_height.to_f64() * percent / 100.0f64).to_f32(),
         horizontal: widget.horizontal, vertical: widget.vertical
     }
     let r = scaled.place(w, h, safe)?

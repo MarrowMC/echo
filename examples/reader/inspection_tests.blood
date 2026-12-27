@@ -133,21 +133,45 @@ test "author tools can inspect validated block rules without a world or per-visi
     assert calls == 1 && std.perf.heap_allocs() == before
 }
 
-test "a detail with an unreachable block ID, selector or translation key is rejected" {
-    for i in 0..3 {
-        let id = if i == 0 { "works:Wheel" } else { "works:wheel" }
-        let target = echo.Ref { id, kind: "minecraft:block", version: 1 }
-        let key = echo.Ref { id: "mill:mode", kind: "echo:block_detail", version: 1 }
-        let property = if i == 1 { "lit state" } else { "lit" }
-        let value = if i == 2 { "a=b" } else { "true" }
-        let labels = Map.new<str, str>()
-        labels.insert(move value, "On")
-        let rule = echo.BlockDetail { label: "Mode", property: .Some(move property), values: .Some(move labels) }
-        let c = echo.Catalog.new()
-        assert c.add(target, .None).is_ok()
-        assert c.add_payload(key, target, rule).is_ok()
-        assert echo.Catalog.publish(move c).block_details() is .Err(.InvalidExtension { .. })
+// Typed declarations skip the card checks, so binding must reject bad rules itself.
+priv fn detail_verdict(id: str, rule: echo.BlockDetail) -> str {
+    let target = echo.Ref { id: id.clone(), kind: "minecraft:block", version: 1 }
+    let key = echo.Ref { id: "mill:mode", kind: "echo:block_detail", version: 1 }
+    let c = echo.Catalog.new()
+    assert c.add(target, .None).is_ok()
+    assert c.add_payload(key, target, rule).is_ok()
+    match echo.Catalog.publish(move c).block_details() {
+        .Ok(_) => "accepted",
+        .Err(issue) => issue.describe(),
     }
+}
+
+priv fn mapped_detail(property: str, raw: str, text: str) -> echo.BlockDetail {
+    let labels = Map.new<str, str>()
+    labels.insert(raw.clone(), text.clone())
+    echo.BlockDetail { label: "Mode", property: .Some(property.clone()), values: .Some(move labels) }
+}
+
+test "a detail that can never be shown is rejected with the reason" {
+    let good = mapped_detail("lit", "true", "On")
+    let note = echo.BlockDetail { label: "Tip", text: .Some("Use a lever") }
+    let widest = std.text.repeat("é", 64)
+    assert detail_verdict("works:wheel", good) == "accepted"
+    assert detail_verdict("works:wheel", echo.BlockDetail { label: widest.clone(), ..note.clone() }) == "accepted"
+    assert detail_verdict("works:Wheel", good) == "mill:mode: Expected a block v1 with a registry ID"
+    for label in [" ", "${widest}x"] {
+        assert detail_verdict("works:wheel", echo.BlockDetail { label: label.clone(), ..note.clone() }) == "mill:mode: Invalid inspection label"
+    }
+    for rule in [echo.BlockDetail { label: "Tip" }, echo.BlockDetail { property: .Some("lit"), ..note.clone() }] {
+        assert detail_verdict("works:wheel", rule) == "mill:mode: Select text or property"
+    }
+    let translated_note = echo.BlockDetail { values: good.values.clone(), ..note.clone() }
+    assert detail_verdict("works:wheel", translated_note) == "mill:mode: Invalid static text"
+    let untranslated = echo.BlockDetail { values: .Some(Map.new<str, str>()), ..good.clone() }
+    assert detail_verdict("works:wheel", untranslated) == "mill:mode: Supply at least one property value"
+    assert detail_verdict("works:wheel", mapped_detail("lit state", "true", "On")) == "mill:mode: Invalid property name"
+    assert detail_verdict("works:wheel", mapped_detail("lit", "a=b", "On")) == "mill:mode: Invalid property value"
+    assert detail_verdict("works:wheel", mapped_detail("lit", "true", " ")) == "mill:mode: Invalid property label"
 }
 
 test "inspection keeps a namespaced subject apart from its state and borrows exact properties" {
@@ -166,7 +190,7 @@ test "inspection keeps a namespaced subject apart from its state and borrows exa
 }
 
 test "inspection refuses malformed names or partial or ambiguous state data" {
-    for raw in ["", ":lamp", "bad", "a:b:c", "a:b#note", "a:lamp[]", "a:lamp[age]", "a:lamp[age=]",
+    for raw in ["", ":lamp", "bad", "a:b:c", "a/b:c", "a:B", "a:b c", "a:b#note", "a:b[x y=1]", "a:lamp[]", "a:lamp[age]", "a:lamp[age=]",
                 "a:lamp[=true]", "a:lamp[lit=true", "a:lamp[lit=true]x", "a:b[age=1,]", "a:b[x=y=z]",
                 "a:b[x=1,x=2]", "a:b[x=1,,y=2]", "a:b[foo=bad\nvalue]", "a:b[x=[oops]]"] {
         assert echo.BlockState.parse(raw).is_none()

@@ -10,6 +10,7 @@ Package {
     deps: [
         Dep { name: "echo", caps: [] },
         Dep { name: "marrow", caps: [] },
-        Dep { name: "content", caps: [] }
+        Dep { name: "content", caps: [] },
+        Dep { name: "bcfg", caps: [] }
     ]
 }
