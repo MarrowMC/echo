@@ -1,0 +1,177 @@
+namespace echo_verify
+
+test "exclusive publication, byte-for-byte copy and atomic replacement have distinct contracts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        assert write_new("/work/one.json", "aé\n") is .Ok(_)
+        assert write_new("/work/one.json", "lost") is .Err(_)
+        assert std.sys.Fs.read_text("/work/one.json")? == "aé\n"
+        assert write_text("/work/one.json", "替") is .Ok(_)
+        assert read_text("/work/one.json") is .Ok("替")
+        assert write_text("/work/two.json", "") is .Ok(_)
+        assert std.sys.Fs.read_text("/work/two.json")? == ""
+        std.sys.Fs.write_atomic("/work/raw", [255u8, 0u8, 42u8])?
+        assert read_text("/work/raw") is .Err(_)
+        assert copy_new("/work/raw", "/out/sub/raw") is .Ok(_)
+        assert copy_new("/work/one.json", "/out/sub/raw") is .Err(_)
+        let copied = std.sys.Fs.read("/out/sub/raw")?
+        assert copied.len() == 3 && copied[0] == 255 && copied[1] == 0 && copied[2] == 42
+        assert std.sys.Fs.list("/work")?.len() == 3 && std.sys.Fs.list("/out/sub")?.len() == 1
+    }
+}
+
+test "a short write leaves no published prefix or sibling temporary" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, short_write_at: 1 })
+        assert write_new("/work/data", "abcdef") is .Err(_)
+        assert std.sys.Fs.list("/work")?.is_empty()
+        assert write_new("/work/data", "abcdef") is .Ok(_)
+        assert std.sys.Fs.read_text("/work/data")? == "abcdef"
+    }
+}
+
+test "failed staging removes only its newly reserved tree and leaves the source intact" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        std.sys.Fs.make_dir_all("/source")?
+        std.sys.Fs.write_atomic("/source/a.json", "aaa")?
+        std.sys.Fs.write_atomic("/source/b.json", "bbb")?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 10 })
+        assert copy_sources("/source", "/copy") is .Err(_)
+        assert !std.sys.Fs.exists("/copy")?
+        assert std.sys.Fs.read_text("/source/a.json")? == "aaa"
+        assert std.sys.Fs.read_text("/source/b.json")? == "bbb"
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+        assert copy_sources("/source", "/copy") is .Ok(_)
+        assert std.sys.Fs.list("/copy")?.len() == 2
+    }
+}
+
+test "a run reserves an entire fresh directory and never merges or erases old output" {
+    provide { std.sys.MemFs } {
+        assert fresh_dir("runs/first") is .Ok(_)
+        assert fresh_dir("runs/first") is .Err(_)
+        assert mkdirs("runs/first") is .Ok(_)
+        std.sys.Fs.write_atomic("runs/first/keep", "original")?
+        assert fresh_dir("runs/first/keep") is .Err(_)
+        assert mkdirs("runs/first/keep/nested") is .Err(_)
+        assert write_text("runs/first", "bad") is .Err(_)
+        assert write_new("runs/first", "bad") is .Err(_)
+        assert read_text("runs/first") is .Err(_)
+        std.sys.Fs.make_dir_all("src")?
+        std.sys.Fs.write_atomic("src/add.json", "new")?
+        assert copy_sources("src", "runs/first") is .Err(_)
+        assert std.sys.Fs.read_text("runs/first/keep")? == "original"
+        assert std.sys.Fs.list("runs/first")?.len() == 1
+    }
+}
+
+test "invalid paths and missing inputs fail without creating partial output" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.Fs.write_atomic("/src/base", "safe")?
+        for malformed in ["", "/src/base\0extra"] {
+            assert absolute(malformed) is .Err(_)
+            assert kind(malformed) is .Err(_)
+            assert mkdirs(malformed) is .Err(_)
+            assert fresh_dir(malformed) is .Err(_)
+            assert read_text(malformed) is .Err(_)
+            assert write_text(malformed, "unsafe") is .Err(_)
+            assert write_new(malformed, "unsafe") is .Err(_)
+            assert copy_new("/src/base", malformed) is .Err(_)
+            assert copy_sources("/src", malformed) is .Err(_)
+        }
+        for malformed in ["/out/sub/", "/out/.", "/out/.."] {
+            assert copy_new("/src/base", malformed) is .Err(_)
+            assert write_new(malformed, "unsafe") is .Err(_)
+            assert write_text(malformed, "unsafe") is .Err(_)
+        }
+        assert copy_new("/src/missing", "/out/sub/new") is .Err(_)
+        assert copy_sources("/src/base", "/out/sub") is .Err(_)
+        assert copy_sources("/src/missing", "/out/sub") is .Err(_)
+        assert !std.sys.Fs.exists("/out")?
+        assert std.sys.Fs.read_text("/src/base")? == "safe"
+        assert std.sys.Fs.list("/src")?.len() == 1
+    }
+}
+
+test "symlinks and dangling names are not regular files or writable destinations" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/real")?
+        std.sys.Fs.write_atomic("/real/page.json", "keep")?
+        std.sys.Fs.symlink("/real", "/alias")?
+        std.sys.Fs.symlink("/real/page.json", "/link.json")?
+        std.sys.Fs.symlink("/missing", "/dangling")?
+        for link in ["/alias", "/alias/", "/link.json", "/dangling"] {
+            assert kind(link) is .Ok(.Link)
+            assert read_text(link) is .Err(_)
+            assert write_new(link, "unsafe") is .Err(_)
+            assert write_text(link, "unsafe") is .Err(_)
+            assert copy_new(link, "/staged/page.json") is .Err(_)
+            assert copy_new("/real/page.json", link) is .Err(_)
+            assert fresh_dir(link) is .Err(_)
+            assert mkdirs(link) is .Err(_)
+            assert checked_content(link, "/out") is .Err(_)
+        }
+        assert read_text("/alias/page.json") is .Err(_)
+        assert write_new("/alias/new", "unsafe") is .Err(_)
+        assert fresh_dir("/alias/sub") is .Err(_)
+        assert checked_content("/alias/page.json", "/out") is .Err(_)
+        assert copy_sources("/alias", "/staged") is .Err(_)
+        assert copy_sources("/alias/.", "/staged") is .Err(_)
+        assert !std.sys.Fs.exists("/staged")? && !std.sys.Fs.exists("/missing")?
+        assert std.sys.Fs.read_text("/real/page.json")? == "keep"
+        assert std.sys.Fs.list("/real")?.len() == 1
+        assert std.sys.Fs.read_link("/dangling")? == "/missing"
+    }
+}
+
+test "source staging includes authored files, skips links, caches, saves and optional nested assets" {
+    provide { std.sys.MemFs } {
+        for folder in ["/src/mod/assets", "/src/.cache", "/src/mod/empty", "/external"] {
+            std.sys.Fs.make_dir_all(folder)?
+        }
+        for file in ["main.blood", "mod/table.json", "mod/assets/a.json", "mod/.local.json", ".cache/m.blood", "a.msav", "mod/tmp.json.bak", "mod/a.JSON"] {
+            std.sys.Fs.write_atomic(std.path.join("/src", file), file)?
+        }
+        std.sys.Fs.write_atomic("/external/other.json", "not included")?
+        std.sys.Fs.symlink("/external", "/src/ext")?
+        std.sys.Fs.symlink("/src", "/src/mod/cycle")?
+        std.sys.Fs.symlink("/external/other.json", "/src/linked.json")?
+        std.sys.Fs.symlink("/missing", "/src/gone.blood")?
+        assert copy_sources("/src", "/src-archive/full") is .Ok(_)
+        assert copy_sources("/src", "/src-archive/plain", .Some("/src/mod/assets")) is .Ok(_)
+        for folder in ["/src-archive/full", "/src-archive/plain"] {
+            assert std.sys.Fs.list(folder)?.len() == 2
+            assert std.sys.Fs.read_text(std.path.join(folder, "main.blood"))? == "main.blood"
+            assert std.sys.Fs.read_text(std.path.join(folder, "mod/table.json"))? == "mod/table.json"
+            assert std.sys.Fs.list(std.path.join(folder, "mod/empty"))?.is_empty()
+        }
+        assert std.sys.Fs.list("/src-archive/full/mod")?.len() == 3
+        assert std.sys.Fs.read_text("/src-archive/full/mod/assets/a.json")? == "mod/assets/a.json"
+        assert std.sys.Fs.list("/src-archive/plain/mod")?.len() == 2
+        assert !std.sys.Fs.exists("/src-archive/plain/mod/assets")?
+    }
+}
+
+test "canonical source and publisher boundaries include missing output leaves but not same-prefix siblings" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/content/author")?
+        std.sys.Fs.write_atomic("/content/author/page.json", "{}")?
+        std.sys.Fs.write_atomic("/content/author/page.txt", "{}")?
+        std.sys.Fs.symlink("/content/author", "/alias")?
+        assert absolute("/alias/new/sub") is .Ok("/content/author/new/sub")
+        for work in ["/content", "/content/new/sub", "/content/author/../new", "/alias/new"] {
+            assert copy_sources("/content", work) is .Err(_)
+            assert checked_content("/content", work) is .Err(_)
+        }
+        assert !std.sys.Fs.exists("/content/new")? && !std.sys.Fs.exists("/content/author/new")?
+        assert checked_content("/content", "/content2/output") is .Ok("/content")
+        let card = "/content/author/page.json"
+        assert checked_content(card, "/content/author") is .Err(_)
+        assert checked_content(card, "/alias/missing/run") is .Err(_)
+        assert checked_content(card, "/content/author2/new") is .Ok(path) && path == card
+        assert checked_content("/content/author/page.txt", "/out") is .Err(_)
+        assert checked_content("/content/author/gone.json", "/out") is .Err(_)
+    }
+}

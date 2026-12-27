@@ -1,0 +1,208 @@
+namespace echo
+
+/// Local coordinates are relative to the author's pivot. Neither a dimension
+/// nor a player position is implicit in a model.
+@derive(Copy, Eq, Hash, std.Json)
+pub struct BlockPos { pub x: i32 = 0, pub y: i32 = 0, pub z: i32 = 0 }
+
+/// A registry state is not an inventory item. Only the author can supply the latter.
+@derive(std.Json)
+pub struct BlockPart {
+    pub state: str
+    pub name: str = ""
+    pub item: Option<Ref> = .None
+}
+
+/// Consecutive positions along local +X. A gap imposes no requirement.
+@derive(Copy, std.Json)
+pub struct BlockRun {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub part: u32
+    pub length: u32 = 1
+}
+
+@derive(std.Json)
+pub struct BlueprintSpec {
+    pub name: str
+    pub palette: Vec<BlockPart>
+    pub runs: Vec<BlockRun>
+    pub as_recipe: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct PartCount { pub part: u32, pub count: u64 }
+
+/// Only occupied layers exist. The same ordinals address the whole build or a slice.
+pub struct BuildLayer {
+    pub y: i32
+    pub first: u64
+    pub count: u64
+    pub totals: Vec<PartCount>
+}
+
+@derive(Copy, Eq)
+pub struct BlueprintCell { pub pos: BlockPos, pub part: u32 }
+
+/// One sparse index serves both random access by coordinate and bounded build-order
+/// pages. No array is sized by the volume, coordinate span or expanded block count.
+pub struct Blueprint {
+    priv title: str
+    priv palette: Vec<BlockPart>
+    priv expected: Vec<BlockState>
+    priv runs: Vec<BlockRun>
+    priv ends: Vec<u64>
+    priv floors: Vec<BuildLayer>
+    priv counts: Vec<PartCount>
+}
+
+// Reset only the touched slots. A layer with one block in a large palette must
+// not clear or enumerate that palette each time the height changes.
+priv fn take_counts(mut counts: Vec<u64>, mut used: Vec<u32>) -> Vec<PartCount> {
+    used.sort()
+    let rows = Vec.with_capacity<PartCount>(used.len())
+    for part in used {
+        let slot = part.to_u64()
+        rows.push(PartCount { part, count: counts[slot] })
+        counts[slot] = 0
+    }
+    used.clear()
+    move rows
+}
+
+priv const BLUEPRINT_LABEL_LIMIT: u64 = 256
+
+/// Validate once, before exposing any layers or accepting a recipe.
+pub fn Blueprint.compile(move spec: BlueprintSpec) -> Result<Blueprint, str> {
+    if !fits_line(spec.name, BLUEPRINT_LABEL_LIMIT) || spec.name.trim_view().is_empty() { return .Err("invalid blueprint name") }
+    if spec.runs.is_empty() { return .Err("a blueprint needs at least one run") }
+    let expected = Vec.with_capacity<BlockState>(spec.palette.len())
+    for i in 0..spec.palette.len() {
+        let part = spec.palette[i]
+        let .Some(block) = BlockState.parse(part.state) else { return .Err("invalid palette[$i].state") }
+        if part.item is .Some(item) && !item.valid() { return .Err("invalid palette[$i].item") }
+        if !fits_line(part.name, BLUEPRINT_LABEL_LIMIT) { return .Err("invalid palette[$i].name") }
+        expected.push(move block)
+    }
+    let runs = move spec.runs
+    runs.sort_by { a, b =>
+        if a.y != b.y { a.y.cmp(b.y) } else if a.z != b.z { a.z.cmp(b.z) } else { a.x.cmp(b.x) }
+    }
+    let ends = Vec.with_capacity<u64>(runs.len())
+    let floors = Vec.new<BuildLayer>()
+    let sum = Vec.filled<u64>(expected.len(), 0)
+    let counts = Vec.filled<u64>(expected.len(), 0)
+    let used = Vec.new<u32>()
+    let total = 0u64
+    let first = 0u64
+    for i in 0..runs.len() {
+        let run = runs[i]
+        let part = run.part.to_u64()
+        if part >= expected.len() { return .Err("no palette entry for part $part") }
+        if run.length == 0 { return .Err("a block run cannot be empty") }
+        if run.x.to_i64() + run.length.to_i64() > 2147483648i64 { return .Err("block run exceeds the coordinate range") }
+        if i > 0 {
+            let prev = runs[i - 1]
+            if run.y == prev.y && run.z == prev.z && run.x.to_i64() < prev.x.to_i64() + prev.length.to_i64() {
+                return .Err("overlapping blocks at ${run.x},${run.y},${run.z}")
+            }
+        }
+        let n = run.length.to_u64()
+        if n > 0xFFFF_FFFF_FFFF_FFFFu64 - total { return .Err("too many blueprint cells") }
+        total += n
+        ends.push(total)
+        sum[part] += n
+        if counts[part] == 0 { used.push(run.part) }
+        counts[part] += n
+        if i + 1 == runs.len() || runs[i + 1].y != run.y {
+            let totals = take_counts(mut counts, mut used)
+            floors.push(BuildLayer { y: run.y, first, count: total - first, totals: move totals })
+            first = total
+        }
+    }
+    for i in 0..sum.len() { if sum[i] != 0 { used.push(i.to_u32()) } }
+    .Ok(Blueprint {
+        title: move spec.name, palette: move spec.palette, expected: move expected,
+        runs: move runs, ends: move ends, floors: move floors, counts: take_counts(mut sum, mut used)
+    })
+}
+
+pub fn Blueprint.name(b: Blueprint) -> view str { b.title }
+pub fn Blueprint.parts(b: Blueprint) -> [BlockPart] { b.palette.view_of() }
+pub fn Blueprint.layers(b: Blueprint) -> [BuildLayer] { b.floors.view_of() }
+pub fn Blueprint.totals(b: Blueprint) -> [PartCount] { b.counts.view_of() }
+pub fn Blueprint.count(b: Blueprint) -> u64 { b.ends[b.ends.len() - 1] }
+
+priv fn containing_run(b: Blueprint, index: u64) -> u64 {
+    std.slice.partition_point(b.ends.view_of(), { end => end <= index })
+}
+
+priv fn run_cell(b: Blueprint, run: u64, index: u64) -> BlueprintCell {
+    let row = b.runs[run]
+    let offset = row.length.to_u64() - (b.ends[run] - index)
+    let x = (row.x.to_i64() + offset.to_i64()).to_i32()
+    BlueprintCell { pos: BlockPos { x, y: row.y, z: row.z }, part: row.part }
+}
+
+/// Seek directly to a build ordinal. No scan of preceding cells or layers.
+@budget(max_heap_allocs: 0)
+pub fn Blueprint.cell(b: Blueprint, index: u64) -> Option<BlueprintCell> {
+    if index >= b.count() { return .None }
+    .Some(run_cell(b, containing_run(b, index), index))
+}
+
+/// Emit at most limit cells. Return the next ordinal even on early stop, so a
+/// renderer, material inspector or world adapter can resume without rework.
+pub fn Blueprint.visit(b: Blueprint, start: u64, limit: u64, emit: BlueprintCell -> Visit) -> u64 from { emit } {
+    if start >= b.count() { return b.count() }
+    let stop = start + std.num.min(limit, b.count() - start)
+    let index = start
+    let run = containing_run(b, start)
+    while index < stop {
+        let cell = run_cell(b, run, index)
+        index += 1
+        if emit(cell) is .Stop { break }
+        if index == b.ends[run] { run += 1 }
+    }
+    index
+}
+
+// First run that could contain or follow this point. End-exclusive arithmetic
+// is widened because the last legal X has no i32 successor.
+priv fn first_run(b: Blueprint, pos: BlockPos) -> u64 {
+    std.slice.partition_point(b.runs.view_of(), { run =>
+        if run.y != pos.y { run.y < pos.y }
+        else if run.z != pos.z { run.z < pos.z }
+        else { run.x.to_i64() + run.length.to_i64() <= pos.x.to_i64() }
+    })
+}
+
+/// None means unspecified, not a requirement to leave this position empty.
+@budget(max_heap_allocs: 0)
+pub fn Blueprint.part_at(b: Blueprint, pos: BlockPos) -> Option<u32> {
+    let i = first_run(b, pos)
+    if i == b.runs.len() { return .None }
+    let row = b.runs[i]
+    if row.y != pos.y || row.z != pos.z || row.x > pos.x { return .None }
+    .Some(row.part)
+}
+
+/// Stream only the runs intersecting [start.x, start.x + width) at this Y,Z.
+/// A host can batch loaded reads or draw a clipped strip without expanding it.
+pub fn Blueprint.visit_row(b: Blueprint, start: BlockPos, width: u32, emit: BlockRun -> Visit) from { emit } {
+    if width == 0 { return }
+    let end = start.x.to_i64() + width.to_i64()
+    for i in first_run(b, start)..b.runs.len() {
+        let row = b.runs[i]
+        if row.y != start.y || row.z != start.z || row.x.to_i64() >= end { break }
+        let x = std.num.max(start.x, row.x)
+        let stop = std.num.min(end, row.x.to_i64() + row.length.to_i64())
+        let length = (stop - x.to_i64()).to_u32()
+        if emit(BlockRun { x, length, ..row }) is .Stop { break }
+    }
+}
+
+/// A browser can borrow just the builds for a subject, without filtering
+/// through every other contribution, decoding assets or opening a reader.
+pub struct BlueprintOffer { pub key: Ref, pub model: Blueprint }

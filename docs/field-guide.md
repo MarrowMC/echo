@@ -55,7 +55,7 @@ A pack can enable a small read-only card like [Waila](https://www.curseforge.com
 - **Pack maker:** Add `--inspect` to the [guide build](../README.md#try-the-field-guide). The example [book settings](../examples/fieldguide/assets/fieldguide/book.json) choose the initial widget and `max_details` (zero for identity only). Player overrides take precedence. If another widget takes part of the space, the card keeps the block identity and as many whole detail lines as fit, in order. If even the identity cannot fit, the card and its About link disappear. No new shortcut is installed.
 - **Mod developer:** [Publish a note or a state property](library.md#add-block-information), or use your own linked Blood provider. No Waila jar, recipe browser or world modification is involved.
 
-For a native pack outside the verifier, select [the inspection entry](../examples/fieldguide/inspection_entry.blood) instead of the session entry in [the package](../examples/fieldguide/package.blood) and add `.WorldRead` to the client manifest. For both abilities, select [the saved inspection entry](../examples/fieldguide/inspect_saved_entry.blood) and also grant `.Save`. Exactly one HUD entry should be loaded. A data file cannot grant permissions.
+For a native pack outside the verifier, select [the inspection entry](../examples/fieldguide/src/hooks/inspection_entry.blood) instead of the session entry in [the package](../examples/fieldguide/package.blood) and add `.WorldRead` to the client manifest. For both abilities, select [the saved inspection entry](../examples/fieldguide/src/hooks/inspect_saved_entry.blood) and also grant `.Save`. Exactly one HUD entry should be loaded. The standalone client lists inactive files relative to its package (for example, `src/hooks/world_entry.blood`). Prefix those paths with the member directory only when copying into a Blood workspace. A data file cannot grant permissions.
 
 With the [live prerequisites](#live-prerequisites), this command uses a disposable world:
 
@@ -78,15 +78,15 @@ Pages without recipes still support notes and personal materials. The editor hid
 
 Every exact page contract has one pin. Re-pinning a different frame on the same page preserves the note and materials. If a recipe disappears or its requirements change, the editor flags the saved choice. Its old rows and marks remain usable. Nothing picks a replacement. If the page itself disappears, edit the pin from the list. See [selection and storage rules](library.md#save-local-projects).
 
-**Storage boundary:** the default [session hook](../examples/fieldguide/session_entry.blood) has no save service. The opt-in [world hook](../examples/fieldguide/world_entry.blood) requests [`.Save` without `.WorldWrite`](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/core/manifest/caps.blood#L1003-L1009). A successful save queues data in `data/marrow/fieldguide.msav` in the integrated world. A rejection keeps the draft open and the last accepted plan intact.
+**Storage boundary:** the default [session hook](../examples/fieldguide/src/hooks/session_entry.blood) has no save service. The opt-in [world hook](../examples/fieldguide/src/hooks/world_entry.blood) requests [`.Save` without `.WorldWrite`](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/core/manifest/caps.blood#L1003-L1009). A successful save queues data in `data/marrow/fieldguide.msav` in the integrated world. A rejection keeps the draft open and the last accepted plan intact.
 
-Only [`load_blob` returning `-1`](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/sdk/services_v2.blood#L3955-L3962) means the save is absent. Marrow can return `-2` before world data is ready. The passive HUD retries a temporarily unavailable layout or visible Materials notebook independently. The delay starts at 1 ms and doubles up to one second. Wall-clock changes do not affect the wait. Opening the HUD editor bypasses a layout delay. Changing world or profile starts fresh. A malformed document stays untouched until an explicit retry or scope change. The [simulator test](../examples/fieldguide/client_tests.blood) injects the early failure; a normal live restart does not prove that timing.
+Only [`load_blob` returning `-1`](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/sdk/services_v2.blood#L3955-L3962) means the save is absent. Marrow can return `-2` before world data is ready. The passive HUD retries a temporarily unavailable layout or visible Materials notebook independently. The delay starts at 1 ms and doubles up to one second. Wall-clock changes do not affect the wait. Opening the HUD editor bypasses a layout delay. Changing world or profile starts fresh. A malformed document stays untouched until an explicit retry or scope change. The [simulator test](../examples/fieldguide/tests/client/client_tests.blood) injects the early failure; a normal live restart does not prove that timing.
 
 The `fieldguide.profile` setting separates local notebooks (default `local`). It is not authentication. A profile or world change cancels even an editor that has not appeared yet. Each draft has its own undo history. Session data stays with the original owner until close. Anyone with the save can read the notes. Loading malformed or unsupported data never writes a replacement. No cloud sync, recipe solving or quest credit.
 
 ## Add a recipe
 
-A publisher can extend another author’s lesson without changing its files. Add a declaration like this to `myport/switch.json` next to the other catalog sources. The target is the **page anchor**, not the selected frame. This example assumes the [harbor lesson](../examples/content/harbor/lesson.json) is present.
+A publisher can extend another author’s lesson without changing its files. Add a declaration like this to `myport/switch.json` inside your own pack, next to its other catalog sources. The target is the **page anchor**, not the selected frame. This example assumes the [harbor lesson](../examples/content/harbor/lesson.json) is present.
 
 ```json
 [
@@ -104,13 +104,13 @@ A publisher can extend another author’s lesson without changing its files. Add
 ]
 ```
 
-Use a unique key in your namespace and a nonempty name. Give each ingredient a distinct typed item reference, a name and a positive whole quantity. Omit `ready`: only the player can check a row. The payload defines a planning alternative, not a new Minecraft crafting recipe. The [importer](../tools/echo_index/main.blood) validates these declarations in the catalog pass; no recipe registry or second index is necessary.
+Use a unique key in your namespace and a nonempty name. Give each ingredient a distinct typed item reference, a name and a positive whole quantity. Omit `ready`: only the player can check a row. The payload defines a planning alternative, not a new Minecraft crafting recipe. The [importer](../tools/echo_index/src/main.blood) validates these declarations in the catalog pass; no recipe registry or second index is necessary.
 
 ## Make a block card
 
 A block card can add a guide page, an on-screen line, or both. No Blood code, separate page file or list of blocks is required.
 
-**1. Make a folder.** Put a file such as `my-pack/workshop/logs.json` inside it. The middle folder is your author name. The filename is the permanent name of this entry. Both can match your block, for example `mill/press.json` for `mill:press`. Use lowercase letters, digits, dots, underscores and hyphens. Do not start a name with a dot.
+**1. Make a folder next to the Echo checkout.** Create `../my-pack/workshop/logs.json` from the repository root. This keeps your drafts out of the project inventory. The `workshop` folder is your author name. The filename is the permanent name of this entry. Both can match your block, for example `mill/press.json` for `mill:press`. Use lowercase letters, digits, dots, underscores and hyphens. Do not start a name with a dot.
 
 **2. Write what you want players to see.** This is a complete file:
 
@@ -129,8 +129,8 @@ The [starter card](../examples/starter/woodshop/logs.json) reads `axis` instead 
 **3. Check before launching.** From the repository root, use Blood 0.0.23. The first command reads only the selected file. The second checks all publishers together against a sample you supply. Neither reads a world.
 
 ```sh
-blood run echo_index.main -- --preview my-pack/workshop/logs.json
-blood run echo_index.main -- --preview my-pack 'minecraft:oak_log[axis=x]'
+blood run echo_index.main -- --preview ../my-pack/workshop/logs.json
+blood run echo_index.main -- --preview ../my-pack 'minecraft:oak_log[axis=x]'
 ```
 
 To compare states, pass them to the same command. Echo loads the pack once, prints warnings once and reports each sample in order. An invalid sample stops the command with an error. Earlier output may already be visible.
@@ -144,10 +144,10 @@ For the workshop example, expect `Tip: Use the side face` and `Roof beams`. For 
 **4. Build just your pack.** Set up the [stable SDK](../README.md#versions-and-upgrades) and choose a new output folder outside your content:
 
 ```sh
-blood run echo_verify.main -- guide --content my-pack/workshop/logs.json --pack-only --inspect --out dist/my-guide
+blood run echo_verify.main -- guide --content ../my-pack/workshop/logs.json --pack-only --inspect --out dist/my-guide
 ```
 
-Use the file path to leave unfinished neighbors out. For the whole pack, use `--content my-pack`, the folder **above** the publisher folders. The card keeps the same ID either way. Neither build adds the sample lamp, links or artwork.
+Use the file path to leave unfinished neighbors out. For the whole pack, use `--content ../my-pack`, the folder **above** the publisher folders. The card keeps the same ID either way. Neither build adds the sample lamp, links or artwork.
 
 `--content` requires `--pack-only` and cannot be combined with `--extended`. Omit `--inspect` for a guide without crosshair access. `--world-save` is independent. The command verifies `guide.clot` without installing it in a world.
 
@@ -177,13 +177,13 @@ blood run echo_index.main -- examples/subjects.json "$out/content" \
   "$out/catalog.json" --guide "$out/lessons.json"
 ```
 
-The importer validates all four pages against the catalog before writing either file. The verifier keeps the validated cards, lesson text and both indexes in memory while checking the client. An edit during that check belongs to the next build. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../tools/echo_verify/stages.blood) does this in a fresh directory with `--extended`. For your own documents, follow [the custom pack steps](#make-a-block-card). The live scenario assertions target the fixtures, not arbitrary books.
+The importer validates all four pages against the catalog before writing either file. The verifier keeps the validated cards, lesson text and both indexes in memory while checking the client. An edit during that check belongs to the next build. The two outputs are individually atomic, not a transaction. Use a fresh staging directory. Publish them and their listed assets together only after a successful build. The example [pack driver](../tools/echo_verify/src/packs/stages.blood) does this in a fresh directory with `--extended`. For your own documents, follow [the custom pack steps](#make-a-block-card). The live scenario assertions target the fixtures, not arbitrary books.
 
 The default catalog-only command skips the guide folder. Guide mode only reads directly contained JSON files there. It skips hidden entries, symlinks and deeper directories. Guide asset names are lowercase `publisher:guide/file.json`, at most 256 bytes. Use letters, digits, dots, underscores and hyphens in each name, with no leading dot. Each index lists at most 64 sources. Each source and each index is limited to 64 KiB. Failures such as a duplicate anchor, wrong publisher, missing file or incomplete translation reject the candidate guide. The core catalog does not depend on that candidate.
 
 ## Embed without a game
 
-Add only [echo](../packages/echo) to the Blood workspace and declare `Dep { name: "echo", caps: [] }`. Use `echo.Reader.new` with authored values, [`echo.Reader.from_pack`](../packages/echo/src/lesson_pack.blood) with both index texts and one bounded asset reader, or `echo.Reader.load` if you already have a published snapshot. The importer and client own file and asset access.
+Add only [echo](../packages/echo) to the Blood workspace and declare `Dep { name: "echo", caps: [] }`. Use `echo.Reader.new` with authored values, [`echo.Reader.from_pack`](../packages/echo/src/assembly/lesson_pack.blood) with both index texts and one bounded asset reader, or `echo.Reader.load` if you already have a published snapshot. The importer and client own file and asset access.
 
 ```blood
 namespace guest
@@ -226,8 +226,8 @@ blood run echo_verify.main -- guide --world-save --extended --out dist/live-plan
 
 ## Loading and controls
 
-- The [Materials check](../examples/fieldguide/client_tests.blood) delays only the notebook after the layout has loaded. The tally appears when storage recovers without opening a screen. The HUD stops reading after recovery and does not poll damaged data.
-- The [settings check](../examples/fieldguide/settings_tests.blood) presses G and F8 before the first world draw. The editor opens with saved preferences after binding. Escape or a change of world or profile cancels the request.
+- The [Materials check](../examples/fieldguide/tests/client/client_tests.blood) delays only the notebook after the layout has loaded. The tally appears when storage recovers without opening a screen. The HUD stops reading after recovery and does not poll damaged data.
+- The [settings check](../examples/fieldguide/tests/client/settings_tests.blood) presses G and F8 before the first world draw. The editor opens with saved preferences after binding. Escape or a change of world or profile cancels the request.
 
 The simulator also covers a disconnect and return to the same world path with no HUD draw in between. On Minecraft 26.4.1 with Marrow 0.3.7, the combined inspection, Keeper and world-save run passed **516/516** checks. It follows links back to step 2, types a quantity of 2, then checks the saved materials and each selected HUD position after relaunch. The session guide passed **387/387** checks, including deleting one character, undoing that edit and confirming that a new draft cannot undo the previous draft’s edits. These are driver actions, not physical keystrokes.
 
@@ -239,7 +239,7 @@ On Linux ARM64 with Minecraft 26.4.1 and Marrow 0.3.7, we used OS-level X11 even
 2. With no screen open, aim at a block in a disposable creative world. Open the guide. Move the pointer, click outside the panel, scroll and hold forward. Verify camera angles, the player position, the block and the selected hotbar slot stay unchanged. Press Tab, type `tide`, press Enter and check for **Channel crossing**. If a text field still has focus, Escape first clears focus.
 3. Exit and open the HUD editor, then close it. Repeat the world inputs. In the recorded run, the player moved, the view turned, the target broke and the selected slot changed. These positive controls distinguish isolation from input that never arrived.
 
-The [native screen](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/host/src/mc264/java/com/marrow/mc264/MarrowScreen.java#L8-L23) handles gameplay isolation. On this SDK, [cancelling a modal event](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/runtime/lib.blood#L12047-L12063) also removes its queued text or click. The [input hook](../examples/fieldguide/lib.blood) therefore intercepts Escape, not ordinary text, clicks or scrolling. No `InputWrite` permission is needed.
+The [native screen](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/host/src/mc264/java/com/marrow/mc264/MarrowScreen.java#L8-L23) handles gameplay isolation. On this SDK, [cancelling a modal event](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/runtime/lib.blood#L12047-L12063) also removes its queued text or click. The [input hook](../examples/fieldguide/src/client/lifecycle.blood) therefore intercepts Escape, not ordinary text, clicks or scrolling. No `InputWrite` permission is needed.
 
 ## What the tests establish
 
@@ -247,10 +247,10 @@ The [stable verification commands](../README.md#run-the-minecraft-proof) check t
 
 - **Blueprint run (local):** the inspection-enabled client passed 599/599 scripted checks in Minecraft 26.4.1 on Marrow 0.3.7. Against a deliberately different platform the guide reported 1 match, 5 missing and 9 wrong. After two quarter-turns **and selecting the top layer**, both visible blocks matched. The driver set up the test world. The guide issued no placement commands. These two samples cover different sets of cells, not a repair of the stand.
 - The 0.3.7 single-card pack contains the authored file, two indexes and two language files, no example atlas or shortcut list. Before the addition of native key labels, a separate build with only [one card](../examples/starter/woodshop/logs.json) and two generated indexes showed both grain directions. The player could open **About: Oak Log**, pin the article, add 12 logs and return to the same page. With no recipe provider, F7 left the notebook open. Rebuilding from the whole starter folder produced the same pack and both lockfiles byte for byte on this host.
-- The [settings scenario](../tools/echo_verify/guide.blood) changes a filtered result from **Article** to its source ID, cancels a reset and checks that the guide kept the original search. Closing the default guide dropped the change. The world-save run with Keeper and inspection restored it in a second process, then reset it. [Simulator tests](../examples/fieldguide/settings_tests.blood) cover rejected writes, damaged saves and a profile switch.
-- The [default guide run](../tools/echo_verify/guide.blood) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
+- The [settings scenario](../tools/echo_verify/src/scenarios/guide.blood) changes a filtered result from **Article** to its source ID, cancels a reset and checks that the guide kept the original search. Closing the default guide dropped the change. The world-save run with Keeper and inspection restored it in a second process, then reset it. [Simulator tests](../examples/fieldguide/tests/client/settings_tests.blood) cover rejected writes, damaged saves and a profile switch.
+- The [default guide run](../tools/echo_verify/src/scenarios/guide.blood) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.
 - Both world-save runs restored the passive overlay before any shortcut in a second game process. The saved tally was **2 / 3 ready** with the base catalog and **2 / 4 ready** with Keeper. Each run checked the selected recipe, marks, manual row, note and paused step. Discarding a recipe removal kept the saved choice. Confirming **Unpin** changed the overlay to **0 / 0 ready**. This tests a clean restart, not crash durability.
 - A separate three-launch test on the [earlier development host](https://github.com/MarrowMC/marrow/commit/7a1e8ba35bc98f80e6fbe950fff0c9be04d7d865) used the same disposable world and two `--world-save` packs. With `--extended`, choose **Wire run**, mark the lamp and save. Without Keeper, the editor reports **Recipe missing: Wire run**. Check the dust, change the note and save. Restore the extended pack: the same recipe, both checkmarks and the new note return, and the exact step opens. The automatic two-process scenario does not swap packs.
-- The [SDK tests](../examples/fieldguide/input_tests.blood) exercise simultaneous text and Enter, replacement screens, held actions, cancellation and narrow windows. A hidden client with no live screen or profile retains no shared state.
+- The [SDK tests](../examples/fieldguide/tests/reader/input_tests.blood) exercise simultaneous text and Enter, replacement screens, held actions, cancellation and narrow windows. A hidden client with no live screen or profile retains no shared state.
 - **Language limit:** the Key Binds rows have English and Spanish labels. Most guide controls remain English. Page content uses the selected edition. The 0.3.7 capture still rendered the accented letter in `Lámpara` as `?` despite a correct Spanish UI tree. A passing node assertion alone does not prove a font renders every character.
 - Quick links are authored references. Only the opt-in inspection adapter reads the actual crosshair. The lesson draws authored diagrams and interactive blueprint layers, not a running circuit or isolated 3D world. It awards no progress. See [server observations](server-observations.md).

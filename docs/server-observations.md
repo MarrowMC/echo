@@ -10,7 +10,7 @@ Build and validate the current probe with the [pinned source checkout](../README
 blood run echo_verify.main -- station --prepare --out dist/station-test
 ```
 
-The [station driver](../tools/echo_verify/verify.blood) builds the probe and runs its SDK controls. `--prepare` validates the scenario without starting Minecraft. Live mode pairs each numbered SDK sample with the matching vanilla checks before and after it. The expected sequence is unavailable, zero, positive, unavailable, positive, positive, zero. The [diagnostic](../examples/station/report.blood) labels contradictory fields inconsistent and never treats a block number or chunk event as proof of power.
+The [station driver](../tools/echo_verify/src/cli/verify.blood) builds the probe and runs its SDK controls. `--prepare` validates the scenario without starting Minecraft. Live mode pairs each numbered SDK sample with the matching vanilla checks before and after it. The expected sequence is unavailable, zero, positive, unavailable, positive, positive, zero. The [diagnostic](../examples/station/src/report.blood) labels contradictory fields inconsistent and never treats a block number or chunk event as proof of power.
 
 Check `vanilla-checks.txt` for the ordered server markers and `results/report.json` for the individual SDK comparisons. When the driver exits nonzero but produced a server log, the verifier keeps the markers before propagating the failure. A missing or reordered control invalidates the comparison. Render-thread chat is ignored. No full game log is copied.
 
@@ -46,13 +46,13 @@ Request 4 shows why a positive reading is not enough. Vanilla’s `unless loaded
 - The [host watch](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/host/src/mc264/java/com/marrow/mc264/Mc264Adapter.java#L8768-L8788) skips absent chunks and publishes changed signal levels. It does not send an absence in that branch. The [runtime](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/runtime/world.blood#L1010-L1022) returns a stored byte or zero, not a timestamped sample.
 - The probe saw a non-unit change between callbacks. [Core.tick](https://github.com/MarrowMC/marrow/blob/354b1bc4837372c769683f451bfa714133f5add8/packages/runtime/loader.blood#L3682-L3685) reads the frame counter. Neither it nor the callback count proves continuous server time.
 
-The [probe](../examples/station/source.blood) explicitly disables credit. Its “unsupported” label is a safety decision, not an independent check. The post-power check requires an unavailable reading. A retained 15 is not success. This experiment says nothing about dedicated servers.
+The [probe](../examples/station/src/source.blood) explicitly disables credit. Its “unsupported” label is a safety decision, not an independent check. The post-power check requires an unavailable reading. A retained 15 is not success. This experiment says nothing about dedicated servers.
 
 ## Historical observations
 
 Minecraft 26.1.2, JDK 25, Linux ARM64 and Blood 0.0.19. The mismatch was observed with [Marrow 63d0096](https://github.com/MarrowMC/marrow/tree/63d009622fa0832c53bb634bf18d8c620ac2dc68) and [8785430](https://github.com/MarrowMC/marrow/tree/878543009f75bec9fffcde638245b9ca04215293). These revisions are not current runtime pins.
 
-The driver builds a vanilla lamp at Overworld **520 80 520**, chunk **32 32**, with the power source at **521 80 520**. Only the test driver issues commands. The [Blood mod](../examples/station/marrow.blood) has world-read, asset and HUD capabilities, not administrator or world-write access. A config change carries only a request number. The next [server tick](../examples/station/lib.blood) reads the SDK fields. The integrated client's HUD displays the resulting diagnostic report; it never supplies a measurement.
+The driver builds a vanilla lamp at Overworld **520 80 520**, chunk **32 32**, with the power source at **521 80 520**. Only the test driver issues commands. The [Blood mod](../examples/station/marrow.blood) has world-read, asset and HUD capabilities, not administrator or world-write access. A config change carries only a request number. The next [server tick](../examples/station/src/hooks.blood) reads the SDK fields. The integrated client's HUD displays the resulting diagnostic report; it never supplies a measurement.
 
 For each request the driver uses vanilla commands to check the condition before and after the probe. Only the matching **server thread** markers count, in order. A client chat echo, successful command submission or screenshot is not proof of the condition. The final two phases additionally require a player standing on the viewing platform.
 
@@ -68,7 +68,7 @@ For each request the driver uses vanilla commands to check the condition before 
 
 All seven requests returned **loaded=false, block=0, override=0** at the same position. The server hook also observed a non-unit change in `Core.tick()` between consecutive delivered callbacks. The 111 game steps and assertions and 14 vanilla markers reproduce this observation. The lamp conditions establish lit/unlit behavior, **not** an exact numeric power measurement. The last chunk event is a historical fact, not proof of continuing residency.
 
-On that earlier host the live mirror never returned a positive value. The driver also runs [three independent SDK tests](../examples/station/source_tests.blood). Marrow’s simulator injects nonzero values and checks the block coordinates, signed chunk math, an adjacent chunk, another dimension and propagation to the diagnostic display. Replacing the reads with constants in a scratch copy failed both measurement tests. These controls exercise the reader, not vanilla simulation or a live provider.
+On that earlier host the live mirror never returned a positive value. The driver also runs [three independent SDK tests](../examples/station/tests/source_tests.blood). Marrow’s simulator injects nonzero values and checks the block coordinates, signed chunk math, an adjacent chunk, another dimension and propagation to the diagnostic display. Replacing the reads with constants in a scratch copy failed both measurement tests. These controls exercise the reader, not vanilla simulation or a live provider.
 
 ## Why the readings collapse
 
@@ -90,4 +90,4 @@ A general, read-only server query should return **one coherent result** for a wo
 
 Bind the source to a server-owned activation. Replace the [session](library.md#replace-a-catalog-safely) on world or clock change. Only then map known readings to `Measured`, temporary gaps to `Unavailable` and a lost capability to `Unsupported`. The library cannot authenticate a number supplied by another caller.
 
-Before enabling credit, repeat the vanilla controls with the new adapter and require positive, zero and unavailable results in their respective phases. Verify 99 qualifying ticks do not complete, tick 100 does, and an unload or activation change at tick 99 prevents completion on the next sample. The [library controls](../examples/reader/observation_tests.blood) demonstrate this policy with controlled data; real redstone-driven completion remains unverified.
+Before enabling credit, repeat the vanilla controls with the new adapter and require positive, zero and unavailable results in their respective phases. Verify 99 qualifying ticks do not complete, tick 100 does, and an unload or activation change at tick 99 prevents completion on the next sample. The [library controls](../tests/reader/rules/observation_tests.blood) demonstrate this policy with controlled data; real redstone-driven completion remains unverified.

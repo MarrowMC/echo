@@ -4,7 +4,7 @@
 
 **Echo 0.4.0 preview** · Minecraft 26.4.1 · Marrow 0.3.7 · Blood 0.0.23 · JDK 25
 
-[Players](#try-the-field-guide) · [Pack authors](#make-your-first-card) · [Mod developers](#use-the-library) · [Contributors](#what-belongs-in-echo) · [Roadmap](ROADMAP.md) · [Versions](#versions-and-upgrades)
+[Players](#try-the-field-guide) · [Pack authors](#make-your-first-card) · [Mod developers](#use-the-library) · [Contributors](#what-belongs-in-echo) · [Folder map](ARCHITECTURE.md#repository-layout) · [Roadmap](ROADMAP.md) · [Versions](#versions-and-upgrades)
 
 **Use only what you need.** A mod can show a machine reading without a guidebook, or teach a building technique without adding quests. The [field guide](examples/fieldguide) is an example built with the same public API available to every mod. Adding [Echo](packages/echo) alone installs no controls or overlays and requests no game permissions.
 
@@ -64,7 +64,7 @@ blood run echo_verify.main -- guide --world-save --extended --prepare --out dist
 
 ## Use the library
 
-Add [packages/echo](packages/echo) to your Blood workspace and declare `Dep { name: "echo", caps: [] }` in the [consuming package](examples/reader/package.blood). Follow the [library reference](docs/library.md#use-the-library) or the [0.2.x migration guide](docs/library.md#upgrading-from-02x). The library runs without Minecraft, a renderer or filesystem access.
+Add [packages/echo](packages/echo) to your Blood workspace and declare `Dep { name: "echo", caps: [] }` in the [consuming package](tests/reader/package.blood). Follow the [library reference](docs/library.md#use-the-library) or the [0.2.x migration guide](docs/library.md#upgrading-from-02x). The library runs without Minecraft, a renderer or filesystem access.
 
 The [sailing example](examples/research) uses Echo’s rules without any interface. It needs wind of at least 12 knots for three consecutive ticks at the same stop. Changing stops or missing a reading breaks the streak. The sample meets the condition on tick 7.
 
@@ -72,11 +72,11 @@ The [sailing example](examples/research) uses Echo’s rules without any interfa
 blood run research.main -- examples/research/voyage.json
 ```
 
-To [define new behavior](docs/library.md#define-an-extension), supply the data format, validation and logic in your mod. The [kiln alarm](examples/reader/extension_tests.blood) defines its own temperature rule and display. Today that code must be built into the consuming mod. A link to public content grants no access to private state. [Calling code in a separately loaded mod](#native-provider-limit) remains an open problem.
+To [define new behavior](docs/library.md#define-an-extension), supply the data format, validation and logic in your mod. The [kiln alarm](tests/reader/core/extension_tests.blood) defines its own temperature rule and display. Today that code must be built into the consuming mod. A link to public content grants no access to private state. [Calling code in a separately loaded mod](#native-provider-limit) remains an open problem.
 
 ## Build a mod interface
 
-Use [panels](docs/library.md#place-a-panel) to fit a screen or overlay around reserved space. Use [signals and HUD profiles](docs/library.md#share-a-live-value) to share a measurement and remember a player’s layout even when a widget provider is absent. The [field guide](examples/fieldguide/layout.blood) and [inspector](examples/inspector/lib.blood) share placement rules, not a required visual style.
+Use [panels](docs/library.md#place-a-panel) to fit a screen or overlay around reserved space. Use [signals and HUD profiles](docs/library.md#share-a-live-value) to share a measurement and remember a player’s layout even when a widget provider is absent. The [field guide](examples/fieldguide/src/reader/layout.blood) and [inspector](examples/inspector/src/report.blood) share placement rules, not a required visual style.
 
 **Try settings in your own mod.** The [inspector example](docs/library.md#settings-in-a-second-mod) validates a number and a catalog name together. Row spacing changes immediately; the catalog changes on the next launch. Build its opt-in version with the [pinned SDK](#versions-and-upgrades):
 
@@ -100,7 +100,7 @@ Before adding a feature:
 
 - **Can another mod use it without the field guide?** Put shared logic in Echo. Keep specific content, controls and visual choices in the mod or pack.
 - **What happens when a dependency disappears?** Preserve player work, explain missing information and never silently substitute a different source.
-- **Can someone reproduce it?** Exercise the public API from [outside the library](examples/reader), including a failure case. Verify in-game claims in Minecraft. Keep tested behavior here and proposals on the [roadmap](ROADMAP.md).
+- **Can someone reproduce it?** Exercise the public API from [outside the library](tests/reader), including a failure case. Verify in-game claims in Minecraft. Keep tested behavior here and proposals on the [roadmap](ROADMAP.md).
 
 ### What is still planned
 
@@ -109,6 +109,8 @@ The [settings API](docs/library.md#edit-settings) supports read-only and restart
 The [longer-term goals](ROADMAP.md#expansion-without-a-second-framework) include in-world ghost blocks, an in-game editor, a questbook, team projects and production planning. The guide draws isometric models and diagrams; it doesn’t assemble or activate a machine. A quest hint opens a page; it doesn’t award progress. [Server-verified quest credit](docs/server-observations.md) is still open.
 
 ## Check a change
+
+Start with the [folder map](ARCHITECTURE.md#repository-layout). Shared behavior lives in [packages/echo/src](packages/echo/src), the game clients in [examples](examples), and public API checks in [tests/reader](tests/reader). Keep implementation under `src/` and package tests under `tests/`.
 
 Use the [architecture atlas](ARCHITECTURE.md#explore-the-code) to find where a change belongs, which files depend on it and which tests exercise it. The [setup editor example](ARCHITECTURE.md#responsibilities-inside-one-project) separates reusable geometry from the guide, future browser and game renderer.
 
@@ -143,9 +145,9 @@ The first command checks just the field guide. The second tests and lints the gu
 
 ### Check scaling
 
-[Blueprint benchmarks](benchmarks/blueprint.blood) read a 32-block window from small and million-block models. The separate [scale probe](benchmarks/blueprint_scale.blood) uses one million distinct offers and one million uncompressed cells. Run `blood run benchmarks.blueprint_scale --release` explicitly; it is not part of ordinary CI.
+[Blueprint benchmarks](benchmarks/src/blueprint.blood) read a 32-block window from small and million-block models. The separate [scale probe](benchmarks/src/blueprint_scale.blood) uses one million distinct offers and one million uncompressed cells. Run `blood run benchmarks.blueprint_scale --release` explicitly; it is not part of ordinary CI.
 
-Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter`. The [catalog](benchmarks/catalog.blood) and [guide](benchmarks/guide.blood) workloads vary owned selection and navigation across 1, 64 and 1,000 siblings. Borrowed lookup uses 1,000. The [inspection workload](benchmarks/inspection.blood) separates provider setup from reading long labels. The [HUD workload](benchmarks/hud.blood) compares a three-widget layout with a full profile. [Edit workloads](benchmarks/edits.blood) measure typing, saving a checkmark and rejecting a write. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
+Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_bytes_per_iter`. The [catalog](benchmarks/src/catalog.blood) and [guide](benchmarks/src/guide.blood) workloads vary owned selection and navigation across 1, 64 and 1,000 siblings. Borrowed lookup uses 1,000. The [inspection workload](benchmarks/src/inspection.blood) separates provider setup from reading long labels. The [HUD workload](benchmarks/src/hud.blood) compares a three-widget layout with a full profile. [Edit workloads](benchmarks/src/edits.blood) measure typing, saving a checkmark and rejecting a write. These are synthetic inputs, not a frame-rate test. [Measurement conditions](docs/perf-ledger.md).
 
 ## Versions and upgrades
 
@@ -179,12 +181,12 @@ blood run echo_verify.main -- pack --prepare --out dist/harbor
 
 Omitting both flags requests [live `mc-driver` verification](docs/field-guide.md#live-prerequisites) on the pinned release by default. The verifier rebuilds the native runtime and Java host in a temporary checkout of that exact commit. It does not use previously built JARs or fall back to an older game.
 
-The verifier calls the [Blood indexer](tools/echo_index) in-process and tests each selected consumer against an isolated SDK once per invocation. It runs seven [inspector](examples/inspector/report_tests.blood) cases by default. Use `--case` for one case or `--include-wayfinder` to add the [internal stress test](tests/wayfinder/README.md) as a separate pack.
+The verifier calls the [Blood indexer](tools/echo_index) in-process and tests each selected consumer against an isolated SDK once per invocation. It runs seven [inspector](examples/inspector/tests/report_tests.blood) cases by default. Use `--case` for one case or `--include-wayfinder` to add the [internal stress test](tests/wayfinder/README.md) as a separate pack.
 
 <details>
 <summary>What the seven inspector cases check</summary>
 
-The [inspector](examples/inspector/lib.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
+The [inspector](examples/inspector/src/report.blood) starts with just [two subjects](examples/inspector/assets/inspector/queries.json): a vanilla lamp and a contributor-defined route. It displays the discovered leaf paths and unresolved links, up to 12 HUD rows. Adding the [tides extension](tests/addons/tides) changes neither the subject list nor the target or consumer source. The [game scenario](tests/harbor.json) checks that the world loaded, the actual text nodes have nonzero bounds and the runtime reports zero traps and quarantined mods. Each live case retains its pack, scenario and screenshot. Pack-only runs omit the scenario and screenshots. Omit `--out` to run in disposable directories.
 
 | Case | Expected observation |
 | --- | --- |

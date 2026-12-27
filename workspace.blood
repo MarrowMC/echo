@@ -1,4 +1,11 @@
 Workspace {
     toolchain: "0.0.23"
-    members: ["packages/echo", "examples/reader", "examples/research", "tools/echo_index", "tools/echo_verify", "benchmarks"]
+    members: [
+        "packages/echo",
+        "examples/research",
+        "tests/reader",
+        "tools/echo_index",
+        "tools/echo_verify",
+        "benchmarks"
+    ]
 }

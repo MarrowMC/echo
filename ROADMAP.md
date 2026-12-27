@@ -21,7 +21,7 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 - [x] **A. Link Blood code.** Use [one dependency](packages/echo/marrow.blood) from an outside package with no game, files, UI, permissions or tick hooks. Run [research](examples/research) without a book.
 - [x] **B. Combine data.** Let an author target a public block or route, then let another author extend that contribution without changing the original mod or Echo.
 - [x] Resolve the [Harbor step, bell and visual alternative](examples/content) in the inspector. Reorder them, remove and restore an add-on, add a new one and detect the wrong version. This proves links, not sound playback.
-- [x] Define a [kiln alarm](examples/reader/extension_tests.blood) outside Echo. Bind the chosen data once and let the linked mod validate, evaluate and present it.
+- [x] Define a [kiln alarm](tests/reader/core/extension_tests.blood) outside Echo. Bind the chosen data once and let the linked mod validate, evaluate and present it.
 - [x] Keep [Wayfinder](tests/wayfinder/README.md) an opt-in internal stress test. It uses the public API, keeps the old marker on a bad edit and stays out of normal packs and public examples.
 - [ ] **Marrow:** **C. Connect running mods.** Read a changing waypoint from a separately built provider selected only by the pack. No duplicate data, shared globals, provider import or rebuild. [Manifest exports alone are insufficient](README.md#native-provider-limit).
 - [ ] **Marrow:** authenticate that provider, its permissions and its lifetime. Reject a different owner claiming the same name and discard late replies after unload or revocation.
@@ -29,10 +29,10 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 ## 1. Publish the smallest useful library
 
 - [x] Give each public definition a publisher, stable name, kind and version. Link to named parts rather than row numbers or translated labels.
-- [x] [Import bounded assets](packages/echo/src/pack.blood), reject wrong publishers and duplicates, and explain missing, circular or mismatched links with [source diagnostics](packages/echo/src/diagnostics.blood).
-- [x] [Index links](packages/echo/src/snapshot.blood) in both directions. Keep every compatible annotation in a stable order; require a choice when exclusive offers compete.
-- [x] [Prepare and swap a catalog](packages/echo/src/session.blood) with its consumer state. Keep the old one on failure and reject work requested against an older revision.
-- [x] Switch between prepacked indexes [inside the inspector](examples/inspector/reload.blood). This is not a general file watcher or a live code reload.
+- [x] [Import bounded assets](packages/echo/src/assembly/pack.blood), reject wrong publishers and duplicates, and explain missing, circular or mismatched links with [source diagnostics](packages/echo/src/core/diagnostics.blood).
+- [x] [Index links](packages/echo/src/core/snapshot.blood) in both directions. Keep every compatible annotation in a stable order; require a choice when exclusive offers compete.
+- [x] [Prepare and swap a catalog](packages/echo/src/core/session.blood) with its consumer state. Keep the old one on failure and reject work requested against an older revision.
+- [x] Switch between prepacked indexes [inside the inspector](examples/inspector/src/reload.blood). This is not a general file watcher or a live code reload.
 - [ ] Let packs hide or replace permitted fields explicitly. Explain which layer won, reject competing edits and never grant new authority through an override.
 - [ ] Extend matching beyond names and versions to declared units, side, scope, clock and allowed conversions. Never treat two numbers as interchangeable by default.
 - [ ] Make an update retire subscriptions, playback resources and old permissions at a defined frame or tick boundary, including during an active lesson.
@@ -50,7 +50,7 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 
 - [x] [Search translated articles](examples/fieldguide) by name, words and captions. Restore the previous search, highlight and paused frame with Back.
 - [x] Reach the same named lesson from a block, translated search or hint. Keep a topic chooser distinct from a cleared search.
-- [x] Play [captioned 2D diagrams](packages/echo/src/playback.blood), pause, step, seek and replay without changing the world.
+- [x] Play [captioned 2D diagrams](packages/echo/src/features/guide/playback.blood), pause, step, seek and replay without changing the world.
 - [x] **Local:** [Link articles, lessons and other authors’ pages](docs/library.md#link-pages). Show automatic backlinks, keep the paused step on return and flag missing pages in preview.
 - [ ] Add rich sections, inventory entry points and embedded recipe or scene references. Keep browsing usable without EBI or a website.
 - [ ] Translate controls and disclose fallback languages. Check accents, clipping, keyboard focus and readable scaling in actual frames, not just text labels.
@@ -69,8 +69,8 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 
 ### Rules, quests and research
 
-- [x] [Evaluate thresholds and durations](packages/echo/src/rules.blood) without a screen. Use the author’s definition of identity and keep progress independent for each use.
-- [x] [Distinguish zero, a missing tick and an unsupported source](examples/reader/observation_tests.blood). Ignore duplicates and retire a lost source. These are controlled inputs, not server credit.
+- [x] [Evaluate thresholds and durations](packages/echo/src/features/rules/rules.blood) without a screen. Use the author’s definition of identity and keep progress independent for each use.
+- [x] [Distinguish zero, a missing tick and an unsupported source](tests/reader/rules/observation_tests.blood). Ignore duplicates and retire a lost source. These are controlled inputs, not server credit.
 - [x] Show a quest hint as a link to a lesson. Opening it cannot complete a quest.
 - [x] **Local:** [Compare numbered station readings](docs/server-observations.md#current-pinned-host) with independent vanilla checks. Keep the markers on failure. The verifier catches a stale positive; it does not repair the source.
 - [ ] **Marrow:** supply one trustworthy server tick, world, dimension, position and measurement or absence together. Do not load a chunk just to check it.
@@ -97,8 +97,8 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 ### HUD and live information
 
-- [x] [Position panels](packages/echo/src/layout.blood) around reserved space, stack widgets and omit anything that cannot fit. Exercise tiny screens, odd sizes and resizes.
-- [x] Share a [typed reading](packages/echo/src/signal.blood) across displays in a frame. Show frame intervals, a timer, optional block details and a saved checklist tally in the example.
+- [x] [Position panels](packages/echo/src/base/layout.blood) around reserved space, stack widgets and omit anything that cannot fit. Exercise tiny screens, odd sizes and resizes.
+- [x] Share a [typed reading](packages/echo/src/features/ui/signal.blood) across displays in a frame. Show frame intervals, a timer, optional block details and a saved checklist tally in the example.
 - [x] [Edit a HUD](docs/field-guide.md#player-hud) by mouse or keyboard. Show, hide, move, scale, reset, apply or cancel a widget. Keep overrides for temporarily absent publishers.
 - [x] Keep passive widgets out of gameplay input and hide them behind vanilla screens or a hidden HUD. Leave focus and input ownership to the active editor.
 - [ ] Let players build their own information panels from published values, labels, units and conditions rather than choosing only the example’s meters.
@@ -109,7 +109,7 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] **Local:** [Search and edit a settings draft](docs/library.md#edit-settings) by stable key. Keep filtered edits, support read-only and restart notices and preserve the draft on rejection.
 - [x] **Local:** Change the [guide’s own settings](docs/field-guide.md#reader-settings) and return to the same search. Check session reset and opt-in world persistence after relaunch.
 - [x] **Local:** [Edit a number and a startup catalog](docs/library.md#settings-in-a-second-mod) in the independent inspector. Reject invalid batches, apply spacing live and load the chosen catalog on relaunch.
-- [x] **Local:** [Register the guide and HUD actions in Minecraft Key Binds](examples/fieldguide/controls.blood). Verify conflict, unbind, remap, reset and restart persistence without an Echo key file.
+- [x] **Local:** [Register the guide and HUD actions in Minecraft Key Binds](examples/fieldguide/src/client/controls.blood). Verify conflict, unbind, remap, reset and restart persistence without an Echo key file.
 - [x] **Local:** [Exercise desktop input](docs/field-guide.md#native-input-check) through the game. Keep camera movement, movement keys, attack and hotbar scrolling out of the world while the guide owns the screen.
 
 ### Menus and vanilla screens
@@ -159,13 +159,14 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] Build external consumers with the distributed SDK. Inspect grants and test a book-free consumer, an independent kind, an add-on to an add-on and a data-only card.
 - [x] Verify the guide in Minecraft with and without extra authors, inspection and local saves. Distinguish [scripted checks](docs/field-guide.md#what-the-tests-establish) from physical controls and clean restart from crash recovery.
 - [x] **Local:** Run [verification in Blood](tools/echo_verify), package the exact source bytes that passed indexing, and [reuse compilation without skipping tests](docs/perf-ledger.md#verification-cost).
-- [x] [Share verification work](tools/echo_verify/verify.blood) across seven standard packs and optional Wayfinder, match all 40 staged files and allow compiler reuse only outside live checks.
+- [x] [Share verification work](tools/echo_verify/src/cli/verify.blood) across seven standard packs and optional Wayfinder, match all 40 staged files and allow compiler reuse only outside live checks.
 - [ ] Test sample integrations from a clean release, including a custom editor and a guide-free pack. Fail on private imports, privileged registrations or hardcoded publisher exceptions.
 - [ ] Publish a compatibility kit with example packs, migration tests and supported targets. Version the API, content contracts, formats and saves independently.
 - [ ] Repeat the relevant game and upgrade checks on every supported platform after Blood, Marrow or Minecraft changes. Add one designated LTS for fixes only when available.
 
 ### Reliability and speed
 
+- [x] **Local:** [Separate source, tests and host hooks](ARCHITECTURE.md#repository-layout) without splitting the public library. Validate workspace membership and check for cycles across folders.
 - [x] **Local:** [Map every file](ARCHITECTURE.md#explore-the-code), check compiler dependencies against ownership layers and reject cycles in the atlas build.
 
 - [x] Compare indexed lookups with independent walks, exercise delayed updates and enforce [allocation limits](docs/perf-ledger.md) on frequently repeated reads.
@@ -174,7 +175,7 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] **Local:** Honor an early Settings request after loading the correct preferences. Discard it on Escape or a change of world or profile.
 - [x] **Local:** Limit tooltip measurements once the available width is filled. Test scale and simulated font changes without keeping widths across draws.
 - [x] **Local:** Narrow typed searches and compare with a fresh scan across long translations, paste, backspace, empty queries and topic choices.
-- [x] **Local:** Measure [inspection setup](packages/echo/src/inspection.blood) with 1,000 unrelated groups. Check only relevant paths and borrow long labels and values without new allocations.
+- [x] **Local:** Measure [inspection setup](packages/echo/src/features/ui/inspection.blood) with 1,000 unrelated groups. Check only relevant paths and borrow long labels and values without new allocations.
 - [ ] Compare no Echo, idle and active in identical empty, typical and dense packs. Measure startup, slow frames, server tick time, network traffic, reloads and memory after unload. Set budgets from those runs without relying on Vessel.
 
 ## Expansion without a second framework
@@ -188,9 +189,9 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 ### Spatial planning
 
-- [x] **Local:** [Index sparse builds](packages/echo/src/blueprint.blood), rotate and page the visible layer, and derive optional recipe totals from the same model.
-- [x] **Local:** [Compare a visible page](packages/echo/src/placement.blood) with loaded blocks on request. Distinguish missing, different and unknown cells without loading chunks.
-- [x] **Local:** [Exercise Marrow’s decoded schematics](tests/wayfinder/schematic_tests.blood). Offer builds by exact subject to any browser without a second registry.
+- [x] **Local:** [Index sparse builds](packages/echo/src/base/spatial/blueprint.blood), rotate and page the visible layer, and derive optional recipe totals from the same model.
+- [x] **Local:** [Compare a visible page](packages/echo/src/base/spatial/placement.blood) with loaded blocks on request. Distinguish missing, different and unknown cells without loading chunks.
+- [x] **Local:** [Exercise Marrow’s decoded schematics](tests/wayfinder/tests/schematic_tests.blood). Offer builds by exact subject to any browser without a second registry.
 - [ ] Prove a [setup document](ARCHITECTURE.md#responsibilities-inside-one-project) beyond blocks: two independent providers, stable part IDs, typed port connections and an editable missing-provider state. Check a move, reload and removal without requiring an editor or running machine.
 - [ ] Connect the future EBI browser, add a file-selection workflow, and let machine authors supply orientation-aware state and alternative-part rules.
 - [ ] Show optional ghost overlays only after proving the preview cannot place blocks, change the world or award progress.
