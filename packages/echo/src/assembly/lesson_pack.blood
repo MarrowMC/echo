@@ -52,23 +52,41 @@ pub fn load_lessons(index: str, read: str -> Option<str>) -> Result<Vec<Lesson>,
         if !seen.insert(name.clone()) { return .Err(.Duplicate(name.clone())) }
         let .Some(raw) = read(name) else { return .Err(.Reference(.Unreadable(name.clone()))) }
         if raw.len() > ASSET_LIMIT { return .Err(.Reference(.TooLarge(name.clone()))) }
+        let .Ok(problem) = try section_fields(raw) else { return .Err(.Reference(.Malformed(name.clone()))) }
+        if problem is .Some(reason) { return .Err(.Invalid { id: name.clone(), reason: reason.clone() }) }
         let .Ok(lesson) = try std.json.decode<Lesson>(raw) else { return .Err(.Reference(.Malformed(name.clone()))) }
         if !lesson.anchor.id.starts_with(name[0..end]) {
             return .Err(.Reference(.WrongPublisher { asset: name.clone(), id: lesson.anchor.id.clone() }))
         }
-        if !lesson.frames.is_empty() { validate_rows(name, raw, "frames", ["id", "duration_ms"], ["visual", "blueprint"], "blueprint")? }
-        if !lesson.sections.is_empty() { validate_rows(name, raw, "sections", ["id"], ["kind", "subject"], "subject")? }
+        if !lesson.frames.is_empty() { validate_frame_fields(name, raw)? }
         lessons.push(move lesson)
     }
     .Ok(move lessons)
 }
 
-priv fn validate_rows(name: str, raw: str, field: str, required: [str], optional: [str], reference: str) -> Result<(), GuideError> {
+priv fn validate_frame_fields(name: str, raw: str) -> Result<(), GuideError> {
     let doc = std.json.Cursor.new(raw)
-    let .Ok(.Some(rows)) = try doc.opt_field(field) else { return .Err(.Reference(.Malformed(name.clone()))) }
-    let .Ok(problem) = try check_rows(rows, field, required, optional, reference) else {
+    let .Ok(.Some(frames)) = try doc.opt_field("frames") else { return .Err(.Reference(.Malformed(name.clone()))) }
+    let .Ok(problem) = try check_rows(frames, "frames", ["id", "duration_ms"], ["visual", "blueprint"], "blueprint") else {
         return .Err(.Reference(.Malformed(name.clone())))
     }
     if problem is .Some(reason) { return .Err(.Invalid { id: name.clone(), reason: reason.clone() }) }
     .Ok(())
+}
+
+// Check these records before decoding the page. An unknown kind or a missing name is then
+// reported at its own field, not as a malformed file.
+priv fn section_fields(raw: str) -> Option<str> fails { std.json.Bad } {
+    let .Some(rows) = std.json.Cursor.new(raw).opt_field("sections")? else { return .None }
+    let problem = check_rows(rows, "sections", ["id"], ["kind", "subject"], "subject")?
+    if problem.is_some() { return move problem }
+    let i = 0u64
+    loop {
+        let .Some(row) = rows.next_elem()? else { break }
+        if row.opt_field("kind")? is .Some(kind) && (try std.json.Cursor.decode<SectionKind>(kind)) is .Err(_) {
+            return .Some("Unknown sections[$i].kind. Expected: Heading, Text, Bullet, Step, Note, Embed")
+        }
+        i += 1
+    }
+    .None
 }

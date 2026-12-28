@@ -145,9 +145,16 @@ test "a lesson file carries sections, and a misspelled field is reported" {
     let .Ok(reader) = Reader.load(catalog(), index, { _ => .Some(raw.clone()) }, "en_us") else { assert false; return }
     assert reader.enter(0) && reader.current() is .Some(page) && page.sections.len() == 3
     assert reader.current() is .Some(open) && open.sections[2].kind == .Text && open.sections[1].kind == .Bullet
-    let typo = raw.replace("\"subject\"", "\"subjcet\"")
-    assert load_lessons(index, { _ => .Some(typo.clone()) }) is .Err(.Invalid { reason, .. })
-        && reason.starts_with("Unknown field sections[1].subjcet")
+    for (from, to, problem) in [
+        ("\"subject\"", "\"subjcet\"", "Unknown field sections[1].subjcet. Expected: id, kind, subject"),
+        ("\"Bullet\"", "\"bullet\"", "Unknown sections[1].kind. Expected: Heading, Text, Bullet, Step, Note, Embed"),
+        ("{\"id\":\"wind\"}", "{\"kind\":\"Note\"}", "Missing field sections[2].id"),
+        ("\"version\":1}}", "\"verison\":1}}", "Unknown field sections[1].subject.verison. Expected: id, kind, version")
+    ] {
+        let typo = raw.replace(from, to)
+        assert load_lessons(index, { _ => .Some(typo.clone()) }) is .Err(.Invalid { id, reason })
+            && id == "sail:guide/path.json" && reason == problem
+    }
     let .Ok(lesson) = try std.json.decode<Lesson>(raw) else { assert false; return }
     let .Ok(again) = try std.json.decode<Lesson>(std.json.encode(lesson)) else { assert false; return }
     assert again.sections.len() == 3 && again.editions[0].texts.len() == 3
