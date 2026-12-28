@@ -193,7 +193,7 @@ pub fn Reader.open_section(mut r: Reader, anchor: Ref, section_id: str) -> bool 
     true
 }
 
-/// The section the player has read to, zero-based. Zero on a page without sections.
+/// The section the player has read to, zero-based. Zero at the top of a page and on one without sections.
 pub fn Reader.section(r: Reader) -> u64 {
     if r.playback is .Some(p) { p.section } else { 0 }
 }

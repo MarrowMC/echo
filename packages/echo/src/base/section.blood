@@ -19,7 +19,8 @@ pub struct Section {
     pub subject: Option<Ref> = .None
 }
 
-/// Sections a player reads as one numbered list. A heading starts the count again.
+/// The number a player reads on a step, starting at one, or None for any other section.
+/// A heading starts the count again. Notes and pictures between two steps do not.
 pub fn Page.step_number(page: Page, index: u64) -> Option<u64> {
     let .Some(section) = page.sections.get_view(index) else { return .None }
     if section.kind != .Step { return .None }
