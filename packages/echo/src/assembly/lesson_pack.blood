@@ -33,6 +33,12 @@ pub fn Reader.from_pack(catalog: str, lessons: str, read: str -> Option<str>, lo
 /// Load a complete guide against an existing snapshot. Each publisher must
 /// own its page anchor; the anchor's target can belong to somebody else.
 pub fn Reader.load(move snapshot: Snapshot, index: str, read: str -> Option<str>, locale: str) -> Result<Reader, GuideError> from { read } {
+    Reader.new(move snapshot, load_lessons(index, read)?, locale)
+}
+
+/// Read and check the lesson files alone. Fill in values or add pages built in code,
+/// then pass the list to Reader.new.
+pub fn load_lessons(index: str, read: str -> Option<str>) -> Result<Vec<Lesson>, GuideError> from { read } {
     if index.len() > ASSET_LIMIT { return .Err(.Reference(.TooLarge("guide index"))) }
     let .Ok(spec) = try std.json.decode<LessonIndex>(index) else { return .Err(.Reference(.Malformed("guide index"))) }
     if spec.format != 1 { return .Err(.Invalid { id: "guide index", reason: "unsupported format ${spec.format}" }) }
@@ -50,16 +56,17 @@ pub fn Reader.load(move snapshot: Snapshot, index: str, read: str -> Option<str>
         if !lesson.anchor.id.starts_with(name[0..end]) {
             return .Err(.Reference(.WrongPublisher { asset: name.clone(), id: lesson.anchor.id.clone() }))
         }
-        if !lesson.frames.is_empty() { validate_frame_fields(name, raw)? }
+        if !lesson.frames.is_empty() { validate_rows(name, raw, "frames", ["id", "duration_ms"], ["visual", "blueprint"], "blueprint")? }
+        if !lesson.sections.is_empty() { validate_rows(name, raw, "sections", ["id"], ["kind", "subject"], "subject")? }
         lessons.push(move lesson)
     }
-    Reader.new(move snapshot, move lessons, locale)
+    .Ok(move lessons)
 }
 
-priv fn validate_frame_fields(name: str, raw: str) -> Result<(), GuideError> {
+priv fn validate_rows(name: str, raw: str, field: str, required: [str], optional: [str], reference: str) -> Result<(), GuideError> {
     let doc = std.json.Cursor.new(raw)
-    let .Ok(.Some(frames)) = try doc.opt_field("frames") else { return .Err(.Reference(.Malformed(name.clone()))) }
-    let .Ok(problem) = try check_rows(frames, "frames", ["id", "duration_ms"], ["visual", "blueprint"], "blueprint") else {
+    let .Ok(.Some(rows)) = try doc.opt_field(field) else { return .Err(.Reference(.Malformed(name.clone()))) }
+    let .Ok(problem) = try check_rows(rows, field, required, optional, reference) else {
         return .Err(.Reference(.Malformed(name.clone())))
     }
     if problem is .Some(reason) { return .Err(.Invalid { id: name.clone(), reason: reason.clone() }) }

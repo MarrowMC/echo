@@ -1,0 +1,86 @@
+namespace echo
+
+/// Maximum sections on one page. A longer page belongs in several linked ones.
+pub const SECTION_LIMIT: u64 = 256
+
+/// What a section is, not how it looks. Fonts, colors and spacing stay with the consumer.
+@derive(Copy, Eq, std.Json)
+pub enum SectionKind { Heading, Text, Bullet, Step, Note, Embed }
+
+/// One piece of a page in reading order, shared by every translation.
+@derive(std.Json)
+pub struct Section {
+    /// Translations, links and bookmarks use this name, never the position.
+    pub id: str
+    pub kind: SectionKind = .Text
+    /// What this section shows or is about: an item, a recipe, a build or a kind of your own.
+    /// An embed needs one. A consumer that cannot show it still has the text.
+    @std.Json(omit_empty)
+    pub subject: Option<Ref> = .None
+}
+
+/// Sections a player reads as one numbered list. A heading starts the count again.
+pub fn Page.step_number(page: Page, index: u64) -> Option<u64> {
+    let .Some(section) = page.sections.get_view(index) else { return .None }
+    if section.kind != .Step { return .None }
+    let number = 1u64
+    let i = index
+    while i > 0 {
+        i -= 1
+        let kind = page.sections[i].kind
+        if kind == .Heading { break }
+        if kind == .Step { number += 1 }
+    }
+    .Some(number)
+}
+
+/// Borrow the translated text of a section by position, or None past the end.
+pub fn Page.section_text(page: Page, index: u64) -> Option<view str> from { page } {
+    page.texts.get_view(index)
+}
+
+/// Position of a named section. Keep the name, not this number.
+pub fn Page.section_index(page: Page, id: str) -> Option<u64> {
+    for i in 0..page.sections.len() {
+        if page.sections[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+// Check the structure once. Every translation is checked against it separately.
+priv fn sections_problem(sections: Vec<Section>) -> Option<str> {
+    if sections.len() > SECTION_LIMIT { return .Some("at most $SECTION_LIMIT sections fit on a page") }
+    let seen = Set.new<str>()
+    for section in sections {
+        if !valid_step_id(section.id) {
+            return .Some("section IDs must be nonblank, single-line and at most $STEP_ID_LIMIT UTF-8 bytes")
+        }
+        if !seen.insert(section.id.clone()) { return .Some("duplicate section ${section.id}") }
+        if section.subject is .Some(subject) {
+            if !subject.valid() { return .Some("invalid subject ${subject.id} in section ${section.id}") }
+        } else if section.kind == .Embed {
+            return .Some("section ${section.id} embeds nothing; name a subject")
+        }
+    }
+    .None
+}
+
+// The text of an embed is what a player reads when nothing can draw it, so it is not optional.
+priv fn texts_problem(sections: Vec<Section>, edition: Edition) -> Option<str> {
+    for section in sections {
+        let .Some(text) = edition.texts.get_view(section.id) else {
+            return .Some("missing ${edition.locale} text for section ${section.id}")
+        }
+        if text.trim_view().is_empty() { return .Some("empty ${edition.locale} text for section ${section.id}") }
+        if section.kind == .Heading && !fits_line(text, STEP_ID_LIMIT) {
+            return .Some("heading ${section.id} must be one line of at most $STEP_ID_LIMIT UTF-8 bytes")
+        }
+    }
+    if edition.texts.len() != sections.len() {
+        for id in edition.texts.keys() {
+            let known = for section in sections { if section.id == id { break true } } else { false }
+            if !known { return .Some("${edition.locale} text for unknown section $id") }
+        }
+    }
+    .None
+}

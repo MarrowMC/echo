@@ -1,0 +1,58 @@
+namespace echo
+
+/// Put a mod's own numbers and names into the text of a lesson before a reader is built.
+/// `{name}` asks `value` for `name`; `{{` and `}}` stand for one brace. Every translation
+/// is filled, so search finds the values too. A name without a value is an error that
+/// says where it stands, never a blank on the page. The lesson is unchanged on failure.
+pub fn Lesson.fill(mut lesson: Lesson, value: str -> Option<str>) -> Result<(), GuideError> from { value } {
+    let filled = Vec.with_capacity<Edition>(lesson.editions.len())
+    for edition in lesson.editions {
+        let next = edition.clone()
+        next.title = filled_text(lesson, edition.locale, "title", edition.title, value)?
+        next.summary = filled_text(lesson, edition.locale, "summary", edition.summary, value)?
+        for section in lesson.sections {
+            let .Some(text) = edition.texts.get_view(section.id) else { continue }
+            next.texts.insert(section.id.clone(), filled_text(lesson, edition.locale, section.id, text, value)?)
+        }
+        for frame in lesson.frames {
+            let .Some(text) = edition.captions.get_view(frame.id) else { continue }
+            next.captions.insert(frame.id.clone(), filled_text(lesson, edition.locale, frame.id, text, value)?)
+        }
+        filled.push(move next)
+    }
+    lesson.editions = move filled
+    .Ok(())
+}
+
+priv fn filled_text(lesson: Lesson, locale: str, place: str, text: str, value: str -> Option<str>) -> Result<str, GuideError> from { value } {
+    let bytes: [u8] = text
+    let out = ""
+    let kept = 0u64
+    let i = 0u64
+    while i < bytes.len() {
+        let c = bytes[i]
+        if c != '{' && c != '}' { i += 1; continue }
+        out.push(text[kept..i])
+        if i + 1 < bytes.len() && bytes[i + 1] == c {
+            out.push(if c == '{' { "{" } else { "}" })
+            i += 2
+            kept = i
+            continue
+        }
+        if c == '}' { return .Err(invalid(lesson, "$locale $place: write a closing brace as }}")) }
+        let end = i + 1
+        while end < bytes.len() && bytes[end] != '}' && bytes[end] != '{' { end += 1 }
+        if end == bytes.len() || bytes[end] == '{' {
+            return .Err(invalid(lesson, "$locale $place: a value needs a closing brace; write an opening brace as {{"))
+        }
+        let name = text[i + 1..end].clone()
+        let .Some(found) = value(name) else {
+            return .Err(invalid(lesson, "$locale $place: no value named $name"))
+        }
+        out.push(found)
+        i = end + 1
+        kept = i
+    }
+    out.push(text[kept..bytes.len()])
+    .Ok(move out)
+}

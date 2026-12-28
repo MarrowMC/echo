@@ -11,6 +11,7 @@ priv struct Playback {
     position: u64 = 0
     elapsed_ms: u64 = 0
     running: bool = false
+    section: u64 = 0
 }
 
 priv struct Results {
@@ -126,9 +127,9 @@ priv fn remember(mut r: Reader, move results: Option<Results>) {
     r.playback = .None
 }
 
-priv fn open_page(mut r: Reader, page: u64, position: u64 = 0) {
+priv fn open_page(mut r: Reader, page: u64, position: u64 = 0, section: u64 = 0) {
     remember(mut r, .None)
-    r.playback = .Some(Playback { page, position })
+    r.playback = .Some(Playback { page, position, section })
 }
 
 /// Open a result from the visible list. Invalid positions leave the view unchanged.
@@ -181,6 +182,27 @@ pub fn Reader.open_exact(mut r: Reader, anchor: Ref, frame_id: Option<str> = .No
         } else { return false }
     } else { 0u64 }
     open_page(mut r, index, position)
+    true
+}
+
+/// Open a page at one of its named sections. An unavailable page or section leaves the view unchanged.
+pub fn Reader.open_section(mut r: Reader, anchor: Ref, section_id: str) -> bool {
+    let .Some(index) = exact_page(r.pages, anchor) else { return false }
+    let .Some(section) = r.pages.values_view()[index].section_index(section_id) else { return false }
+    open_page(mut r, index, 0, section)
+    true
+}
+
+/// The section the player has read to, zero-based. Zero on a page without sections.
+pub fn Reader.section(r: Reader) -> u64 {
+    if r.playback is .Some(p) { p.section } else { 0 }
+}
+
+/// Tell the reader which section is at the top of the view, so Back returns to it.
+pub fn Reader.read_to(mut r: Reader, section: u64) -> bool {
+    let .Some(p) = r.playback else { return false }
+    if section >= r.pages.values_view()[p.page].sections.len() { return false }
+    r.playback = .Some(Playback { section, ..p })
     true
 }
 
