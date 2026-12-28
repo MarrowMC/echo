@@ -43,7 +43,6 @@ priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32, clicks: bool) ->
         let selected = i == cursor
         if selected || hit.hovered {
             fill(bounds.x, ry, bounds.w, bounds.h, if hit.hovered { 0x3A555FFFu32 } else { 0x284944FFu32 })
-            fill(bounds.x, ry, 2.0f32, bounds.h, MINT)
         }
         marrow.Ui.push_clip(bounds)
         label("${id}.title", entry.title, x + 10.0f32, ry + 3.0f32, if selected { MINT } else { INK })
@@ -173,8 +172,7 @@ priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs {
     if sections {
         action = draw_body(mut desk, marrow.rect(x + 6.0f32, y + 21.0f32, strip, h - 49.0f32))
     } else if frames == 0 {
-        fill(x + 6.0f32, y + 26.0f32, 2.0f32, 58.0f32, MINT)
-        lines(mut desk.paragraph, "article", page.summary, x + 16.0f32, y + 27.0f32, w - 30.0f32, h - 56.0f32, INK)
+        lines(mut desk.paragraph, "article", page.summary, x + 6.0f32, y + 27.0f32, strip, h - 56.0f32, INK)
     } else {
         action = demonstration(mut desk, x + 6.0f32, y + 21.0f32, strip)
         lines(mut desk.paragraph, "caption", desk.reader.caption(), x + 6.0f32, y + 132.0f32, strip, h - 158.0f32, INK)
