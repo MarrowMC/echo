@@ -1,0 +1,197 @@
+namespace fieldguide
+
+priv fn demo(name: str, kind: str = "demo:text") -> echo.Ref { echo.Ref { id: "demo:$name", kind: kind.clone(), version: 1 } }
+
+// Every kind of section on one page. It leads to a plain page, which also publishes a build.
+priv fn sections_fixture(captions: [str] = []) -> Desk fails { std.Malformed } {
+    let catalog = echo.Catalog.new()
+    for name in ["map", "signal"] { assert catalog.add(demo(name), .None).is_ok() }
+    let kiln = echo.BlueprintSpec { name: "Kiln", palette: [echo.BlockPart { state: "demo:brick" }],
+        runs: [echo.BlockRun { x: 0, y: 0, z: 0, part: 0, length: 3 }] }
+    assert catalog.add_blueprint(demo("kiln", "demo:plan"), demo("signal"), move kiln).is_ok()
+    let page = article(demo("map"))
+    page.sections = [
+        echo.Section { id: "start", kind: .Heading },
+        echo.Section { id: "why" },
+        echo.Section { id: "first", kind: .Step },
+        echo.Section { id: "tool", kind: .Bullet, subject: .Some(demo("tool", "demo:item")) },
+        echo.Section { id: "second", kind: .Step, subject: .Some(demo("signal")) },
+        echo.Section { id: "kiln", kind: .Embed, subject: .Some(demo("kiln", "demo:plan")) },
+        echo.Section { id: "gear", kind: .Embed, subject: .Some(demo("gear", "demo:recipe")) },
+        echo.Section { id: "care", kind: .Note, subject: .Some(demo("map")) },
+    ]
+    for section in page.sections { page.editions[0].texts.insert(section.id.clone(), "Read ${section.id}") }
+    for i in 0..captions.len() {
+        page.frames.push(echo.Frame { id: "f$i", visual: "lamp:on", duration_ms: 50 })
+        page.editions[0].captions.insert("f$i", captions[i].clone())
+    }
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [move page, article(demo("signal"))], "en_us") else {
+        fail std.Malformed { at: 0 }
+    }
+    assert reader.enter(0)
+    Desk { book: Book { locales: ["en_us"], shortcuts: [] }, art: one_tile_art("0101............"), reader: move reader, language: 0 }
+}
+
+priv fn resize(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: i32, h: i32) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = w; st.viewport_h = h })
+}
+
+priv fn glyph_y(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> f32 {
+    std.sync.Shared.with_mutex<marrow.SimState, f32>(sim, |mut st: marrow.SimState| {
+        for run in st.glyphs { if run.id == id { return run.y } }
+        -1.0f32
+    })
+}
+
+test "every section can be read to its end with the keys, at the smallest window and a large one" {
+    for (w, h) in [(292i32, 228i32), (640, 360)] {
+        for captions in [Vec.new<str>(), ["Light it"]] {
+            let sim = marrow.sim_new()
+            defer marrow.sim_close(move sim)
+            bind_world(sim, "pier")
+            resize(sim, w, h)
+            let app = App { desk: sections_fixture(captions.view_of())? }
+            provide { marrow.SimHost(sim) } {
+                assert world_frame(mut app)
+                let seen = Set.new<str>()
+                let texts = Map.new<str, str>()
+                for _ in 0..12 {
+                    for i in 0..8 {
+                        for part in ["0", "mark", "link"] {
+                            let id = "section.$i.$part"
+                            if shown(sim, id) { let _ = seen.insert(id.clone()); texts.insert(id.clone(), glyph(sim, id)) }
+                        }
+                    }
+                    assert shown(sim, "back") && shown(sim, "play") == !captions.is_empty()
+                    tap_app(sim, mut app, marrow.KEY_PAGE_DOWN)
+                }
+                // Links lead to another installed page only. Everything else is still text.
+                assert seen.len() == 12 && seen.contains("section.4.link") && seen.contains("section.5.link")
+                assert texts.lookup("section.0.0") is .Some("Read start") && texts.lookup("section.6.0") is .Some("Read gear")
+                assert texts.lookup("section.2.mark") is .Some("1.") && texts.lookup("section.4.mark") is .Some("2.")
+                let .Some(panel) = bounds(w.to_f32(), h.to_f32()) else { assert false; return }
+                let last = glyph_y(sim, "section.7.0")
+                assert last > panel.y + 58.0f32 && last + 9.0f32 <= panel.y + panel.h - 35.0f32
+                for _ in 0..12 { tap_app(sim, mut app, marrow.KEY_PAGE_UP) }
+                assert app.desk.reader.section() == 0 && app.desk.body.offset == 0.0f32
+                assert shown(sim, "step") == !captions.is_empty() && shown(sim, "article.0") == captions.is_empty()
+            }
+        }
+    }
+}
+
+test "Back returns to the section that led away, and a reopened page starts at the top" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    resize(sim, 292, 228)
+    let app = App { desk: sections_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        for _ in 0..2 { tap_app(sim, mut app, marrow.KEY_DOWN) }
+        let place = app.desk.reader.section()
+        assert place > 0 && shown(sim, "section.4.link")
+        click_app(sim, mut app, "section.4.link")
+        assert app.desk.reader.current() is .Some(next) && next.anchor == demo("signal")
+        // A plain page has nothing to scroll. A link from it opens the first page at the top.
+        click_app(sim, mut app, "")
+        assert shown(sim, "article.0") && app.desk.body.passages.is_empty()
+        assert app.desk.reader.follow(demo("map")) is .Ok(.Opened)
+        click_app(sim, mut app, "")
+        assert app.desk.reader.section() == 0 && shown(sim, "article.0")
+        for _ in 0..2 { tap_app(sim, mut app, marrow.KEY_BACKSPACE) }
+        assert app.desk.reader.current() is .Some(page) && page.anchor == demo("map")
+        assert app.desk.reader.section() == place && shown(sim, "section.4.link")
+        // The notebook replaces the page without moving the reader.
+        tap_app(sim, mut app, marrow.KEY_F6)
+        assert !shown(sim, "section.4.link")
+        tap_app(sim, mut app, marrow.KEY_F6)
+        click_app(sim, mut app, "")
+        assert app.desk.reader.section() == place && shown(sim, "section.4.link")
+        tap_app(sim, mut app, marrow.KEY_BACKSPACE)
+        assert app.desk.reader.current().is_none()
+        tap_app(sim, mut app, marrow.KEY_ENTER)
+        click_app(sim, mut app, "")
+        assert app.desk.reader.section() == 0 && shown(sim, "article.0") && shown(sim, "section.0.0")
+    }
+}
+
+test "a click queued before the page scrolls cannot follow the link that moves under it" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    resize(sim, 292, 228)
+    for wheel in [false, true] {
+        let app = App { desk: sections_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            assert world_frame(mut app)
+            tap_app(sim, mut app, marrow.KEY_DOWN)
+            marrow.sim_advance_frame(sim)
+            if wheel {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                    st.pointer_x = 146.0f32; st.pointer_y = 100.0f32; st.scroll = -1.0f32
+                })
+            } else {
+                marrow.sim_tap_key(sim, marrow.KEY_DOWN)
+                handle_keys(mut app)
+            }
+            let before = app.desk.body.offset
+            marrow.sim_click(sim, "section.4.link")
+            assert world_frame(mut app)
+            assert app.desk.body.offset > before && app.desk.reader.current() is .Some(page) && page.anchor == demo("map")
+            click_app(sim, mut app, "section.4.link")
+            assert app.desk.reader.current() is .Some(next) && next.anchor == demo("signal")
+        }
+    }
+}
+
+test "the text below holds its place when the diagram changes step, and a pinned step returns to the diagram" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    resize(sim, 292, 228)
+    let long = std.text.repeat("Stack the bricks. ", 9)
+    let app = App { desk: sections_fixture(["Light it", long])? }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        assert shown(sim, "step") && glyph(sim, "caption.0") == "Light it"
+        for _ in 0..5 { tap_app(sim, mut app, marrow.KEY_DOWN) }
+        assert !shown(sim, "step") && shown(sim, "play")
+        let place = app.desk.reader.section()
+        let line = "section.${place + 1}.0"
+        let y = glyph_y(sim, line)
+        assert place > 0 && y > 0.0f32
+        for (key, position) in [(marrow.KEY_RIGHT, 1u64), (marrow.KEY_LEFT, 0), (marrow.KEY_RIGHT, 1)] {
+            tap_app(sim, mut app, key)
+            click_app(sim, mut app, "")
+            assert app.desk.reader.position() == position && app.desk.reader.section() == place
+            assert glyph_y(sim, line) == y
+        }
+        tap_app(sim, mut app, marrow.KEY_F6)
+        tap_app(sim, mut app, marrow.KEY_F8)
+        click_app(sim, mut app, "")
+        tap_app(sim, mut app, marrow.KEY_F9)
+        click_app(sim, mut app, "")
+        assert app.view is .Reading && app.desk.reader.position() == 1
+        assert app.desk.reader.section() == 0 && shown(sim, "step") && glyph(sim, "step") == "Step 2 / 2"
+    }
+}
+
+test "a section names the page behind its subject, never the page being read" {
+    let catalog = echo.Catalog.new()
+    let lamp = demo("lamp", "demo:block")
+    assert catalog.add(lamp, .None).is_ok()
+    for name in ["map", "signal", "tower"] { assert catalog.add(demo(name), .Some(lamp.clone())).is_ok() }
+    let part = demo("signal#wick", "demo:part")
+    assert catalog.add(part, .Some(demo("signal"))).is_ok()
+    let snapshot = echo.Catalog.publish(move catalog)
+    let .Ok(pair) = echo.Reader.new(snapshot.clone(), [article(demo("map")), article(demo("signal"))], "en_us") else { assert false; return }
+    let .Ok(single) = echo.Reader.new(move snapshot, [article(demo("signal"))], "en_us") else { assert false; return }
+    assert destination(pair, demo("map"), part) is .Some("demo:signal")
+    assert destination(pair, demo("signal"), part).is_none() && destination(pair, demo("signal"), demo("signal")).is_none()
+    // Several pages, or this page and one more, open the chooser.
+    assert destination(pair, demo("map"), lamp) is .Some("Related pages")
+    assert destination(single, demo("map"), lamp) is .Some("demo:signal")
+    assert destination(single, demo("signal"), lamp).is_none()
+    assert destination(single, demo("signal"), demo("gone")).is_none()
+}

@@ -153,6 +153,7 @@
         "examples/fieldguide/src/reader/book.blood",
         "examples/fieldguide/src/client/reading.blood",
         "examples/fieldguide/src/reader/layout.blood",
+        "examples/fieldguide/src/reader/sections.blood",
         "examples/fieldguide/src/reader/art.blood",
         "examples/fieldguide/src/shared/ui.blood"
       ]
@@ -372,6 +373,7 @@
         "examples/fieldguide/tests/projects/recipe_tests.blood",
         "examples/fieldguide/tests/client/session_tests.blood",
         "examples/fieldguide/tests/client/settings_tests.blood",
+        "examples/fieldguide/tests/reader/section_tests.blood",
         "examples/fieldguide/tests/reader/text_tests.blood"
       ]
     },

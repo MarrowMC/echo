@@ -73,6 +73,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
     if app.view is .Opening(_) {
         app.desk.reader.pause()
         app.desk.last_ms = .None
+        app.desk.body = Body {}
         let result = open_editor(load, app.desk.reader)
         app.view = match move result {
             .Ok(editor) => .Editing(move editor),
