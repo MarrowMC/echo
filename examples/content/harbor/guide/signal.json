@@ -22,6 +22,18 @@
       "duration_ms": 3500
     }
   ],
+  "sections": [
+    {"id":"power", "kind":"Heading"},
+    {"id":"always", "kind":"Bullet"},
+    {"id":"lever", "kind":"Bullet", "subject":{"id":"harbor:lever","kind":"build:recipe","version":1}},
+    {"id":"stand", "kind":"Embed", "subject":{"id":"harbor:direct","kind":"build:recipe","version":1}},
+    {"id":"water", "kind":"Heading"},
+    {"id":"why", "kind":"Text"},
+    {"id":"jetty", "kind":"Step", "subject":{"id":"voyage:channel#jetty","kind":"voyage:waypoint","version":1}},
+    {"id":"sail", "kind":"Step"},
+    {"id":"raise", "kind":"Step"},
+    {"id":"glow", "kind":"Note"}
+  ],
   "editions": [
     {
       "locale": "en_us",
@@ -37,6 +49,18 @@
         "place": "Build a 3 × 3 stone brick base. Add a 2 × 2 step and place the lamp on its corner.",
         "power": "Place a redstone block beside the lamp. The lamp lights up immediately.",
         "release": "Remove the power source. After four game ticks the lamp turns off."
+      },
+      "texts": {
+        "power": "Choose a power source",
+        "always": "Redstone block: the lamp stays lit day and night.",
+        "lever": "Lever: switch the lamp by hand. Place the lever on the lamp itself.",
+        "stand": "The finished stand: 13 stone bricks, the lamp and a redstone block.",
+        "water": "Check the light from the water",
+        "why": "A lamp that looks bright on land can still be hidden from a boat.",
+        "jetty": "Start at the jetty with the lamp lit.",
+        "sail": "Sail out and look back. You should see the lamp the whole way.",
+        "raise": "If a roof hides it, build the stand higher and sail out again.",
+        "glow": "A lit lamp gives light level 15, so monsters do not appear close to it."
       }
     },
     {
@@ -53,6 +77,18 @@
         "place": "Haz una base de 3 × 3 de ladrillos de piedra. Añade un nivel de 2 × 2 y pon la lámpara en la esquina.",
         "power": "Pon un bloque de redstone junto a la lámpara. Se enciende de inmediato.",
         "release": "Retira la fuente. La lámpara se apaga después de cuatro ticks."
+      },
+      "texts": {
+        "power": "Elige una fuente de energía",
+        "always": "Bloque de redstone: la lámpara queda encendida día y noche.",
+        "lever": "Palanca: enciende y apaga la lámpara a mano. Pon la palanca en la propia lámpara.",
+        "stand": "La base terminada: 13 ladrillos de piedra, la lámpara y un bloque de redstone.",
+        "water": "Comprueba la luz desde el agua",
+        "why": "Una lámpara que brilla en tierra puede quedar oculta desde un barco.",
+        "jetty": "Empieza en el embarcadero con la lámpara encendida.",
+        "sail": "Navega mar adentro y mira atrás. Deberías ver la lámpara todo el camino.",
+        "raise": "Si un tejado la tapa, haz la base más alta y vuelve a salir.",
+        "glow": "Una lámpara encendida da luz de nivel 15, así que no aparecen monstruos cerca."
       }
     }
   ]

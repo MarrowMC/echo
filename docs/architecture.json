@@ -770,6 +770,11 @@
       "reason": "teaches the test step and names its build"
     },
     {
+      "source": "examples/content/harbor/guide/signal.json",
+      "target": "examples/content/voyage/channel.json",
+      "reason": "a numbered step leads to the jetty"
+    },
+    {
       "source": "examples/content/voyage/guide/channel.json",
       "target": "examples/content/voyage/channel.json",
       "reason": "describes a route waypoint"
