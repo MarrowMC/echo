@@ -1,0 +1,5 @@
+Package {
+    name: "echo_index_lib"
+    caps: [.Fs, .Stdio]
+    deps: [Dep { name: "echo", caps: [] }]
+}

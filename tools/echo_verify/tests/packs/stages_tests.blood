@@ -22,7 +22,7 @@ priv fn stage_sample(raw: str, name: str = "baseline", pages: Option<str> = .Non
         ("tides:call.json", "tides/call"), ("harbor:guide/signal.json", "harbor/guide/signal")] {
         if read_text("/content/$path.json") is .Ok(data) { sources.insert(key.clone(), move data) }
     }
-    let indexed = echo_index.IndexedContent { catalog: raw.clone(), lessons: pages.clone(), sources: move sources }
+    let indexed = echo_index_lib.IndexedContent { catalog: raw.clone(), lessons: pages.clone(), sources: move sources }
     stage_indexes(plan_indexes("/repo", content, target, move indexed, name)?)
 }
 
@@ -127,7 +127,7 @@ test "links and overlapping input/output trees are rejected before publication" 
         assert !std.sys.Fs.exists("/assets/bells")? && !std.sys.Fs.exists("/external/channel.json")?
         std.sys.Fs.make_dir_all("/content/out/inspector")?
         let target = StageTarget { assets: "/content/out", owner: "inspector" }
-        let indexed = echo_index.IndexedContent { catalog: sample_catalog(), lessons: .None, sources: Map.new<str, str>() }
+        let indexed = echo_index_lib.IndexedContent { catalog: sample_catalog(), lessons: .None, sources: Map.new<str, str>() }
         assert plan_indexes("/repo", "/content", target, move indexed) is .Err(reason) && reason.contains("outside")
         assert std.sys.Fs.list("/content/out/inspector")?.is_empty()
     }

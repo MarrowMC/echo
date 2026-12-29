@@ -101,7 +101,7 @@ priv fn stage_source_root(content: str, assets: str, names: Vec<str>) -> Result<
     .Ok(base.to_owned())
 }
 
-priv fn plan_indexes(root: str, content: str, target: StageTarget, move indexed: echo_index.IndexedContent, case_name: str = "baseline") -> Result<IndexPlan, str> needs { std.sys.Fs } {
+priv fn plan_indexes(root: str, content: str, target: StageTarget, move indexed: echo_index_lib.IndexedContent, case_name: str = "baseline") -> Result<IndexPlan, str> needs { std.sys.Fs } {
     let catalog = move indexed.catalog
     let (doc, names) = parse_stage_index(catalog)?
     let files = Map.new<str, str>()
@@ -220,7 +220,7 @@ priv fn stage_content(root: str, work: str, client: str, binding: Binding, case_
         let .Ok(_) = try std.sys.Fs.remove(bell) else { return .Err("Cannot remove $bell") }
         if case_name == "restored" {
             // Observe the gap, then rebuild the same index from the staged snapshot.
-            let gap = echo_index.index_files(subjects, content, false)?
+            let gap = echo_index_lib.index_files(subjects, content, false)?
             let (_, missing) = parse_stage_index(gap.catalog)?
             if missing.contains("bells:cue.json") { return .Err("The removed cue survived reindexing") }
             write_new(bell, cue)?
@@ -229,7 +229,7 @@ priv fn stage_content(root: str, work: str, client: str, binding: Binding, case_
     if case_name == "extended" {
         copy_sources(std.path.join(root, "tests/addons/tides"), std.path.join(content, "tides"))?
     }
-    let indexed = echo_index.index_files(subjects, content, false)?
+    let indexed = echo_index_lib.index_files(subjects, content, false)?
     write_new(index, indexed.catalog)?
     let plan = plan_indexes(root, content, StageTarget { assets, owner }, move indexed, case_name)?
     let _ = stage_indexes(plan)?
@@ -261,7 +261,7 @@ priv fn index_guide(root: str, work: str, client: str, opts: Options) -> Result<
     }
     let index = std.path.join(work, "index.json")
     let lessons = std.path.join(work, "lessons.json")
-    let indexed = echo_index.index_files(subjects, content, true)?
+    let indexed = echo_index_lib.index_files(subjects, content, true)?
     let .Some(pages) = indexed.lessons else { return .Err("Missing guide index") }
     write_new(index, indexed.catalog)?
     write_new(lessons, pages)?
