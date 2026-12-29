@@ -2,7 +2,7 @@
 
 **Echo is the shared framework for in-game information and interfaces in [Marrow](https://github.com/MarrowMC/marrow) mods.** It’s a single library written in Blood. Mods and modpacks use it to help Minecraft players answer three questions: *What am I looking at? How does it work? What do I need to build it?*
 
-**Echo 0.4.0 preview** · Minecraft 26.4.1 · Marrow 0.3.7 · Blood 0.0.26 · JDK 25
+**Echo 0.4.0 preview** · Minecraft 26.4.1 · Marrow 0.3.25 · Blood 0.0.26 · JDK 25
 
 [Players](#try-the-field-guide) · [Pack authors](#make-your-first-card) · [Mod developers](#use-the-library) · [Contributors](#what-belongs-in-echo) · [Folder map](ARCHITECTURE.md#repository-layout) · [Roadmap](ROADMAP.md) · [Versions](#versions-and-upgrades)
 
@@ -151,9 +151,9 @@ Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_byte
 
 ## Versions and upgrades
 
-[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.7`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
+[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.25`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
 
-- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.7](https://github.com/MarrowMC/marrow/tree/fba2848a94b8a32784a39b9974ced362a9e5dcd9). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
+- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.25](https://github.com/MarrowMC/marrow/tree/4971514d2c5241ac787c9cc8fb94cece8f414604). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
 - **Nightly** requires `--channel nightly` or `MARROW_CHANNEL=nightly` and Blood 0.0.26. The flag overrides the environment. Use a clean development checkout, preferably separate from stable. The verifier pins its exact commit and generated SDK schema even if the SemVer matches stable. Changing channels does not change the Minecraft target. `--track lts` refuses until an LTS is designated.
 - **Keep an existing world pinned.** Retain the pack, both lockfiles and its original source revisions. Build updates separately. Compare a copy of the save before any manual migration. Never point a newer Minecraft at the only copy of a world.
 

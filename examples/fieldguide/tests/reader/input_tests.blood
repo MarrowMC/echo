@@ -433,6 +433,7 @@ test "a replacement screen is not ours even if a later shortcut encounters our o
         let id = marrow.Ui.gui_screen_id()
         assert id != 0 && !cursor_grabbed(sim)
         assert marrow.Ui.close_local_screen()
+        marrow.sim_advance_frame(sim)
         assert marrow.Ui.open_local_screen(17)
         marrow.sim_advance_frame(sim)
         marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
@@ -440,6 +441,7 @@ test "a replacement screen is not ours even if a later shortcut encounters our o
         assert !marrow.sim_event_cancelled(sim) && marrow.Ui.gui_screen_id() == 17
         assert marrow.Core.state_handle_get() == 0
         assert marrow.Ui.close_local_screen()
+        marrow.sim_advance_frame(sim)
         assert marrow.Ui.open_local_screen(id.to_u16())
         press_binding(sim, "edit_hud")
         assert marrow.Core.state_handle_get() == 0 && !captured(sim)
@@ -493,8 +495,9 @@ test "the guide stays closed when another screen has focus, then releases resour
     provide { marrow.SimHost(sim) } {
         on_client_tick()
         assert marrow.Core.state_handle_get() == 0
-        assert !marrow.Ui.gui_screen_open() && cursor_grabbed(sim)
         assert marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
+        assert !marrow.Ui.gui_screen_open() && cursor_grabbed(sim)
         marrow.sim_set_event_cancelled(sim, false)
         on_client_tick()
         assert !marrow.sim_event_cancelled(sim)

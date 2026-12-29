@@ -345,7 +345,7 @@ Marrow owns schematic codecs, coordinate and state reads and rendering services.
 
 ## Marrow evidence
 
-The [current new-build target](versions.json) is Marrow 0.3.7. See [native screen and key input](docs/field-guide.md#native-input-check), [independent exports](README.md#native-provider-limit) and [server readings](docs/server-observations.md#current-pinned-host) for the current results. Public declarations can be shared; the manifest export test still does not establish a callable native provider.
+The [current new-build target](versions.json) is Marrow 0.3.25. See [native screen and key input](docs/field-guide.md#native-input-check), [independent exports](README.md#native-provider-limit) and [server readings](docs/server-observations.md#current-pinned-host) for the current results. Public declarations can be shared; the manifest export test still does not establish a callable native provider.
 
 Source review at [Marrow `9fd808e`](https://github.com/MarrowMC/marrow/tree/9fd808efbe30e696f2ccc84730a8eae8a2171616). These links are evidence for design choices, **not** an Echo build, test run or guarantee that every internal package is distributed through the external SDK.
 
