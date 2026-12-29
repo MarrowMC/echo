@@ -31,7 +31,8 @@ tests/                     Independent consumers and integration inputs
   wayfinder/  waypoint/     Internal fixture mods, never shipped by default
   addons/                   Optional content fixtures
 tools/                     Development commands, not runtime dependencies
-  echo_index/src/           Author preview and indexing
+  echo_index/src/           Author preview and indexing CLI entry
+  echo_index_lib/src/       Shared author preview and indexing library
   echo_verify/src/          atlas/  cli/  host/  packs/  scenarios/
 benchmarks/src/            Opt-in measurements
 docs/                      Guides, evidence and file ownership

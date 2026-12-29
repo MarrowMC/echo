@@ -1,4 +1,4 @@
-namespace echo_index
+namespace echo_index_lib
 
 test "the importer discovers publisher folders and reports a broken edge without withholding the index" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {

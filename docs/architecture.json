@@ -248,7 +248,8 @@
       "layer": "Tools",
       "role": "Inspect real authored files with the game’s resolver. Export validated indexes and the exact input bytes for staging.",
       "files": [
-        "tools/echo_index/src/main.blood"
+        "tools/echo_index/src/main.blood",
+        "tools/echo_index_lib/src/lib.blood"
       ]
     },
     {
@@ -391,7 +392,7 @@
       "layer": "Proof",
       "role": "Test real assets, process boundaries, verification order, ownership checks and scenario controls.",
       "files": [
-        "tools/echo_index/tests/index_tests.blood",
+        "tools/echo_index_lib/tests/index_tests.blood",
         "tools/echo_verify/tests/packs/artifacts_tests.blood",
         "tools/echo_verify/tests/atlas_tests.blood",
         "tools/echo_verify/tests/packs/bindings_tests.blood",
@@ -489,6 +490,7 @@
         "tests/waypoint/marrow.blood",
         "tests/waypoint/package.blood",
         "tools/echo_index/package.blood",
+        "tools/echo_index_lib/package.blood",
         "tools/echo_verify/package.blood",
         "workspace.blood"
       ]
@@ -681,8 +683,23 @@
     },
     {
       "source": "tools/echo_index/package.blood",
+      "target": "tools/echo_index_lib/package.blood",
+      "reason": "wraps the shared indexer library"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "tools/echo_index_lib/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "tools/echo_index_lib/package.blood",
       "target": "packages/echo/package.blood",
       "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "tools/echo_index_lib/package.blood",
+      "target": "tools/echo_index_lib/src/lib.blood",
+      "reason": "starting file for this package"
     },
     {
       "source": "tools/echo_index/package.blood",
@@ -696,7 +713,7 @@
     },
     {
       "source": "tools/echo_verify/package.blood",
-      "target": "tools/echo_index/package.blood",
+      "target": "tools/echo_index_lib/package.blood",
       "reason": "links the indexer"
     },
     {
