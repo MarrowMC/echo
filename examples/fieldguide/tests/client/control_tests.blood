@@ -26,6 +26,7 @@ test "unbound defaults cannot open a screen and remapped actions do not need the
             assert shown(sim, "search") == (action == "open_guide")
             assert shown(sim, "hud_apply") == (action == "edit_hud")
             press(sim, marrow.KEY_ESCAPE)
+            marrow.sim_advance_frame(sim)
             assert !marrow.Ui.gui_screen_open()
         }
     }

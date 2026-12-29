@@ -4,7 +4,7 @@ Run the examples from the repository root. [Game setup](../README.md#run-the-min
 
 ## Upgrading to the 0.4.0 preview
 
-New builds use [Marrow 0.3.7](../versions.json) on the same Minecraft version. Build a separate instance. Existing packs and worlds keep their original sources, compiler, mod versions and locks. The [package manifest](../packages/echo/package.blood) excludes the Marrow declaration via `unloaded`, not a custom source root. Keep the workspace path `packages/echo` or adjust that one workspace-relative exclusion when embedding elsewhere.
+New builds use [Marrow 0.3.25](../versions.json) on the same Minecraft version. Build a separate instance. Existing packs and worlds keep their original sources, compiler, mod versions and locks. The [package manifest](../packages/echo/package.blood) excludes the Marrow declaration via `unloaded`, not a custom source root. Keep the workspace path `packages/echo` or adjust that one workspace-relative exclusion when embedding elsewhere.
 
 The library requires no new capabilities. The example guide now registers its two in-world actions in Minecraft. Optional [page references](#link-pages) default to an empty list, so older articles and lessons remain valid. No notebook migration or client configuration rewrite is required.
 
