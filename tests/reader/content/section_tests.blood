@@ -1,0 +1,116 @@
+namespace reader
+
+// A mill explains itself with its own numbers. Its parts belong to other publishers.
+priv const MILL_PAGE: str = """
+{
+  "anchor": {"id":"mill:manual#start","kind":"mill:page","version":1},
+  "sections": [
+    {"id":"setup","kind":"Heading"},
+    {"id":"dig","kind":"Step"},
+    {"id":"wheel","kind":"Step","subject":{"id":"river:wheel","kind":"river:part","version":1}},
+    {"id":"flour","kind":"Embed","subject":{"id":"bakery:flour","kind":"bakery:recipe","version":3}},
+    {"id":"pace","kind":"Note"}
+  ],
+  "editions": [
+    {"locale":"en_us","title":"Mill","summary":"Grind grain with water.","keywords":[],"captions":{},"texts":{
+      "pace":"One turn takes {ticks} ticks.","setup":"Set up","dig":"Dig a channel.","wheel":"Hang the wheel.","flour":"One grain gives {flour} flour."}},
+    {"locale":"es_es","title":"Molino","summary":"Muele grano con agua.","keywords":[],"captions":{},"texts":{
+      "setup":"Montaje","dig":"Cava un canal.","wheel":"Cuelga la rueda.","flour":"Un grano da {flour} de harina.","pace":"Una vuelta dura {ticks} ticks."}}
+  ],
+  "frames": []
+}
+"""
+
+priv fn mill_page() -> echo.Ref { echo.Ref { id: "mill:manual#start", kind: "mill:page", version: 1 } }
+priv fn wheel_page() -> echo.Ref { echo.Ref { id: "river:manual#wheel", kind: "river:page", version: 1 } }
+
+priv fn mill_lessons(raw: str) -> Result<Vec<echo.Lesson>, echo.GuideError> {
+    echo.load_lessons(echo.lesson_index_json(["mill:guide/manual.json"]), { name =>
+        if name == "mill:guide/manual.json" { .Some(raw.clone()) } else { .None }
+    })
+}
+
+priv fn mill_book(locale: str) -> Result<echo.Reader, echo.GuideError> {
+    let catalog = echo.Catalog.new()
+    let wheel = echo.Ref { id: "river:wheel", kind: "river:part", version: 1 }
+    assert catalog.add(mill_page(), .None).is_ok() && catalog.add(wheel, .None).is_ok()
+    assert catalog.add(wheel_page(), .Some(move wheel)).is_ok()
+    let lessons = mill_lessons(MILL_PAGE)?
+    lessons[0].fill({ name => match name { "ticks" => .Some("160"), "flour" => .Some("2"), _ => .None } })?
+    // A page built in code joins the loaded ones and does not need sections.
+    let text = echo.Edition { locale: "en_us", title: "Water wheel", summary: "Turns in a stream.", keywords: [], captions: Map.new<str, str>() }
+    lessons.push(echo.Lesson { anchor: wheel_page(), editions: [move text], frames: [] })
+    echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, locale)
+}
+
+test "a mod publishes its own numbers in a page that another consumer can lay out" {
+    for (locale, pace, flour) in [
+        ("en_us", "One turn takes 160 ticks.", "One grain gives 2 flour."),
+        ("es_es", "Una vuelta dura 160 ticks.", "Un grano da 2 de harina."),
+    ] {
+        let .Ok(book) = mill_book(locale) else { assert false; return }
+        book.search("160")
+        assert book.count() == 1 && book.enter(0)
+        let .Some(page) = book.current() else { assert false; return }
+        let marks = ""
+        for i in 0..page.sections.len() {
+            assert page.section_text(i) is .Some(text) && !text.is_empty()
+            marks.push(match page.sections[i].kind {
+                .Heading => "#",
+                .Step => "${page.step_number(i).unwrap_or(0)}",
+                .Embed => if page.sections[i].subject is .Some(subject) { "[${subject.id}]" } else { "[]" },
+                .Note => "!",
+                .Text | .Bullet => "?",
+            })
+        }
+        assert marks == "#12[bakery:flour]!"
+        assert page.section_text(3) is .Some(text) && text == flour
+        assert page.section_text(4) is .Some(note) && note == pace
+        assert page.section_text(5).is_none() && page.section_index("gone").is_none()
+    }
+}
+
+test "a section leads to another publisher's page and Back returns to its line" {
+    let .Ok(book) = mill_book("en_us") else { assert false; return }
+    assert !book.read_to(0)
+    assert book.open_section(mill_page(), "wheel") && book.section() == 2
+    let subjects = Vec.new<echo.Ref>()
+    assert book.current().is_some()
+    if book.current() is .Some(page) {
+        for section in page.sections { if section.subject is .Some(subject) { subjects.push(subject.clone()) } }
+    }
+    // Nobody here publishes the bakery. Its text stays on the page without a link.
+    assert subjects.len() == 2 && !book.can_follow(subjects[1])
+    assert book.can_follow(subjects[0]) && book.follow(subjects[0]) is .Ok(.Opened)
+    assert book.current() is .Some(next) && next.anchor == wheel_page() && next.sections.is_empty()
+    assert book.section() == 0 && !book.read_to(0)
+    assert !book.open_section(wheel_page(), "wheel") && !book.open_section(mill_page(), "gone")
+    assert book.current() is .Some(kept) && kept.anchor == wheel_page()
+    assert book.back() && book.section() == 2
+    assert !book.read_to(5) && book.section() == 2 && book.read_to(4) && book.section() == 4
+}
+
+test "a page with a broken section or an unknown value is refused by name" {
+    for (from, to, reason) in [
+        ("\"kind\":\"Note\"", "\"kind\":\"Aside\"", "sections[4].kind"),
+        ("{\"id\":\"dig\"", "{\"name\":\"dig\"", "sections[1]"),
+        ("\"id\":\"dig\"", "\"id\":\"setup\"", "duplicate section setup"),
+        ("\"dig\":\"Cava un canal.\",", "", "missing es_es text for section dig"),
+        ("{ticks} ticks.\"}}", "{speed} ticks.\"}}", "es_es pace: no value named speed"),
+    ] {
+        let raw = MILL_PAGE.replace(from, to)
+        assert raw != MILL_PAGE
+        let result: Result<(), echo.GuideError> = match mill_lessons(raw) {
+            .Err(error) => .Err(move error),
+            .Ok(lessons) => {
+                let filled = lessons[0].fill({ name => if name == "ticks" || name == "flour" { .Some("2") } else { .None } })
+                if filled.is_err() { move filled } else {
+                    let catalog = echo.Catalog.new()
+                    assert catalog.add(mill_page(), .None).is_ok()
+                    echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, "en_us").map({ move _ => () })
+                }
+            },
+        }
+        assert result is .Err(error) && error.describe().contains(reason)
+    }
+}

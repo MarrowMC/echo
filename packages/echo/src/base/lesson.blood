@@ -18,6 +18,8 @@ pub struct Edition {
     pub summary: str
     pub keywords: Vec<str>
     pub captions: Map<str, str>
+    /// Text by section ID. A page without sections needs none.
+    pub texts: Map<str, str> = Map.new<str, str>()
 }
 
 /// An authored lesson can attach to any public contribution, not just items.
@@ -28,6 +30,8 @@ pub struct Lesson {
     pub frames: Vec<Frame>
     /// Optional exact page references shared by every translation.
     pub links: Vec<Ref> = []
+    /// The body below the summary, in reading order. A page can have sections, frames or both.
+    pub sections: Vec<Section> = []
 }
 
 /// An immutable page in the selected locale, with its search text prepared once.
@@ -39,7 +43,10 @@ pub struct Page {
     pub frames: Vec<Frame>
     /// As authored, including unavailable destinations for author diagnostics.
     pub links: Vec<Ref>
+    /// The body below the summary, in reading order. `section_text` gives the words of one.
+    pub sections: Vec<Section>
     priv captions: Vec<str>
+    priv texts: Vec<str>
     priv searchable: str
 }
 
@@ -75,6 +82,7 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
             return .Err(invalid(lesson, "each frame needs a visual and a positive duration"))
         }
     }
+    if sections_problem(lesson.sections) is .Some(reason) { return .Err(invalid(lesson, reason)) }
     let languages = Set.new<str>()
     let fallback: u64 = 0
     let selected: Option<u64> = .None
@@ -95,6 +103,7 @@ priv fn edition_for(lesson: Lesson, locale: str) -> Result<u64, GuideError> {
             }
             if text.trim().is_empty() { return .Err(invalid(lesson, "empty caption")) }
         }
+        if texts_problem(lesson.sections, edition) is .Some(reason) { return .Err(invalid(lesson, reason)) }
         if edition.locale == "en_us" { fallback = i }
         if edition.locale == locale { selected = .Some(i) }
     }
@@ -116,6 +125,13 @@ priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideErro
         search.push(line)
         captions.push(move line)
     }
+    let texts = Vec.with_capacity<str>(lesson.sections.len())
+    for section in lesson.sections {
+        let .Some(body) = text.texts.lookup(section.id) else { return .Err(invalid(lesson, "missing section text")) }
+        search.push(" ")
+        search.push(body)
+        texts.push(move body)
+    }
     .Ok(Page {
         anchor: move lesson.anchor
         locale: text.locale.clone()
@@ -123,7 +139,9 @@ priv fn compile_page(move lesson: Lesson, locale: str) -> Result<Page, GuideErro
         summary: text.summary.clone()
         frames: move lesson.frames
         links: move lesson.links
+        sections: move lesson.sections
         captions: move captions
+        texts: move texts
         searchable: std.text.lower(search)
     })
 }

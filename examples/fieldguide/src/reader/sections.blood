@@ -1,0 +1,207 @@
+namespace fieldguide
+
+// One section after wrapping. Its top is measured from the first section, so a longer
+// caption above moves the whole body without measuring it again.
+priv struct Passage {
+    kind: echo.SectionKind
+    y: f32
+    h: f32 = 0.0f32
+    rows: Vec<str> = []
+    mark: str = ""
+    indent: f32 = 0.0f32
+    // A build belongs to its parent. Keep that key instead of searching on each draw.
+    build: Option<echo.Ref> = .None
+    link: Option<str> = .None
+}
+
+// The page drawn last. Any other page or screen drops it, and the next draw then starts at the
+// section the reader remembers rather than at an offset from before.
+priv struct Body {
+    page: Option<echo.Ref> = .None
+    locale: str = ""
+    width_px: f32 = 0.0f32
+    passages: Vec<Passage> = []
+    height: f32 = 0.0f32
+    lead: f32 = 0.0f32
+    offset: f32 = 0.0f32
+    view: f32 = 0.0f32
+    seek: Option<f32> = .None
+}
+
+priv const PLAN_ROOM: f32 = 62.0f32
+
+// Name what a subject opens. Offer nothing when that is only the page being read.
+priv fn destination(reader: echo.Reader, page: echo.Ref, subject: echo.Ref) -> Option<str> {
+    if !reader.can_follow(subject) { return .None }
+    let nearest: Option<str> = .None
+    let here = false
+    let _ = reader.snapshot().visit_path(subject, { key =>
+        let .Some(found) = reader.page(key) else { return .Continue }
+        nearest = .Some(found.title.clone())
+        here = found.anchor == page
+        .Stop
+    })
+    if nearest.is_some() { return if here { .None } else { move nearest } }
+    let others = 0u64
+    let _ = reader.snapshot().visit_descendants(subject, { key, _, _ =>
+        let .Some(found) = reader.page(key) else { return .Continue }
+        if found.anchor == page { here = true; return .Continue }
+        nearest = .Some(found.title.clone())
+        others += 1
+        .Continue
+    })
+    if others == 0 { .None } else if others == 1 && !here { move nearest } else { .Some("Related pages") }
+}
+
+// The parent that publishes a build, if this catalog has the exact build.
+priv fn build_parent(reader: echo.Reader, build: echo.Ref) -> Option<echo.Ref> {
+    let parent: Option<echo.Ref> = .None
+    let _ = reader.snapshot().visit_path(build, { key =>
+        if key == build { return .Continue }
+        parent = .Some(key.clone())
+        .Stop
+    })
+    let .Some(anchor) = parent else { return .None }
+    if reader.snapshot().blueprint(anchor, build).is_some() { .Some(move anchor) } else { .None }
+}
+
+// Wrap a whole page once. Only another page, language or width measures again.
+priv fn measure(mut desk: Desk, w: f32) -> bool needs { marrow.Ui } {
+    let .Some(page) = desk.reader.current() else { return false }
+    let same_page = desk.body.page is .Some(seen) && seen == page.anchor && desk.body.locale == page.locale
+    if same_page && desk.body.width_px == w { return false }
+    let passages = Vec.with_capacity<Passage>(page.sections.len())
+    let scratch = Paragraph {}
+    let y = 0.0f32
+    for i in 0..page.sections.len() {
+        let section = page.sections[i]
+        let .Some(text) = page.section_text(i) else { break }
+        let boxed = section.kind == .Note || section.kind == .Embed
+        if section.kind == .Heading && i > 0 { y += 6.0f32 }
+        let passage = Passage { kind: section.kind, y }
+        if page.step_number(i) is .Some(number) { passage.mark = "$number." }
+        passage.indent = match section.kind {
+            .Heading | .Text => 0.0f32,
+            .Bullet => 10.0f32,
+            .Step => std.num.max(14.0f32, width(passage.mark) + 4.0f32),
+            .Note | .Embed => 8.0f32,
+        }
+        wrap(mut scratch, text, w - passage.indent - if boxed { 8.0f32 } else { 0.0f32 })
+        passage.rows = std.mem.replace(mut scratch.rows, [])
+        passage.h = passage.rows.len().to_f32() * 12.0f32
+        if boxed { passage.h += 8.0f32 }
+        if section.subject is .Some(subject) {
+            if section.kind == .Embed { passage.build = build_parent(desk.reader, subject) }
+            if passage.build.is_some() { passage.h += PLAN_ROOM + 3.0f32 }
+            passage.link = destination(desk.reader, page.anchor, subject)
+            if passage.link.is_some() { passage.h += 12.0f32 }
+        }
+        y += passage.h + if boxed { 6.0f32 } else { 3.0f32 }
+        passages.push(move passage)
+    }
+    desk.body = Body { page: .Some(page.anchor.clone()), locale: page.locale.clone(), width_px: w, passages: move passages, height: y }
+    true
+}
+
+// The whole build at one angle. Its text says what it is; opening its page allows a closer look.
+priv fn embedded_plan(model: echo.Blueprint, id: str, x: f32, y: f32, w: f32) needs { marrow.Ui } {
+    let total = model.count()
+    let plan = drawing(model, PlanView {}, 0, total, w, PLAN_ROOM)
+    paint_plan(plan, x, y, w, PLAN_ROOM)
+    if plan.shown < total { label("${id}.count", "${plan.shown}/$total", x + 3.0f32, y + 3.0f32, SILVER) }
+}
+
+// True when the player chose the link of this section.
+priv fn draw_passage(reader: echo.Reader, section: echo.Section, passage: Passage, id: str, x: f32, y: f32, w: f32) -> bool needs { marrow.Ui } {
+    let ty = y
+    match passage.kind {
+        .Heading | .Text => (),
+        .Bullet => fill(x + 2.0f32, y + 3.0f32, 3.0f32, 3.0f32, RUST),
+        .Step => label("${id}.mark", passage.mark, x, y, RUST),
+        .Note | .Embed => {
+            fill(x, y, w, passage.h, LEAF)
+            ty += 5.0f32
+        },
+    }
+    if passage.build is .Some(parent) && section.subject is .Some(build) {
+        if reader.snapshot().blueprint(parent, build) is .Some(model) {
+            fill(x + 3.0f32, y + 3.0f32, w - 6.0f32, PLAN_ROOM, CLOTH)
+            embedded_plan(model, id, x + 3.0f32, y + 3.0f32, w - 6.0f32)
+        }
+        ty += PLAN_ROOM + 3.0f32
+    }
+    let color = if passage.kind == .Heading { CLOTH } else { INK }
+    for row in 0..passage.rows.len() {
+        label("${id}.$row", passage.rows[row], x + passage.indent, ty, color)
+        ty += 12.0f32
+    }
+    let .Some(title) = passage.link else { return false }
+    let lx = x + passage.indent
+    let area = marrow.rect(lx, ty - 1.0f32, std.num.min(width(title), w - passage.indent), 11.0f32)
+    let event = marrow.Ui.sense("${id}.link", .Button, title, area)
+    let tint = if event.hovered { RUST } else { TEAL }
+    clipped("${id}.link.text", title, lx, ty, area.w, tint)
+    fill(lx, ty + 9.0f32, area.w, 1.0f32, tint)
+    event.clicked
+}
+
+// One column: the diagram or the summary, then every section. The buttons below stay in place.
+priv fn draw_body(mut desk: Desk, area: marrow.Rect) -> Action needs { marrow.Ui } {
+    let fresh = measure(mut desk, area.w)
+    let .Some(page) = desk.reader.current() else { return .Idle }
+    let animated = desk.reader.frame().is_some()
+    if animated { let _ = fit(mut desk.paragraph, desk.reader.caption(), area.w) }
+    else { let _ = fit(mut desk.paragraph, page.summary, area.w) }
+    let text_h = desk.paragraph.rows.len().to_f32() * 12.0f32
+    let lead = text_h + if animated { 117.0f32 } else { 12.0f32 }
+    let before = desk.body.offset
+    let shift = desk.body.lead - before
+    if fresh {
+        let section = desk.reader.section()
+        desk.body.seek = .Some(if section == 0 { 0.0f32 } else { lead + desk.body.passages[section].y })
+    } else if lead != desk.body.lead && before >= desk.body.lead {
+        // The caption changed out of sight. Hold the text being read in place.
+        desk.body.seek = .Some(lead - shift)
+    }
+    if desk.body.seek is .Some(to) { marrow.Ui.set_scroll_offset("page", to) }
+    let total = lead + desk.body.height
+    let offset = marrow.Ui.scroll_offset("page", area, total, area.h, 24.0f32)
+    desk.body.seek = .None
+    desk.body.lead = lead
+    desk.body.offset = offset
+    desk.body.view = area.h
+    // A queued click was aimed at the previous draw. It cannot choose what scrolled under it.
+    let steady = !fresh && lead - offset == shift
+    let action: Action = .Idle
+    let y = area.y - offset
+    marrow.Ui.push_clip(area)
+    if offset < lead {
+        if animated {
+            let shown = demonstration(mut desk, area.x, y, area.w)
+            if offset == before && !(shown is .Idle) { action = move shown }
+            lines(mut desk.paragraph, "caption", desk.reader.caption(), area.x, y + 111.0f32, area.w, text_h, INK)
+        } else {
+            lines(mut desk.paragraph, "article", page.summary, area.x, y + 6.0f32, area.w, text_h, INK)
+        }
+    }
+    let top = 0u64
+    for i in 0..desk.body.passages.len() {
+        let passage = desk.body.passages[i]
+        let start = lead + passage.y
+        if start <= offset { top = i }
+        if start >= offset + area.h { break }
+        if start + passage.h <= offset { continue }
+        if draw_passage(desk.reader, page.sections[i], passage, "section.$i", area.x, area.y - offset + start, area.w) && steady {
+            if page.sections[i].subject is .Some(subject) { action = .Follow(subject.clone()) }
+        }
+    }
+    marrow.Ui.pop_clip()
+    if total > area.h {
+        let thumb = std.num.max(8.0f32, std.f32.floor(area.h * area.h / total))
+        let travel = std.f32.floor((area.h - thumb) * offset / (total - area.h))
+        fill(area.x + area.w + 2.0f32, area.y, 2.0f32, area.h, RULE)
+        fill(area.x + area.w + 2.0f32, area.y + travel, 2.0f32, thumb, MUTED)
+    }
+    let _ = desk.reader.read_to(top)
+    move action
+}

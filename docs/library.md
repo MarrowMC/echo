@@ -6,7 +6,7 @@ Run the examples from the repository root. [Game setup](../README.md#run-the-min
 
 New builds use [Marrow 0.3.26](../versions.json) on the same Minecraft version. Build a separate instance. Existing packs and worlds keep their original sources, compiler, mod versions and locks. The [package manifest](../packages/echo/package.blood) excludes the Marrow declaration via `unloaded`, not a custom source root. Keep the workspace path `packages/echo` or adjust that one workspace-relative exclusion when embedding elsewhere.
 
-The library requires no new capabilities. The example guide now registers its two in-world actions in Minecraft. Optional [page references](#link-pages) default to an empty list, so older articles and lessons remain valid. No notebook migration or client configuration rewrite is required.
+The library requires no new capabilities. The example guide now registers its two in-world actions in Minecraft. Optional [page references](#link-pages) and [sections](#write-sections) default to an empty list, so older articles and lessons remain valid. No notebook migration or client configuration rewrite is required.
 
 ## Upgrading from 0.2.x
 
@@ -177,6 +177,60 @@ Use `links` alongside `frames` in a lesson, or inside `page` in a block card. Li
 
 - `reader.related_count()` returns the current page’s installed connections without allocating. `reader.open_related()` returns `.Opened` for one, `.Choices` for several, or `.NoMatch` without changing state. Use `enter` and `back` as for any other chooser. Even past the 32-stop limit, `back` keeps a route to the original search, not just the most recent pages.
 - `page.links` preserves the outgoing references as written. The author tool warns about missing pages and incompatible versions, but keeps the source article usable. A malformed reference rejects the page. There is no fallback to a nearby page or to another version.
+
+## Write sections
+
+A lesson can carry its explanation in **named sections**. A section says what a piece of the page is and what it is about, never how it looks. Fonts, colors and spacing belong to the consumer. This is a complete `yard/guide/gate.json` for the [arch below](#publish-a-blueprint):
+
+```json
+{
+  "anchor":{"id":"yard:gate","kind":"yard:build","version":1},
+  "sections":[
+    {"id":"raise","kind":"Heading"},
+    {"id":"posts","kind":"Step"},
+    {"id":"beam","kind":"Step"},
+    {"id":"arch","kind":"Embed","subject":{"id":"yard:arch","kind":"yard:layout","version":1}}
+  ],
+  "editions":[{
+    "locale":"en_us","title":"Garden gate","summary":"Build an arch to walk through.","keywords":["arch"],"captions":{},
+    "texts":{
+      "raise":"Raise the arch",
+      "posts":"Place one stone brick on each side of a one-block gap.",
+      "beam":"Lay {beam} stone bricks across the top.",
+      "arch":"The finished arch is two blocks high."
+    }
+  }],
+  "frames":[]
+}
+```
+
+`sections` is shared by all translations and fixes the reading order. Each edition supplies one nonblank text per section ID in `texts`, in any order. Search covers these texts. A lesson may have both frames and sections. The [signal lesson](../examples/content/harbor/guide/signal.json) uses all six kinds in two languages.
+
+| Kind | Meaning |
+| --- | --- |
+| `Heading` | Starts a part of the page. Its text is one line of at most 256 UTF-8 bytes. |
+| `Text` | A paragraph. This is the default when `kind` is omitted. |
+| `Bullet` | One entry of a list. |
+| `Step` | One numbered instruction. Do not write the number: `page.step_number(i)` counts from one and starts again after each heading. |
+| `Note` | A remark or warning set apart from the main text. |
+| `Embed` | Something to show: a build, an item, a recipe or a kind of your own. It requires `subject`. |
+
+- Any section may name a `subject`, an exact public reference. Echo does not draw it. Show it if you know the kind, otherwise use the text. For a link, check `reader.can_follow(subject)` before calling `follow`. A subject can also lead back to the page already open. The author tool warns about a subject missing from the catalog and keeps the page. A subject adds no backlink; use [`links`](#link-pages) for that.
+- A page holds at most `SECTION_LIMIT` (256) sections. Section IDs follow the same rules as frame IDs: unique, nonblank, on one line and at most 256 UTF-8 bytes. A misspelled field, an unknown kind, an embed without a subject, a missing translation or a text for an unknown section rejects the page and names the section. The ordinary 64 KiB file limit still applies. Block cards do not have sections.
+- In a view, read `page.sections[i]` with `page.section_text(i)`. Report the section at the top of the view with `reader.read_to(i)`, and `back` returns to it. `reader.section()` is zero at the first section and on a page without any. `reader.open_section(anchor, "beam")` opens the exact page at a named section, or returns false and leaves the view unchanged. A project pin still names a frame, not a section.
+
+To keep numbers out of the text, load the lessons first, fill in the values and then build the reader:
+
+```blood
+let .Ok(lessons) = echo.load_lessons(index, read) else { assert false; return }
+for i in 0..lessons.len() {
+    assert lessons[i].fill({ name => if name == "beam" { .Some("3") } else { .None } }).is_ok()
+}
+let .Ok(reader) = echo.Reader.new(move snapshot, move lessons, "en_us") else { assert false; return }
+assert reader.open_section(gate, "beam")
+```
+
+Here `index` is a [lesson index](field-guide.md#build-the-indexes), `read` supplies the listed assets, and `snapshot` publishes `yard:gate`. `fill` replaces `{name}` in the title, summary, section texts and captions of every edition, so search finds the values too. Write `{{` and `}}` for literal braces. A name without a value, an empty `{}` or a loose brace returns an error with its locale and place, and leaves that lesson as it was. So does filled text that passes 64 KiB in one language. `Reader.load` and `Reader.from_pack` do not fill anything and show braces as written.
 
 ## Publish a blueprint
 

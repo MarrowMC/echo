@@ -21,7 +21,7 @@ With inspection enabled, [aim at an oak log](https://raw.githubusercontent.com/M
 | Feature | What you can do |
 | --- | --- |
 | [Block information](docs/field-guide.md#block-inspection) | Combine tips and live block properties from several authors. Open a related page or choose between explanations. |
-| [Wiki and guided lessons](docs/field-guide.md#controls) | Search translated articles, follow another author’s links in both directions, pause a diagram and return to the same step. |
+| [Wiki and guided lessons](docs/field-guide.md#controls) | Search translated articles, read steps beside an embedded build, follow another author’s links in both directions, pause a diagram and return to the same place. |
 | [Multiblock previews](docs/field-guide.md#inspect-a-build) | Turn a build, isolate a layer and check the visible blocks against a site. The same definition can supply a project checklist. |
 | [Personal projects](docs/field-guide.md#local-projects) | Save a note, choose an authored recipe and check off materials. Checkmarks are yours, not an inventory scan. |
 | [Heads-up display (HUD)](docs/field-guide.md#player-hud) | Share one reading across views. Show, hide, position, resize or reset individual widgets. |

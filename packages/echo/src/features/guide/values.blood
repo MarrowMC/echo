@@ -1,0 +1,69 @@
+namespace echo
+
+/// Put a mod's own numbers and names into the text of a lesson before a reader is built.
+/// `{name}` asks `value` for `name`; `{{` and `}}` stand for one brace. Every translation
+/// is filled, so search finds the values too. A name without a value is an error that
+/// says where it stands, never a blank on the page. The filled text of one translation stays
+/// within ASSET_LIMIT UTF-8 bytes. The lesson is unchanged on failure.
+pub fn Lesson.fill(mut lesson: Lesson, value: str -> Option<str>) -> Result<(), GuideError> from { value } {
+    let filled = Vec.with_capacity<Edition>(lesson.editions.len())
+    for edition in lesson.editions {
+        let next = edition.clone()
+        let room = ASSET_LIMIT
+        next.title = filled_text(lesson, edition.locale, "title", edition.title, mut room, value)?
+        next.summary = filled_text(lesson, edition.locale, "summary", edition.summary, mut room, value)?
+        for section in lesson.sections {
+            let .Some(text) = edition.texts.get_view(section.id) else { continue }
+            next.texts.insert(section.id.clone(), filled_text(lesson, edition.locale, section.id, text, mut room, value)?)
+        }
+        for frame in lesson.frames {
+            let .Some(text) = edition.captions.get_view(frame.id) else { continue }
+            next.captions.insert(frame.id.clone(), filled_text(lesson, edition.locale, frame.id, text, mut room, value)?)
+        }
+        filled.push(move next)
+    }
+    lesson.editions = move filled
+    .Ok(())
+}
+
+priv fn filled_text(lesson: Lesson, locale: str, place: str, text: str, mut room: u64, value: str -> Option<str>) -> Result<str, GuideError> from { value } {
+    let bytes: [u8] = text
+    let out = ""
+    let kept = 0u64
+    let i = 0u64
+    while i < bytes.len() {
+        let c = bytes[i]
+        if c != '{' && c != '}' { i += 1; continue }
+        add_text(lesson, locale, place, mut out, text[kept..i], mut room)?
+        if i + 1 < bytes.len() && bytes[i + 1] == c {
+            add_text(lesson, locale, place, mut out, text[i..i + 1], mut room)?
+            i += 2
+            kept = i
+            continue
+        }
+        if c == '}' { return .Err(invalid(lesson, "$locale $place: write a closing brace as }}")) }
+        let end = i + 1
+        while end < bytes.len() && bytes[end] != '}' && bytes[end] != '{' { end += 1 }
+        if end == bytes.len() || bytes[end] == '{' {
+            return .Err(invalid(lesson, "$locale $place: a value needs a closing brace; write an opening brace as {{"))
+        }
+        if end == i + 1 { return .Err(invalid(lesson, "$locale $place: name a value between the braces")) }
+        let name = text[i + 1..end].clone()
+        let .Some(found) = value(name) else {
+            return .Err(invalid(lesson, "$locale $place: no value named $name"))
+        }
+        add_text(lesson, locale, place, mut out, found, mut room)?
+        i = end + 1
+        kept = i
+    }
+    add_text(lesson, locale, place, mut out, text[kept..bytes.len()], mut room)?
+    .Ok(move out)
+}
+
+// A short page can repeat a name many times, so what the values add is counted before it is kept.
+priv fn add_text(lesson: Lesson, locale: str, place: str, mut out: str, piece: str, mut room: u64) -> Result<(), GuideError> {
+    if piece.len() > room { return .Err(invalid(lesson, "$locale $place: the filled page exceeds $ASSET_LIMIT bytes")) }
+    out.push(piece)
+    room -= piece.len()
+    .Ok(())
+}

@@ -30,9 +30,10 @@
     {
       "title": "Lessons & materials",
       "layer": "Base",
-      "role": "Describe frames, translations, ingredients and checklist limits without requiring a reader or a saved world.",
+      "role": "Describe sections, frames, translations, ingredients and checklist limits without requiring a reader or a saved world.",
       "files": [
         "packages/echo/src/base/lesson.blood",
+        "packages/echo/src/base/section.blood",
         "packages/echo/src/base/materials.blood"
       ]
     },
@@ -75,10 +76,11 @@
     {
       "title": "Reading & playback",
       "layer": "Features",
-      "role": "Own navigation, history, related pages, translation search, named bookmarks and timed frames. A reader borrows the active model.",
+      "role": "Own navigation, history, related pages, translation search, named bookmarks, sections and timed frames. Fill in a mod’s values before a reader is built. A reader borrows the active model.",
       "files": [
         "packages/echo/src/features/guide/reader.blood",
-        "packages/echo/src/features/guide/playback.blood"
+        "packages/echo/src/features/guide/playback.blood",
+        "packages/echo/src/features/guide/values.blood"
       ]
     },
     {
@@ -152,6 +154,7 @@
         "examples/fieldguide/src/reader/book.blood",
         "examples/fieldguide/src/client/reading.blood",
         "examples/fieldguide/src/reader/layout.blood",
+        "examples/fieldguide/src/reader/sections.blood",
         "examples/fieldguide/src/reader/art.blood",
         "examples/fieldguide/src/shared/ui.blood"
       ]
@@ -324,6 +327,7 @@
         "packages/echo/tests/core/diagnostics_tests.blood",
         "packages/echo/tests/core/extension_tests.blood",
         "packages/echo/tests/features/guide_tests.blood",
+        "packages/echo/tests/features/section_tests.blood",
         "packages/echo/tests/assembly/index_tests.blood",
         "packages/echo/tests/features/observation_tests.blood",
         "packages/echo/tests/assembly/pack_tests.blood",
@@ -353,6 +357,7 @@
         "tests/reader/content/recipe_tests.blood",
         "tests/reader/rules/rule_tests.blood",
         "tests/reader/content/search_tests.blood",
+        "tests/reader/content/section_tests.blood",
         "tests/reader/core/session_tests.blood",
         "tests/reader/interface/settings_tests.blood",
         "tests/reader/interface/mods_tests.blood",
@@ -381,6 +386,7 @@
         "examples/fieldguide/tests/projects/recipe_tests.blood",
         "examples/fieldguide/tests/client/session_tests.blood",
         "examples/fieldguide/tests/client/settings_tests.blood",
+        "examples/fieldguide/tests/reader/section_tests.blood",
         "examples/fieldguide/tests/client/mods_tests.blood",
         "examples/fieldguide/tests/reader/text_tests.blood"
       ]
@@ -798,6 +804,11 @@
       "source": "examples/content/harbor/guide/signal.json",
       "target": "examples/content/harbor/lesson.json",
       "reason": "teaches the test step and names its build"
+    },
+    {
+      "source": "examples/content/harbor/guide/signal.json",
+      "target": "examples/content/voyage/channel.json",
+      "reason": "a numbered step leads to the jetty"
     },
     {
       "source": "examples/content/voyage/guide/channel.json",

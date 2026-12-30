@@ -54,7 +54,10 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 - [x] Reach the same named lesson from a block, translated search or hint. Keep a topic chooser distinct from a cleared search.
 - [x] Play [captioned 2D diagrams](packages/echo/src/features/guide/playback.blood), pause, step, seek and replay without changing the world.
 - [x] [Link articles, lessons and other authors’ pages](docs/library.md#link-pages). Show automatic backlinks, keep the paused step on return and flag missing pages in preview.
-- [ ] Add rich sections, inventory entry points and embedded recipe or scene references. Keep browsing usable without EBI or a website.
+- [x] **Local:** [Write a page in named sections](docs/library.md#write-sections): headings, text, bullets, steps, notes and embeds. Translate them by name, fill in a mod’s own values and return to the section being read.
+- [x] **Local:** [Draw an embedded build](examples/fieldguide/src/reader/sections.blood) inside a page. Keep the text and the link of a recipe or another subject the guide cannot draw.
+- [ ] Draw embedded recipes and scenes, and pin a project to a section rather than only a diagram step.
+- [ ] Open a page from an inventory slot. Keep browsing usable without EBI or a website.
 - [ ] Translate controls and disclose fallback languages. Check accents, clipping, keyboard focus and readable scaling in actual frames, not just text labels.
 - [x] Show [layered multiblock previews](docs/field-guide.md#inspect-a-build) in a guide frame using the public build API.
 - [ ] Add isolated game models, annotations and camera tracks with reduced motion and a readable diagram fallback.

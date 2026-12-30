@@ -1,0 +1,186 @@
+namespace echo
+
+priv fn wafer() -> Ref { key("mill:wafer", "minecraft:item") }
+
+priv fn rich_edition(locale: str, heading: str) -> Edition {
+    let texts = Map.new<str, str>()
+    texts.insert("line", heading.clone())
+    texts.insert("place", "Put the three machines in a row.")
+    texts.insert("load", "Add {wafers} wafers.")
+    texts.insert("speed", "Speed")
+    texts.insert("fast", "Add an etcher.")
+    texts.insert("grid", "A die and a carrier make a circuit.")
+    Edition { locale: locale.clone(), title: "Making chips", summary: "From sand to circuit", keywords: [], captions: Map.new<str, str>(), texts: move texts }
+}
+
+priv fn rich() -> Lesson {
+    Lesson {
+        anchor: route()
+        editions: [rich_edition("en_us", "The smallest line"), rich_edition("es_es", "La línea más corta")]
+        frames: []
+        sections: [
+            Section { id: "line", kind: .Heading },
+            Section { id: "place", kind: .Step },
+            Section { id: "load", kind: .Step, subject: .Some(wafer()) },
+            Section { id: "speed", kind: .Heading },
+            Section { id: "fast", kind: .Step },
+            Section { id: "grid", kind: .Embed, subject: .Some(key("mill:circuit", "mill:recipe")) },
+        ]
+    }
+}
+
+priv fn rejected(lesson: Lesson, reason: str) -> bool {
+    let result = Reader.new(catalog(), [lesson.clone()], "en_us")
+    result is .Err(.Invalid { id, reason: found }) && id == lesson.anchor.id && found == reason
+}
+
+test "a page keeps its sections in order, in the chosen language, and search reads them" {
+    let .Ok(reader) = Reader.new(catalog(), [rich(), lesson()], "es_es") else { assert false; return }
+    reader.search("línea corta")
+    assert reader.count() == 1 && reader.enter(0)
+    let .Some(page) = reader.current() else { assert false; return }
+    assert page.sections.len() == 6 && page.section_text(0) is .Some(heading) && heading == "La línea más corta"
+    assert page.section_text(6).is_none() && page.section_index("grid") is .Some(5) && page.section_index("gone").is_none()
+    assert page.sections[2].subject is .Some(subject) && subject == wafer()
+    assert reader.frame().is_none() && !reader.play()
+}
+
+test "steps count from one again under every heading" {
+    let .Ok(reader) = Reader.new(catalog(), [rich()], "en_us") else { assert false; return }
+    assert reader.enter(0)
+    let .Some(page) = reader.current() else { assert false; return }
+    let numbers = Vec.new<u64>()
+    for i in 0..7 { numbers.push(page.step_number(i) ?? 0) }
+    assert numbers == [0, 1, 2, 0, 1, 0, 0]
+}
+
+test "Back returns to the section that was being read" {
+    let .Ok(reader) = Reader.new(catalog(), [rich(), lesson()], "en_us") else { assert false; return }
+    assert !reader.read_to(0) && reader.section() == 0
+    assert reader.open_section(route(), "speed") && reader.section() == 3
+    assert reader.read_to(4) && !reader.read_to(6) && reader.section() == 4
+    assert reader.open_exact(step()) && reader.section() == 0
+    assert reader.back() && reader.section() == 4
+    assert !reader.open_section(route(), "gone") && !reader.open_section(key("sail:path", "book:step"), "speed")
+    assert reader.section() == 4 && reader.back() && reader.current().is_none()
+}
+
+test "moving through frames keeps the section" {
+    let both = lesson()
+    both.sections = [Section { id: "why" }, Section { id: "how" }]
+    for edition in mut both.editions {
+        edition.texts.insert("why", "Ships need light.")
+        edition.texts.insert("how", "Follow the steps.")
+    }
+    let .Ok(reader) = Reader.new(catalog(), [move both], "en_us") else { assert false; return }
+    assert reader.enter(0) && reader.read_to(1)
+    assert reader.next() && reader.section() == 1
+    assert reader.replay() && reader.section() == 1
+}
+
+test "values from a mod reach the page and the search" {
+    let page = rich()
+    page.editions[0].title = "Making {what}"
+    page.editions[0].texts.insert("fast", "Write {{ and }} as they are.")
+    assert page.fill({ name =>
+        if name == "wafers" { .Some("64") } else if name == "what" { .Some("chips") } else { .None }
+    }).is_ok()
+    let .Ok(reader) = Reader.new(catalog(), [move page], "en_us") else { assert false; return }
+    reader.search("64")
+    assert reader.count() == 1 && reader.enter(0)
+    let .Some(open) = reader.current() else { assert false; return }
+    assert open.title == "Making chips" && open.section_text(2) is .Some(load) && load == "Add 64 wafers."
+    assert open.section_text(4) is .Some(fast) && fast == "Write { and } as they are."
+}
+
+test "a missing value or a loose brace names its place and changes nothing" {
+    let page = rich()
+    assert page.fill({ _ => .None }) is .Err(.Invalid { id, reason }) && id == "sail:path" && reason == "en_us load: no value named wafers"
+    assert page.editions[0].texts.get_view("load") is .Some(text) && text == "Add {wafers} wafers."
+    for bad in ["open {wafers", "a {b{c}", "close }", "{"] {
+        page.editions[0].texts.insert("load", bad.clone())
+        assert page.fill({ _ => .Some("8") }) is .Err(.Invalid { .. })
+    }
+    page.editions[0].texts.insert("load", "Add {} wafers.")
+    let asked = 0u64
+    assert page.fill({ _ => asked += 1; .Some("8") }) is .Err(.Invalid { reason: unnamed, .. })
+        && unnamed == "en_us load: name a value between the braces" && asked == 0
+}
+
+test "values cannot grow a page past its byte limit" {
+    let page = rich()
+    page.editions.truncate(1)
+    let edition = page.editions[0].clone()
+    let words = edition.title.len() + edition.summary.len()
+    for section in page.sections { words += (edition.texts.get_view(section.id) ?? "").len() }
+    // What is left once every other word of the page is counted, filled to the last byte.
+    let room = ASSET_LIMIT - (words - "{wafers}".len())
+    let value = "x".repeat(room)
+    assert page.fill({ _ => .Some(value.clone()) }).is_ok()
+    let full = rich()
+    full.editions.truncate(1)
+    let over = "x".repeat(room + 1)
+    assert full.fill({ _ => .Some(over.clone()) }) is .Err(.Invalid { reason, .. }) && reason == "en_us grid: the filled page exceeds $ASSET_LIMIT bytes"
+    assert full.editions[0].texts.get_view("load") is .Some(text) && text == "Add {wafers} wafers."
+    // Many short names share the same limit.
+    full.editions[0].texts.insert("load", "{a}".repeat(1000))
+    let hundred = "x".repeat(100)
+    assert full.fill({ _ => .Some(hundred.clone()) }) is .Err(.Invalid { reason: many, .. }) && many == "en_us load: the filled page exceeds $ASSET_LIMIT bytes"
+}
+
+test "an author hears which section is wrong" {
+    let twice = rich()
+    twice.sections[1].id = "line"
+    assert rejected(twice, "duplicate section line")
+    let empty = rich()
+    empty.sections[5].subject = .None
+    assert rejected(empty, "section grid embeds nothing; name a subject")
+    let broken = rich()
+    broken.sections[2].subject = .Some(key("wafer", "minecraft:item"))
+    assert rejected(broken, "invalid subject wafer in section load")
+    let unread = rich()
+    let _ = unread.editions[1].texts.remove("fast")
+    assert rejected(unread, "missing es_es text for section fast")
+    let blank = rich()
+    blank.editions[0].texts.insert("fast", " ")
+    assert rejected(blank, "empty en_us text for section fast")
+    let extra = rich()
+    extra.editions[0].texts.insert("fats", "Typo")
+    assert rejected(extra, "en_us text for unknown section fats")
+    let tall = rich()
+    tall.editions[0].texts.insert("line", "two\nlines")
+    assert rejected(tall, "heading line must be one line of at most $STEP_ID_LIMIT UTF-8 bytes")
+    let long = rich()
+    for i in 0..SECTION_LIMIT { long.sections.push(Section { id: "s$i" }) }
+    assert rejected(long, "at most $SECTION_LIMIT sections fit on a page")
+}
+
+test "a lesson file carries sections, and a misspelled field is reported" {
+    let raw = """
+        {"anchor":{"id":"sail:path","kind":"sail:route","version":1},"frames":[],
+         "sections":[
+            {"id":"start","kind":"Heading"},
+            {"id":"boat","kind":"Bullet","subject":{"id":"minecraft:oak_boat","kind":"minecraft:item","version":1}},
+            {"id":"wind"}
+         ],
+         "editions":[{"locale":"en_us","title":"Sailing","summary":"Find the entrance","keywords":[],"captions":{},
+            "texts":{"start":"Before you leave","boat":"Take a boat.","wind":"Wait for wind."}}]}
+        """
+    let index = lesson_index_json(["sail:guide/path.json"])
+    let .Ok(reader) = Reader.load(catalog(), index, { _ => .Some(raw.clone()) }, "en_us") else { assert false; return }
+    assert reader.enter(0) && reader.current() is .Some(page) && page.sections.len() == 3
+    assert reader.current() is .Some(open) && open.sections[2].kind == .Text && open.sections[1].kind == .Bullet
+    for (from, to, problem) in [
+        ("\"subject\"", "\"subjcet\"", "Unknown field sections[1].subjcet. Expected: id, kind, subject"),
+        ("\"Bullet\"", "\"bullet\"", "Unknown sections[1].kind. Expected: Heading, Text, Bullet, Step, Note, Embed"),
+        ("{\"id\":\"wind\"}", "{\"kind\":\"Note\"}", "Missing field sections[2].id"),
+        ("\"version\":1}}", "\"verison\":1}}", "Unknown field sections[1].subject.verison. Expected: id, kind, version")
+    ] {
+        let typo = raw.replace(from, to)
+        assert load_lessons(index, { _ => .Some(typo.clone()) }) is .Err(.Invalid { id, reason })
+            && id == "sail:guide/path.json" && reason == problem
+    }
+    let .Ok(lesson) = try std.json.decode<Lesson>(raw) else { assert false; return }
+    let .Ok(again) = try std.json.decode<Lesson>(std.json.encode(lesson)) else { assert false; return }
+    assert again.sections.len() == 3 && again.editions[0].texts.len() == 3
+}

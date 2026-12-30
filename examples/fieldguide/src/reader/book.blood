@@ -49,6 +49,7 @@ priv struct Desk {
     art: Art
     reader: echo.Reader
     paragraph: Paragraph = Paragraph {}
+    body: Body = Body {}
     plan: PlanView = PlanView {}
     shown_build: Option<ShownBuild> = .None
     language: u64
@@ -132,13 +133,14 @@ priv enum Action {
     Previous
     Toggle
     Replay
+    Scroll { by: f32 }
     Inspect { plan: PlanView }
 }
 
 priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
     if action is .Idle { return }
     desk.message = ""
-    if !(action is .Inspect(_) || action is .Toggle || action is .Focus || action is .Submit) {
+    if !(action is .Inspect(_) || action is .Toggle || action is .Focus || action is .Submit || action is .Scroll(_)) {
         desk.plan = PlanView {}
     }
     match move action {
@@ -180,6 +182,7 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
             if desk.reader.playing() { desk.reader.pause() } else { let _ = desk.reader.play() }
         },
         .Replay => { let _ = desk.reader.replay() },
+        .Scroll(by) => { desk.body.seek = .Some(desk.body.offset + by) },
         .Inspect(plan) => {
             desk.reader.pause()
             desk.plan = plan

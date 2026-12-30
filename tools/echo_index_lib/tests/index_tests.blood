@@ -305,6 +305,47 @@ test "preview names the source and missing optional page without hiding the work
     }
 }
 
+test "preview prints named sections and warns about a subject that nothing in the pack publishes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("pack/mill/guide")?
+        std.sys.Fs.write_atomic("pack/mill/press.json", """
+        [{"key":{"id":"mill:press","kind":"mill:machine","version":1},"target":null}]
+        """)?
+        let page = """
+        {"anchor":{"id":"mill:press","kind":"mill:machine","version":1},"frames":[],
+         "sections":[
+            {"id":"use","kind":"Heading"},
+            {"id":"why"},
+            {"id":"power","kind":"Step"},
+            {"id":"part","kind":"Bullet","subject":{"id":"mill:press","kind":"mill:machine","version":1}},
+            {"id":"start","kind":"Step"},
+            {"id":"recipe","kind":"Embed","subject":{"id":"mill:gear","kind":"mill:recipe","version":2}},
+            {"id":"noise","kind":"Note"}
+         ],
+         "editions":[{"locale":"en_us","title":"Press","summary":"Flatten metal","keywords":[],"captions":{},
+            "texts":{"use":"First plate","why":"Plates come first.","power":"Add power.","part":"One press",
+                "start":"Pull the lever.","recipe":"Two gears drive it.","noise":"It is loud."}}]}
+        """
+        let file = "pack/mill/guide/press.json"
+        std.sys.Fs.write_atomic(file, page)?
+        assert preview("pack", []) is .Ok(report)
+            && report == "Warning: mill:press section recipe names unavailable subject mill:gear (mill:recipe@2)\nPress  [mill:press]\nFlatten metal\n\nFirst plate\nPlates come first.\n1. Add power.\n- One press\n2. Pull the lever.\n[mill:gear] Two gears drive it.\nNote: It is loud.\n"
+        // The same contract as a page link: another version is not the same subject.
+        std.sys.Fs.write_atomic(file, page.replace("\"mill:gear\",\"kind\":\"mill:recipe\"", "\"mill:press\",\"kind\":\"mill:machine\""))?
+        assert preview("pack", []) is .Ok(other)
+            && other.starts_with("Warning: mill:press section recipe names unavailable subject mill:press (mill:machine@2)\n")
+        for (from, to, problem) in [
+            ("\"kind\":\"Heading\"", "\"kind\":\"Title\"", "mill:guide/press.json: Unknown sections[0].kind. Expected: Heading, Text, Bullet, Step, Note, Embed"),
+            ("\"kind\":\"Note\"", "\"knd\":\"Note\"", "mill:guide/press.json: Unknown field sections[6].knd. Expected: id, kind, subject"),
+            ("\"why\":\"Plates come first.\",", "", "mill:press: missing en_us text for section why"),
+            ("\"id\":\"noise\"", "\"id\":\"sound\"", "mill:press: missing en_us text for section sound")
+        ] {
+            std.sys.Fs.write_atomic(file, page.replace(from, to))?
+            assert preview("pack", []) is .Err(reason) && reason == problem
+        }
+    }
+}
+
 test "the published harbor blueprint and the project use the same authored lamp stand" {
     provide { std.sys.SystemFs } {
         let assets = Map.new<str, str>()

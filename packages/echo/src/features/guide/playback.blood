@@ -29,7 +29,7 @@ pub fn Reader.play(mut r: Reader) -> bool {
 pub fn Reader.replay(mut r: Reader) -> bool {
     let .Some(p) = r.playback else { return false }
     if r.frame().is_none() { return false }
-    r.playback = .Some(Playback { page: p.page, running: true })
+    r.playback = .Some(Playback { page: p.page, running: true, section: p.section })
     true
 }
 
@@ -37,7 +37,7 @@ pub fn Reader.replay(mut r: Reader) -> bool {
 pub fn Reader.seek(mut r: Reader, position: u64) -> bool {
     let .Some(p) = r.playback else { return false }
     if position >= r.pages.values_view()[p.page].frames.len() { return false }
-    r.playback = .Some(Playback { page: p.page, position })
+    r.playback = .Some(Playback { page: p.page, position, section: p.section })
     true
 }
 

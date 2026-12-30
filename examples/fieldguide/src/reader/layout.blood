@@ -1,6 +1,7 @@
 namespace fieldguide
 
 priv fn library(mut desk: Desk, x: f32, y: f32, w: f32, h: f32, clicks: bool) -> Action needs { marrow.Ui } {
+    desk.body = Body {}
     let nav = if w < 350.0f32 { 111.0f32 } else { 137.0f32 }
     let query = desk.reader.query().to_owned()
     let count = desk.reader.count()
@@ -124,60 +125,82 @@ priv fn preview(mut desk: Desk, cursor: u64, px: f32, y: f32, pw: f32, h: f32) -
     move action
 }
 
-priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
+// The diagram, its progress and the step number. The caption below belongs to the caller.
+priv fn demonstration(mut desk: Desk, x: f32, y: f32, w: f32) -> Action needs { marrow.Ui } {
     let .Some(page) = desk.reader.current() else { return .Idle }
+    let .Some(frame) = desk.reader.frame() else { return .Idle }
     let action: Action = .Idle
-    let right = x + w - 6.0f32
-    let anchor_w = if desk.style.page_ids { std.num.min(width(page.anchor.id) + 1.0f32, w * 0.45f32) } else { 0.0f32 }
-    headline("heading", page.title, x + 6.0f32, y, w - anchor_w - 20.0f32)
-    if desk.style.page_ids { clipped("anchor", page.anchor.id, right - anchor_w, y + 5.0f32, anchor_w, MUTED) }
-    if button("back", "< Back", x + 5.0f32, y + h - 23.0f32, 50.0f32, false) {
-        action = .Back
-    }
-    let .Some(frame) = desk.reader.frame() else {
-        desk.shown_build = .None
-        let placed = cover(desk.art, page.anchor.id, x + 6.0f32, y + 23.0f32, w - 12.0f32)
-        let top = if placed { 114.0f32 } else { 32.0f32 }
-        if !placed { fill(x + 6.0f32, y + 22.0f32, w - 12.0f32, 1.0f32, RULE) }
-        lines(mut desk.paragraph, "article", page.summary, x + 6.0f32, y + top, w - 12.0f32, h - top - 29.0f32, INK)
-        return action
-    }
     let position = desk.reader.position()
-    let frames = page.frames.len()
-    let strip = w - 12.0f32
     if frame.blueprint is .Some(key) && desk.reader.blueprint() is .Some(model) {
-        let ready = bind_drawing(mut desk.shown_build, mut desk.plan, key, .Some(position), strip)
+        let ready = bind_drawing(mut desk.shown_build, mut desk.plan, key, .Some(position), w)
         let can_check = inspection_site(desk, model).is_some()
-        let inspected = draw_blueprint(model, desk.plan, x + 6.0f32, y + 21.0f32, strip, can_check)
+        let inspected = draw_blueprint(model, desk.plan, x, y, w, can_check)
         if can_check && desk.plan.survey is .Sample(sample) {
             let text = "Sample: ${sample.matches} OK  ${sample.missing} missing  ${sample.different} wrong  ${sample.unknown} ?"
-            clipped("blueprint.sample", text, x + 77.0f32, y + 118.0f32, w - 83.0f32, MUTED)
+            clipped("blueprint.sample", text, x + 71.0f32, y + 97.0f32, w - 71.0f32, MUTED)
         }
-        if ready && !(inspected is .Idle) { action = move inspected }
+        if ready { action = move inspected }
     } else {
         desk.shown_build = .None
-        picture(desk.art, frame.visual, x + 6.0f32, y + 21.0f32, strip)
+        picture(desk.art, frame.visual, x, y, w)
     }
-    let progress = y + 109.0f32
-    let done = std.f32.floor(strip * (position + 1).to_f32() / frames.to_f32())
-    fill(x + 6.0f32, progress, strip, 3.0f32, RULE)
-    fill(x + 6.0f32, progress, done, 3.0f32, TEAL)
-    label("step", "Step ${position + 1} / $frames", x + 6.0f32, progress + 9.0f32, RUST)
-    lines(mut desk.paragraph, "caption", desk.reader.caption(), x + 6.0f32, progress + 23.0f32, strip, h - 158.0f32, INK)
-    let by = y + h - 23.0f32
+    let frames = page.frames.len()
+    let done = std.f32.floor(w * (position + 1).to_f32() / frames.to_f32())
+    fill(x, y + 88.0f32, w, 3.0f32, RULE)
+    fill(x, y + 88.0f32, done, 3.0f32, TEAL)
+    label("step", "Step ${position + 1} / $frames", x, y + 97.0f32, RUST)
+    move action
+}
+
+priv fn playback_buttons(reader: echo.Reader, frames: u64, right: f32, y: f32, w: f32) -> Action needs { marrow.Ui } {
+    let action: Action = .Idle
+    let position = reader.position()
     let group_w = std.f32.floor((w - 80.0f32) / 4.0f32)
     let sx = right - group_w * 4.0f32 - 12.0f32
     let dx = group_w + 4.0f32
     if position > 0 {
-        if button("previous", "Prev", sx, by, group_w, false) { action = .Previous }
-    } else { centered("prev_disabled", "Prev", sx, by + 6.0f32, group_w, MUTED) }
-    let toggle = if desk.reader.playing() { "Pause" } else { "Play" }
-    if button("play", toggle, sx + dx, by, group_w, true) { action = .Toggle }
+        if button("previous", "Prev", sx, y, group_w, false) { action = .Previous }
+    } else { centered("prev_disabled", "Prev", sx, y + 6.0f32, group_w, MUTED) }
+    let toggle = if reader.playing() { "Pause" } else { "Play" }
+    if button("play", toggle, sx + dx, y, group_w, true) { action = .Toggle }
     if position + 1 < frames {
-        if button("next", "Next", sx + 2.0f32 * dx, by, group_w, false) { action = .Next }
-    } else { centered("next_disabled", "Next", sx + 2.0f32 * dx, by + 6.0f32, group_w, MUTED) }
-    if button("replay", "Replay", sx + 3.0f32 * dx, by, group_w, false) { action = .Replay }
-    action
+        if button("next", "Next", sx + 2.0f32 * dx, y, group_w, false) { action = .Next }
+    } else { centered("next_disabled", "Next", sx + 2.0f32 * dx, y + 6.0f32, group_w, MUTED) }
+    if button("replay", "Replay", sx + 3.0f32 * dx, y, group_w, false) { action = .Replay }
+    move action
+}
+
+priv fn lesson(mut desk: Desk, x: f32, y: f32, w: f32, h: f32) -> Action needs { marrow.Ui } {
+    let .Some(page) = desk.reader.current() else { return .Idle }
+    let right = x + w - 6.0f32
+    let anchor_w = if desk.style.page_ids { std.num.min(width(page.anchor.id) + 1.0f32, w * 0.45f32) } else { 0.0f32 }
+    headline("heading", page.title, x + 6.0f32, y, w - anchor_w - 20.0f32)
+    if desk.style.page_ids { clipped("anchor", page.anchor.id, right - anchor_w, y + 5.0f32, anchor_w, MUTED) }
+    let by = y + h - 23.0f32
+    let back = button("back", "< Back", x + 5.0f32, by, 50.0f32, false)
+    let frames = page.frames.len()
+    let strip = w - 12.0f32
+    if frames == 0 { desk.shown_build = .None }
+    let action: Action = .Idle
+    let sections = !page.sections.is_empty()
+    if !sections { desk.body = Body {} }
+    if sections {
+        if frames == 0 { fill(x + 6.0f32, y + 20.0f32, strip, 1.0f32, RULE) }
+        action = draw_body(mut desk, marrow.rect(x + 6.0f32, y + 21.0f32, strip, h - 49.0f32))
+    } else if frames == 0 {
+        let placed = cover(desk.art, page.anchor.id, x + 6.0f32, y + 23.0f32, strip)
+        let top = if placed { 114.0f32 } else { 32.0f32 }
+        if !placed { fill(x + 6.0f32, y + 22.0f32, strip, 1.0f32, RULE) }
+        lines(mut desk.paragraph, "article", page.summary, x + 6.0f32, y + top, strip, h - top - 29.0f32, INK)
+    } else {
+        action = demonstration(mut desk, x + 6.0f32, y + 21.0f32, strip)
+        lines(mut desk.paragraph, "caption", desk.reader.caption(), x + 6.0f32, y + 132.0f32, strip, h - 158.0f32, INK)
+    }
+    if frames > 0 {
+        let control = playback_buttons(desk.reader, frames, right, by, w)
+        if !(control is .Idle) { return move control }
+    }
+    if back { .Back } else { move action }
 }
 
 priv fn navigation(desk: Desk, r: marrow.Rect) -> Action needs { marrow.Ui } {
@@ -260,8 +283,13 @@ priv fn render(mut desk: Desk, clicks: bool = true) -> Action needs { marrow.Ui 
     let chooser = desk.reader.current().is_none() && desk.reader.can_back()
     paint_window(r, if chooser { "Related pages" } else { "Field guide" }, sw, sh)
     if desk.style.key_hints && sh >= h + 45.0f32 {
-        let hint = if desk.reader.frame().is_some() {
+        let sections = desk.reader.current() is .Some(page) && !page.sections.is_empty()
+        let hint = if sections && desk.reader.frame().is_some() {
+            "Left / Right: Step    Up / Down: Scroll    Space: Play    R: Replay    Esc: Close"
+        } else if desk.reader.frame().is_some() {
             "Left / Right: Step    Space: Play    R: Replay    Backspace: Back    Esc: Close"
+        } else if sections {
+            "Up / Down: Scroll    Backspace: Back    Esc: Close"
         } else if desk.reader.current().is_some() {
             "Backspace: Back    Esc: Close"
         } else if desk.reader.can_back() {
