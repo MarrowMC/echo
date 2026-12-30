@@ -157,6 +157,7 @@ priv fn draw_client(
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
     inspection: bool, inspect: (mut Dashboard, bool) -> ()
 ) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
+    if marrow.Ui.is_screen_suspended() { return }
     with_client(persistent || inspection, |mut client: Client| {
         if hidden(client) {
             if client.hud.is_some() { retire_dashboard(mut client, current_scope()) }

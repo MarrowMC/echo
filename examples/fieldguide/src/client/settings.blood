@@ -4,7 +4,7 @@ priv fn open_settings(mut app: App) needs { marrow.Core, marrow.Ui } {
     leave_search(mut app.desk)
     if app.preferences is .Waiting { scope, .. } { app.view = .OpenSettings(scope.clone()); return }
     if app.preferences is .Blocked { reason, .. } { app.view = .Notice(reason.clone()); return }
-    let schema = preferences_schema()
+    let schema = config_schema()
     let .Ok(draft) = settings_draft(schema, app.desk.style) else { app.view = .Notice("Invalid guide settings."); return }
     app.view = .Settings(SettingsEditor { schema: move schema, draft: move draft, scope: current_scope() })
 }
@@ -13,9 +13,10 @@ priv fn settings_keys(mut app: App) needs { marrow.Input, marrow.Ui } {
     let .Settings(editor) = std.mem.replace(mut app.view, View.Reading) else { return }
     let (sw, sh) = marrow.Ui.viewport()
     if editor.visible && bounds(sw, sh).is_some() && editor.pending is .Idle {
+        let enter = enter_pressed(mut editor.search)
         if marrow.Input.key_just_pressed(marrow.KEY_F8) { editor.pending = .Apply }
         else if marrow.Input.key_just_pressed(marrow.KEY_F7) { editor.pending = .Reset }
-        else if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { editor.pending = .Change }
+        else if enter { editor.pending = .Change }
         else if marrow.Input.key_just_pressed(marrow.KEY_TAB) { marrow.Ui.set_focus(std.hash.xxh64("mod:fieldguide/settings.search", 0)) }
         else if marrow.Input.key_just_pressed(marrow.KEY_DOWN) && editor.selected + 1 < editor.draft.count() { editor.selected += 1 }
         else if marrow.Input.key_just_pressed(marrow.KEY_UP) && editor.selected > 0 { editor.selected -= 1 }
@@ -40,6 +41,8 @@ priv fn settings_rows(mut editor: SettingsEditor, r: marrow.Rect) -> SettingActi
     let query = editor.draft.query().to_owned()
     let input = marrow.Ui.text_edit("settings.search", query, "Find a setting...", 80, marrow.rect(x, r.y + 40.0f32, w - 25.0f32, 18.0f32), marrow.EDIT_FLAG_NO_HISTORY)
     let action = std.mem.replace(mut editor.pending, SettingAction.Idle)
+    let submit = search_submit(mut editor.search, input, action is .Change)
+    if action is .Change || action is .Idle { action = if submit { .Change } else { .Idle } }
     let filter_changed = button("settings.clear", "x", right - 20.0f32, r.y + 39.0f32, 20.0f32, false) || input.changed
     if filter_changed && editor.visible {
         editor.draft.search(if input.changed { input.value } else { "" })
@@ -105,12 +108,13 @@ priv fn settings_frame(mut app: App, write: (u64, str) -> bool) -> bool from { w
     let (sw, sh) = marrow.Ui.viewport()
     let .Some(r) = bounds(sw, sh) else {
         editor.visible = false
+        editor.search = SearchGuard {}
         editor.pending = .Idle
         marrow.Ui.set_focus(0)
         if !small_window() { app.view = .Settings(move editor) }
         return true
     }
-    if window(r, "Settings", sw, sh) && editor.visible { marrow.Ui.set_focus(0); return true }
+    paint_window(r, "Reader settings", sw, sh)
     let scope = if app.preferences is .World(_) { "Local world" } else { "Guide only" }
     label("settings.scope", scope, r.x + r.w - 40.0f32 - width(scope), r.y + 13.0f32, GOLD)
     if sh >= r.h + 45.0f32 && app.desk.style.key_hints {
@@ -118,6 +122,7 @@ priv fn settings_frame(mut app: App, write: (u64, str) -> bool) -> bool from { w
         if width(hint) < sw { centered("keys", hint, r.x, r.y + r.h + 9.0f32, r.w, INK) }
     }
     let action = settings_rows(mut editor, r)
+    if close_button(r) && editor.visible { marrow.Ui.set_focus(0); return true }
     if !editor.visible {
         editor.visible = true
         app.view = .Settings(move editor)

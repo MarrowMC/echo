@@ -7,6 +7,23 @@ priv const MINT: u32 = 0x8DE5C9FF
 priv const EDGE: u32 = 0x10171FFF
 priv const SLATE: u32 = 0x263540FF
 
+// A tick sees the physical Enter edge. A draw can see the same submission
+// first, or blur the field before the host delivers the pending text.
+@derive(Copy)
+priv struct SearchGuard { focused: bool = false, ignore_tick: bool = false }
+
+priv fn search_submit(mut guard: SearchGuard, input: marrow.InputResult, queued: bool) -> bool {
+    let lost = guard.focused && !input.focused && !input.submitted
+    guard.focused = input.focused
+    if !queued && (lost || input.submitted) { guard.ignore_tick = true }
+    input.submitted || (queued && !lost)
+}
+
+priv fn enter_pressed(mut guard: SearchGuard) -> bool needs { marrow.Input } {
+    let ignored = std.mem.replace(mut guard.ignore_tick, false)
+    !ignored && marrow.Input.key_just_pressed(marrow.KEY_ENTER)
+}
+
 priv fn fill(x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.Ui } {
     if w <= 0.0f32 || h <= 0.0f32 { return }
     marrow.Ui.surface(marrow.rect(x, y, w, h), marrow.SurfaceStyle {
@@ -165,7 +182,9 @@ priv fn small_window() -> bool needs { marrow.Ui } {
     button("close", text, r.x, r.y, r.w, false)
 }
 
-priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {
+// Marrow walks focusable widgets in registration order. Paint the panel
+// first, but register its close button after the screen's text inputs.
+priv fn paint_window(r: marrow.Rect, heading: str, sw: f32, sh: f32) needs { marrow.Ui } {
     let (x, y, w, h) = (r.x, r.y, r.w, r.h)
     fill(0.0f32, 0.0f32, sw, sh, 0x0C122093u32)
     fill(x + 2.0f32, y + 3.0f32, w, h, 0x0E1827A8u32)
@@ -176,5 +195,13 @@ priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { m
     label("brand", "ECHO", x + 36.0f32, y + 13.0f32, MINT)
     fill(x + 68.0f32, y + 10.0f32, 1.0f32, 14.0f32, 0x4A606CFFu32)
     label("title", heading, x + 77.0f32, y + 13.0f32, INK)
-    button("close", "X", x + w - 28.0f32, y + 7.0f32, 20.0f32, false)
+}
+
+priv fn close_button(r: marrow.Rect) -> bool needs { marrow.Ui } {
+    button("close", "X", r.x + r.w - 28.0f32, r.y + 7.0f32, 20.0f32, false)
+}
+
+priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {
+    paint_window(r, heading, sw, sh)
+    close_button(r)
 }

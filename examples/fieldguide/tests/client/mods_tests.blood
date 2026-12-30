@@ -1,0 +1,295 @@
+namespace fieldguide
+
+priv fn mod_fixture(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, version: str = "2.5.1") {
+    let library = manifest.catalog_record_minimal("echo", "Echo", "0.4.0")
+    library.kind = .Library
+    let guide = manifest.catalog_record_minimal("fieldguide", "Echo field guide", "0.4.0")
+    guide.slot = 7
+    guide.flags = guide.flags | manifest.CATALOG_FLAG_HAS_CONFIG
+    let target = manifest.catalog_record_minimal("harbor", "Harbor Tools", version)
+    target.slot = 1
+    target.flags = target.flags | manifest.CATALOG_FLAG_HAS_CONFIG
+    let disabled = manifest.catalog_record_minimal("off", "Unavailable mod", "0.1.0")
+    disabled.flags = manifest.CATALOG_FLAG_IS_REAL | manifest.CATALOG_FLAG_HAS_CONFIG
+    let trapped = manifest.catalog_record_minimal("fault", "Stopped mod", "0.8.2")
+    trapped.flags = trapped.flags | manifest.CATALOG_FLAG_QUARANTINED | manifest.CATALOG_FLAG_HAS_CONFIG
+    let virtual = manifest.catalog_record_minimal("group", "A grouping label", "")
+    virtual.flags = 0
+    let rows: Vec<manifest.CatalogRecord> = [move library, move guide, move target, move disabled, move trapped, move virtual]
+    let data = manifest.encode_mod_catalog_v1(rows.view_of())
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.screen_meta.mod_catalog_bytes = data.clone()
+        st.screen_meta.self_slot = 7
+        st.screen_meta.config_open_results.insert("fieldguide", marrow.CONFIG_OPEN_OK)
+        st.screen_meta.config_open_results.insert("harbor", marrow.CONFIG_OPEN_OK)
+    })
+}
+
+priv fn guide_click(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, id)
+    draw_session()
+}
+
+priv fn config_requests(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<str>>(sim, |mut st: marrow.SimState| { st.screen_meta.config_open_requests.clone() })
+}
+
+test "the directory requests Marrow settings even for the guide and preserves both searches" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    mod_fixture(sim)
+    let desk = reading_fixture()?
+    desk.reader.search("signal")
+    provide { marrow.SimHost(sim) } {
+        with_client(true, |mut client: Client| { client.screen = .Guide(App { desk: desk.clone() }) })
+        draw_session()
+        assert shown(sim, "mods")
+        guide_click(sim, "mods")
+        guide_click(sim, "mods.config.harbor") // A queued click may not open the first frame.
+        assert config_requests(sim).is_empty()
+        assert glyph(sim, "mods.name.harbor") == "Harbor Tools"
+        assert glyph(sim, "mods.version.harbor") == "2.5.1"
+        assert glyph(sim, "mods.status.echo") == "Library"
+        assert !shown(sim, "mods.config.echo") && !shown(sim, "mods.config.off")
+        assert glyph(sim, "mods.count") == "5 found"
+        marrow.sim_advance_frame(sim)
+        edit_mod_filter(sim, "fieldguide")
+        draw_session()
+        assert glyph(sim, "mods.count") == "1 found"
+        guide_click(sim, "mods.config.fieldguide")
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert config_requests(sim) == ["fieldguide"]
+        assert !shown(sim, "settings.apply") && shown(sim, "mods.search")
+        assert glyph(sim, "mods.count") == "1 found" && shown(sim, "mods.config.fieldguide")
+        press(sim, marrow.KEY_ESCAPE)
+        assert shown(sim, "search") && !shown(sim, "mods.search")
+        with_client(false, |mut client: Client| {
+            assert client.screen is .Guide(app) && app.desk.reader.query() == "signal" && app.desk.style.page_ids
+        })
+        on_shutdown()
+    }
+}
+
+test "mod settings recheck identity and suspend guide input while another owner is active" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    mod_fixture(sim)
+    install_card(sim)
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, OPEN_GUIDE)
+        press(sim, marrow.KEY_F9)
+        assert shown(sim, "mods.config.harbor")
+        mod_fixture(sim, "2.5.2")
+        guide_click(sim, "mods.config.harbor")
+        assert config_requests(sim).is_empty()
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert glyph(sim, "mods.version.harbor") == "2.5.2"
+        assert glyph(sim, "mods.message").contains("changed")
+        guide_click(sim, "mods.config.harbor")
+        assert config_requests(sim) == ["harbor"]
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.screen_meta.suspended_for_vanilla_child = true
+            st.screen_meta.last_config_open_status = marrow.CONFIG_OPEN_PENDING
+        })
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        on_input()
+        on_client_tick()
+        draw_session()
+        assert !marrow.sim_event_cancelled(sim) && !shown(sim, "mods.search") && !captured(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.screen_meta.suspended_for_vanilla_child = false
+            st.screen_meta.last_config_open_status = marrow.CONFIG_OPEN_FAILED_OR_TRAPPED
+        })
+        guide_click(sim, "mods.config.harbor")
+        assert glyph(sim, "mods.message").contains("Could not open")
+        assert config_requests(sim) == ["harbor"] && shown(sim, "mods.search")
+        press(sim, marrow.KEY_ESCAPE)
+        assert shown(sim, "search") && marrow.Ui.gui_screen_open()
+        on_shutdown()
+    }
+}
+
+test "compact mod pages guard changing filters, inactive rows and malformed host replies" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "lamp")
+    mod_fixture(sim)
+    install_card(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, OPEN_GUIDE)
+        assert shown(sim, "mods") && shown(sim, "settings")
+        press(sim, marrow.KEY_F9)
+        assert first_controls(sim, 1) == ["mods.search"]
+        assert glyph(sim, "mods.page") == "1/2"
+        guide_click(sim, "mods.next")
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert glyph(sim, "mods.status.off") == "Disabled" && glyph(sim, "mods.status.fault") == "Quarantined"
+        assert !shown(sim, "mods.config.off") && !shown(sim, "mods.config.fault") && !shown(sim, "mods.name.group")
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.input_values.insert("mods.search", "harbor") })
+        marrow.sim_click(sim, "mods.config.harbor")
+        draw_session()
+        assert glyph(sim, "mods.count") == "1 found" && config_requests(sim).is_empty()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.screen_meta.mod_catalog_bytes = [1u8, 2u8] })
+        press(sim, marrow.KEY_ENTER)
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert shown(sim, "mods.error") && !shown(sim, "mods.config.harbor") && config_requests(sim).is_empty()
+        mod_fixture(sim)
+        guide_click(sim, "mods.refresh")
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert shown(sim, "mods.config.harbor")
+        bind_profile(sim, "other")
+        press(sim, marrow.KEY_ENTER)
+        assert config_requests(sim).is_empty() && !shown(sim, "mods.search")
+        on_shutdown()
+    }
+}
+
+test "a delegated screen opens the displayed mod not its provider and never replays a pending click" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "bay")
+    install_card(sim)
+    let entry = manifest.catalog_record_minimal("ore", "Copper Works", "1.0")
+    entry.flags = entry.flags | manifest.CATALOG_FLAG_HAS_CONFIG
+    entry.config_provider_id = "controls"
+    let provider = manifest.catalog_record_minimal("controls", "Shared controls", "3.0")
+    let bytes = manifest.encode_mod_catalog_v1([move entry, move provider])
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.screen_meta.mod_catalog_bytes = bytes.clone()
+        st.screen_meta.config_open_results.insert("ore", marrow.CONFIG_OPEN_PENDING)
+    })
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, OPEN_GUIDE)
+        press(sim, marrow.KEY_F9)
+        guide_click(sim, "mods.config.ore")
+        guide_click(sim, "mods.config.ore")
+        assert glyph(sim, "mods.message").contains("Opening")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.screen_meta.last_config_open_status = marrow.CONFIG_OPEN_DENIED_OR_DEPTH_LIMIT
+        })
+        guide_click(sim, "mods.config.ore")
+        assert config_requests(sim) == ["ore"]
+        assert glyph(sim, "mods.message").contains("declined")
+        guide_click(sim, "mods.back")
+        marrow.sim_advance_frame(sim)
+        draw_session()
+        assert shown(sim, "search") && !shown(sim, "mods.search")
+        on_shutdown()
+    }
+}
+
+priv fn edit_mod_filter(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, text: str, submit: bool = false) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.input_values.insert("mods.search", text.clone())
+        if submit { let _ = st.submitted_inputs.insert("mods.search") }
+    })
+}
+
+test "a mod filter submission cannot activate the new row on a later tick" {
+    for tick_first in [false, true] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        mod_fixture(sim)
+        install_card(sim)
+        provide { marrow.SimHost(sim) } {
+            press_binding(sim, OPEN_GUIDE)
+            press(sim, marrow.KEY_F9)
+            marrow.sim_advance_frame(sim)
+            edit_mod_filter(sim, "harbor", true)
+            marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+            if tick_first { on_client_tick() }
+            draw_session()
+            if !tick_first { on_client_tick() }
+            marrow.sim_advance_frame(sim)
+            draw_session()
+            assert config_requests(sim).is_empty() && glyph(sim, "mods.count") == "1 found"
+            press(sim, marrow.KEY_ENTER)
+            assert config_requests(sim) == ["harbor"]
+            on_shutdown()
+        }
+    }
+}
+
+test "a blurred mod search cannot forward an Enter lost by its text field" {
+    for tick_first in [false, true] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        mod_fixture(sim)
+        install_card(sim)
+        provide { marrow.SimHost(sim) } {
+            press_binding(sim, OPEN_GUIDE)
+            press(sim, marrow.KEY_F9)
+            marrow.sim_advance_frame(sim)
+            edit_mod_filter(sim, "harbor")
+            draw_session()
+            guide_click(sim, "mods.search")
+            marrow.sim_advance_frame(sim)
+            marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+            marrow.Ui.set_focus(0)
+            if tick_first { on_client_tick() }
+            draw_session()
+            if !tick_first { on_client_tick() }
+            marrow.sim_advance_frame(sim)
+            draw_session()
+            assert config_requests(sim).is_empty()
+            press(sim, marrow.KEY_ENTER)
+            assert config_requests(sim) == ["harbor"]
+            on_shutdown()
+        }
+    }
+}
+
+test "a mod page change or refresh preserves the next typed filter" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    mod_fixture(sim)
+    install_card(sim)
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, OPEN_GUIDE)
+        press(sim, marrow.KEY_F9)
+        press(sim, marrow.KEY_DOWN)
+        marrow.sim_advance_frame(sim)
+        edit_mod_filter(sim, "harbor")
+        draw_session()
+        assert glyph(sim, "mods.count") == "1 found" && shown(sim, "mods.config.harbor")
+        press(sim, marrow.KEY_F5)
+        marrow.sim_advance_frame(sim)
+        edit_mod_filter(sim, "fieldguide")
+        draw_session()
+        assert shown(sim, "mods.config.fieldguide") && !shown(sim, "mods.config.harbor")
+        on_shutdown()
+    }
+}
+
+test "a real guide slot without an advertised editor cannot invent a Settings action" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let guide = manifest.catalog_record_minimal("fieldguide", "Guide", "1.0.0")
+    guide.slot = 3
+    let bytes = manifest.encode_mod_catalog_v1([move guide])
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.screen_meta.mod_catalog_bytes = bytes.clone()
+        st.screen_meta.self_slot = 3
+    })
+    provide { marrow.SimHost(sim) } {
+        let .Ok(list) = load_mods() else { assert false; return }
+        assert list.count() == 1 && list.provider("fieldguide").is_none()
+    }
+}

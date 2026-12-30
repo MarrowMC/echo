@@ -92,6 +92,10 @@ test "minimum HUD panel edits the third widget and resets only its override" {
         assert edit_hud(mut editor, board) is .Stay
         assert editor.selected == 2
         marrow.sim_advance_frame(sim)
+        assert edit_hud(mut editor, board) is .Stay
+        assert spoken(sim, "widget.2.selected") == "Editing: Materials"
+        assert !shown(sim, "widget.0.selected")
+        marrow.sim_advance_frame(sim)
         marrow.sim_click(sim, "anchor.8")
         assert edit_hud(mut editor, board) is .Stay
         let corner = hud_widget(editor, board, 2)

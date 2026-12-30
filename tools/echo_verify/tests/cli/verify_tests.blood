@@ -78,10 +78,11 @@ test "a failing SDK check sees translations but cannot publish a custom guide" {
             assert !std.sys.Fs.exists("$assets/woodshop/logs.json")? && !std.sys.Fs.exists("$assets/fieldguide/catalog.json")?
         }
         let commands = std.sync.Shared.with_mutex(log) { mut entries => entries.clone() }
-        assert commands.len() == 2 && commands[0].args[0] == "sdk" && commands[1].args[2] == "test"
+        assert commands.len() == 3 && commands[0].args[0] == "sdk"
+        assert commands[1].args == ["check", ".", "--strict-wiring"] && commands[2].args[2] == "test"
         std.sys.Fs.write_atomic("/repo/examples/starter/woodshop/logs.json", "{")?
         assert verify_guide(v, opts, "/invalid") is .Err(issue) && issue.contains("woodshop:logs.json")
-        assert std.sync.Shared.with_mutex(log) { mut entries => entries.len() } == 2
+        assert std.sync.Shared.with_mutex(log) { mut entries => entries.len() } == 3
     }
 }
 

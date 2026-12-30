@@ -130,6 +130,7 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
     }
     let x = r.x + 12.0f32
     let right = r.x + r.w - 12.0f32
+    let add = fields(mut e, r)
     let action = if key is .Recipes { Edit.Idle } else { key }
     let total = e.journal.book.entries().len()
     let slot = e.journal.book.index(e.draft.anchor)
@@ -156,7 +157,7 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
         let prefix = if status is .Changed { "Recipe changed" } else if status is .Unavailable { "Recipe missing" } else { "Recipe" }
         clipped("active_recipe", "$prefix: ${active.name}", x, r.y + 58.0f32, r.w - 24.0f32, if warning { GOLD } else { MINT })
     }
-    if fields(mut e, r) && action is .Idle { action = .Add }
+    if add && action is .Idle { action = .Add }
     if action is .Recipes { marrow.Ui.set_focus(0) }
     let row = checklist(mut e, r)
     if !(row is .Idle) { action = row }

@@ -41,10 +41,17 @@ priv fn client_members(dir: str, rel: str, mut members: Vec<str>) -> Result<(), 
     .Ok(())
 }
 
-// Only the installed SDK treats these external mods as workspace members.
+// Marrow reserves packages/ in the SDK for its internal tiers. Echo is an
+// external library there; the checkout remains a normal Blood workspace.
+priv const SDK_ECHO: str = "mods/echo"
 priv fn sdk_package(target: str, text: str) -> Result<str, str> {
     let .Some(name) = std.path.file_name_view_in(std.path.host_flavor(), target) else { return .Err("Invalid SDK member: $target") }
     let field = binding_field(text, "unloaded")?
+    if target == SDK_ECHO {
+        let .Ok(paths) = try std.json.decode<Vec<str>>(field.value) else { return .Err("Invalid Echo exclusions") }
+        if paths != ["$ECHO_PACKAGE/marrow.blood"] { return .Err("Unexpected Echo exclusions: $paths") }
+        return .Ok(replace_binding_field(text, field, "[\"$target/marrow.blood\"]"))
+    }
     let paths = client_exclusions(field, name)?
     let qualified: Vec<str> = []
     for path in paths { qualified.push("$target/$path") }
@@ -53,6 +60,8 @@ priv fn sdk_package(target: str, text: str) -> Result<str, str> {
 
 priv fn install_clients(root: str, rt: Runtime, sources: Vec<str>, targets: Vec<str>, sdk: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
     if kind(sdk)? != .Missing { return .Err("SDK destination already exists: $sdk") }
+    let library = std.path.join(root, ECHO_PACKAGE)
+    let echo_manifest = sdk_package(SDK_ECHO, read_text(std.path.join(library, "package.blood"))?)?
     let packages: Vec<str> = []
     for i in 0..sources.len() {
         let source = sources[i]
@@ -69,11 +78,13 @@ priv fn install_clients(root: str, rt: Runtime, sources: Vec<str>, targets: Vec<
         copy_sources(sources[i], dest)?
         write_text(std.path.join(dest, "package.blood"), packages[i])?
     }
-    copy_sources(std.path.join(root, ECHO_PACKAGE), std.path.join(sdk, ECHO_PACKAGE))?
+    let installed = std.path.join(sdk, SDK_ECHO)
+    copy_sources(library, installed)?
+    write_text(std.path.join(installed, "package.blood"), echo_manifest)?
 
     let members: Vec<str> = []
     client_members(sdk, "", mut members)?
-    if !members.contains(ECHO_PACKAGE) { return .Err("missing $ECHO_PACKAGE/package.blood") }
+    if !members.contains(SDK_ECHO) { return .Err("missing $SDK_ECHO/package.blood") }
     for target in targets {
         if !members.contains(target) { return .Err("missing $target/package.blood") }
     }
@@ -81,18 +92,25 @@ priv fn install_clients(root: str, rt: Runtime, sources: Vec<str>, targets: Vec<
     let quoted: Vec<str> = []
     for member in members { quoted.push(std.json.encode(member)) }
     let list = std.text.join(quoted, ", ")
-    write_text(std.path.join(sdk, "workspace.blood"), "Workspace { members: [$list] }\n")
+    write_text(std.path.join(sdk, "workspace.blood"), "Workspace { members: [$list] }\n")?
+    run([rt.cli.clone(), "check", ".", "--strict-wiring"], sdk)
 }
 
-priv fn test_clients(rt: Runtime, sdk: str, db: str, targets: Vec<str>) -> Result<(), str> needs { std.sys.Process, std.sys.Env } {
-    let tests: Vec<str> = ["blood", "--db", db.clone(), "test", "--release"]
-    let lint: Vec<str> = ["blood", "--db", db.clone(), "lint"]
+priv fn test_clients(rt: Runtime, sdk: str, claim: StoreClaim, targets: Vec<str>) -> Result<(), str> needs { std.sys.Process, std.sys.Env } {
+    let tests: Vec<str> = ["blood", "--db", claim.db.clone(), "test", "--release"]
+    let lint: Vec<str> = ["blood", "--db", claim.db.clone(), "lint"]
     for target in targets {
         tests.push(target.clone())
         lint.push(target.clone())
     }
     let env = compiler_env(rt.pins.release.blood)
     env.insert("BLOOD_NO_VERDICT_CACHE", "1")
+    // Each pack has a distinct SDK root. Blood 0.0.26 rejects a shared store
+    // while the previous root still exists. A checked load also accepts a
+    // different hook selection, unlike --stage-only with a populated store.
+    if claim.marker.is_some() {
+        run_env(["blood", "--db", claim.db.clone(), "load", "."], sdk, env)?
+    }
     run_env(tests, sdk, env)?
     run_env(lint, sdk, env)
 }
@@ -114,9 +132,9 @@ priv fn check_clients(root: str, policy: Policy, rt: Runtime, sources: Vec<str>,
         .Some(base) => .Some(std.path.join(base, "clients")),
         .None => .None,
     }
-    // Hold only the client database, across both commands, even on a hot rerun.
+    // Keep the claim until rebinding, tests and lint have all completed.
     let claim = claim_store(shared, std.path.join(temp, "db"))?
-    let checked = test_clients(rt, sdk, claim.db, targets)
+    let checked = test_clients(rt, sdk, claim, targets)
     release_store(claim)?
     checked?
     check_source(rt)

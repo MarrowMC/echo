@@ -165,8 +165,10 @@ priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { mar
     let top = r.y + 53.0f32
     let controls = r.y + r.h - 70.0f32
     let height = controls - top - 6.0f32
-    label("widgets", "Widgets", x, top - 13.0f32, GOLD)
-    label("hud_tab", "Tab", gx - 10.0f32 - width("Tab"), top - 13.0f32, MUTED)
+    let tab_x = x + list - width("Tab")
+    let selected = editor.selected
+    clipped("widget.${selected}.selected", "Editing: ${board.meters[selected].label}", x, top - 13.0f32, tab_x - x - 4.0f32, GOLD)
+    label("hud_tab", "Tab", tab_x, top - 13.0f32, MUTED)
     label("hud_anchor", "Anchor", gx, top - 13.0f32, GOLD)
     label("hud_arrows", "Arrows", right - width("Arrows"), top - 13.0f32, MUTED)
     let widget = hud_widget(editor, board, editor.selected)
@@ -188,6 +190,9 @@ priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { mar
     if button("hud_apply", "Apply", right - 70.0f32, bottom, 70.0f32, true) { action = .Apply }
     if button("hud_cancel", "Cancel", right - 140.0f32, bottom, 64.0f32, false) { action = .Cancel }
     if !interactive { return .Stay }
+    // The HUD owns Tab as Next. Clear only its competing native Tab stop,
+    // after registration, not a button focused directly by the user.
+    if pending is .Next { marrow.Ui.set_focus(0) }
     if action is .Idle { action = pending }
     hud_command(mut editor, board, action)
 }

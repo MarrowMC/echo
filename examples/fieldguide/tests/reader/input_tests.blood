@@ -584,3 +584,21 @@ test "the guide centers on odd sizes and keeps a tiny close control reachable" {
     marrow.sim_click(sim, "close")
     provide { marrow.SimHost(sim) } { assert small_window() }
 }
+
+test "text entry precedes clickable chrome in the library, settings and notebook" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app)
+        assert first_controls(sim, 1) == ["search"]
+        tap_app(sim, mut app, marrow.KEY_F8)
+        assert first_controls(sim, 1) == ["settings.search"]
+        click_app(sim, mut app, "settings.cancel")
+        assert app.desk.reader.enter(0)
+        tap_app(sim, mut app, marrow.KEY_F6)
+        let .Editing(editor) = app.view else { assert false; return }
+        assert first_controls(sim, 3) == [editor.inputs.note.clone(), editor.inputs.material.clone(), editor.inputs.quantity.clone()]
+    }
+}

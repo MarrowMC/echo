@@ -224,7 +224,7 @@ test "live uses a detached checkout, private builds, and an inherited environmen
         let .Some(native) = rt.native else { assert false; return }
         assert native.starts_with("/temp/source/dist/")
         assert calls[9].args == ["--db", "/temp/db", "build", "runtime", "--cdylib", "--opt=2", "-o", native.clone()]
-        assert calls[10].program == "bash" && calls[10].args == ["host/src/build-core.sh"]
+        assert calls[10].program == "bash" && calls[10].args == ["-c", "umask 077 && exec bash host/src/build-core.sh"]
         for i in [5u64, 9u64, 10u64] {
             let .Some(build) = calls[i].env else { assert false; return }
             assert build.contains("BLOOD_TOOLCHAIN=0.0.22") && build.contains("BLOOD_TOOLCHAIN_AUTO=0")

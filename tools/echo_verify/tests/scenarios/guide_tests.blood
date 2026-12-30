@@ -49,6 +49,8 @@ test "guide actions require a fresh tree and rapid taps also wait for ticks" {
     let .Some(steps) = doc.get_view("steps") else { assert false; return }
     assert paced_guide(steps)
     assert guide_contains(steps, "tree_has", "mod:fieldguide/prev_recipe")
+    assert guide_contains(steps, "tree_has", "mod:fieldguide/widget.1.selected")
+    assert guide_contains(steps, "id", "mod:fieldguide/hud_toggle.text")
     assert guide_contains(steps, "label", "Lámpara del puerto")
     assert guide_contains(steps, "id_prefix", "mod:fieldguide/option.page_ids")
     assert guide_contains(steps, "id", "mod:fieldguide/blueprint.name")
@@ -120,6 +122,10 @@ test "guide session counts track every content combination without a saved world
                 if inspect { "3 results" } else { "2 results" }
             }
             assert guide_contains(steps, "label", count)
+            assert guide_contains(steps, "id", "mod:fieldguide/mods.name.fieldguide")
+            assert guide_contains(steps, "id", "mod:fieldguide/mods.count")
+            assert guide_contains(steps, "id", "mod:marrow/marrow.cfg.fieldguide.cancel")
+            assert guide_contains(steps, "id_prefix", "mod:fieldguide/mods.config.echo")
             assert guide_contains(steps, "label", "Recipe: Wire run") == extended
             assert guide_contains(steps, "label", "Recipe: Lever switch") != extended
             assert guide_contains(steps, "type", "cmd") == inspect

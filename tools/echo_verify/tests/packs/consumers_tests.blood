@@ -59,19 +59,29 @@ priv fn exercise_clients(root: str, policy: Policy, rt: Runtime, sources: Vec<st
     let install: Vec<str> = ["sdk", "install", "--from", rt.sdk.clone(), "--dest", sdk.clone()]
     assert calls[0].program == rt.cli && calls[0].args == install
     if fault == "sdk" { assert calls.len() == 1; return move calls }
-    assert calls[1].program == "blood" && calls[1].cwd == sdk
-    assert calls[1].args[0] == "--db" && calls[1].args[2] == "test" && calls[1].args[3] == "--release"
-    let .Some(env) = calls[1].env else { assert false; return [] }
-    assert env.contains("BLOOD_NO_VERDICT_CACHE=1")
-    assert env.contains("BLOOD_TOOLCHAIN=${rt.pins.release.blood}")
-    if fault == "test" { assert calls.len() == 2; return move calls }
-    assert calls[2].program == "blood" && calls[2].cwd == sdk
-    assert calls[2].env == calls[1].env
-    assert calls[2].args[0] == "--db" && calls[2].args[1] == calls[1].args[1] && calls[2].args[2] == "lint"
-    if fault == "lint" { assert calls.len() == 3; return move calls }
-    assert calls.len() == 5
-    assert calls[3].program == "git" && calls[3].cwd == rt.sdk && calls[3].args[0] == "rev-parse"
-    assert calls[4].program == "git" && calls[4].cwd == rt.sdk && calls[4].args[0] == "status"
+    assert calls[1].program == rt.cli && calls[1].args == ["check", ".", "--strict-wiring"] && calls[1].cwd == sdk
+    if fault == "check" { assert calls.len() == 2; return move calls }
+    let first = calls[2]
+    assert first.program == "blood" && first.cwd == sdk
+    let .Some(env) = first.env else { assert false; return [] }
+    assert env.contains("BLOOD_NO_VERDICT_CACHE=1") && env.contains("BLOOD_TOOLCHAIN=${rt.pins.release.blood}")
+    let shared = rt.store.is_some() && first.args[1] != std.path.join(temp, "db")
+    let at = if shared { 3u64 } else { 2u64 }
+    if shared {
+        assert first.args == ["--db", first.args[1].clone(), "load", "."]
+        if fault == "load" { assert calls.len() == 3; return move calls }
+    }
+    let tests = calls[at]
+    assert tests.program == "blood" && tests.cwd == sdk && tests.env == first.env
+    assert tests.args[0] == "--db" && tests.args[1] == first.args[1] && tests.args[2] == "test" && tests.args[3] == "--release"
+    if fault == "test" { assert calls.len() == at + 1; return move calls }
+    let lint = calls[at + 1]
+    assert lint.program == "blood" && lint.cwd == sdk && lint.env == first.env
+    assert lint.args[0] == "--db" && lint.args[1] == first.args[1] && lint.args[2] == "lint"
+    if fault == "lint" { assert calls.len() == at + 2; return move calls }
+    assert calls.len() == at + 4
+    assert calls[at + 2].program == "git" && calls[at + 2].cwd == rt.sdk && calls[at + 2].args[0] == "rev-parse"
+    assert calls[at + 3].program == "git" && calls[at + 3].cwd == rt.sdk && calls[at + 3].args[0] == "status"
     move calls
 }
 
@@ -103,7 +113,7 @@ priv fn prepared_hook(client: str, temp: str, target: str, active: str) needs { 
     assert read_text("$client/package.blood") == before
 }
 
-test "SDK prepares waypoint like any other external member without rewriting Echo" {
+test "SDK installs external mods outside Marrow internals without rewriting checkout manifests" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("echo-waypoint")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -115,9 +125,11 @@ test "SDK prepares waypoint like any other external member without rewriting Ech
         provide { ClientTools(log, rt.pins.release.revision, "") } {
             assert install_clients(root, rt, ["$root/tests/waypoint"], ["tests/waypoint"], sdk) is .Ok(())
         }
+        assert manifest_paths(std.sys.Fs.read_text("$root/packages/echo/package.blood")?, "unloaded", ["packages/echo/marrow.blood"])
+        assert kind("$sdk/packages/echo") is .Ok(.Missing)
         assert manifest_paths(std.sys.Fs.read_text("$sdk/tests/waypoint/package.blood")?, "unloaded", ["tests/waypoint/marrow.blood"])
         assert manifest_paths(std.sys.Fs.read_text("$root/tests/waypoint/package.blood")?, "unloaded", ["marrow.blood"])
-        assert read_text("$sdk/packages/echo/package.blood") == read_text("packages/echo/package.blood")
+        assert manifest_paths(std.sys.Fs.read_text("$sdk/mods/echo/package.blood")?, "unloaded", ["mods/echo/marrow.blood"])
     }
 }
 
@@ -132,10 +144,10 @@ test "default clients share one fresh distributed SDK, release test and lint" {
         let db = std.path.join("$root/work", "db")
         let tests: Vec<str> = ["--db", db.clone(), "test", "--release", "examples/fieldguide", "examples/inspector", "examples/station"]
         let lint: Vec<str> = ["--db", db.clone(), "lint", "examples/fieldguide", "examples/inspector", "examples/station"]
-        assert calls[1].args == tests && calls[2].args == lint
+        assert calls[2].args == tests && calls[3].args == lint
         let sdk = calls[1].cwd
-        assert read_text("$sdk/workspace.blood") == .Ok("Workspace { members: [\"examples/fieldguide\", \"examples/inspector\", \"examples/station\", \"packages/core/prim\", \"packages/echo\", \"packages/sdk\"] }\n")
-        assert read_text("$sdk/packages/echo/package.blood") == read_text("packages/echo/package.blood")
+        assert read_text("$sdk/workspace.blood") == .Ok("Workspace { members: [\"examples/fieldguide\", \"examples/inspector\", \"examples/station\", \"mods/echo\", \"packages/core/prim\", \"packages/sdk\"] }\n")
+        assert manifest_paths(std.sys.Fs.read_text("$sdk/mods/echo/package.blood")?, "unloaded", ["mods/echo/marrow.blood"])
         assert manifest_paths(std.sys.Fs.read_text("$sdk/examples/station/package.blood")?, "unloaded", ["examples/station/marrow.blood"])
         assert manifest_paths(std.sys.Fs.read_text("$sdk/examples/inspector/package.blood")?, "unloaded", ["examples/inspector/marrow.blood", "examples/inspector/src/hooks/settings_entry.blood"])
         assert kind("$root/.blood") is .Ok(.Missing)
@@ -170,15 +182,15 @@ test "a staged binding wins over checkout sources but keeps its workspace path" 
             let bound = "// bound $name; unloaded: [\"marrow.blood\"]\n$original"
             assert write_text("$staged/package.blood", bound) is .Ok
             let calls = exercise_clients(root, policy, rt, [staged.clone()], "$root/check-$name")
-            assert calls[1].args.len() == 5 && calls[1].args[4] == target
-            assert calls[2].args.len() == 4 && calls[2].args[3] == target
+            assert calls[2].args.len() == 5 && calls[2].args[4] == target
+            assert calls[3].args.len() == 4 && calls[3].args[3] == target
             let sdk = calls[1].cwd
             let installed = std.sys.Fs.read_text("$sdk/$target/package.blood")?
             assert installed.starts_with("// bound $name; unloaded: [\"marrow.blood\"]\n")
             assert installed.contains("\"$target/marrow.blood\"")
             assert read_text("$root/$target/package.blood") == .Ok(original)
             assert read_text("$staged/package.blood") == .Ok(bound)
-            assert read_text("$sdk/packages/echo/package.blood") == read_text("packages/echo/package.blood")
+            assert manifest_paths(std.sys.Fs.read_text("$sdk/mods/echo/package.blood")?, "unloaded", ["mods/echo/marrow.blood"])
         }
     }
 }
@@ -192,24 +204,24 @@ test "hot checks see edits, avoid a busy client store, release it on failure and
         let hot = Runtime { store: .Some("$root/cache"), ..rt }
         let .Ok(one) = default_clients(root, policy, .Some("station")) else { assert false; return }
         let first = exercise_clients(root, policy, hot, one, "$root/first")
-        let db = first[1].args[1]
+        let db = first[2].args[1]
         let shared = std.path.join("$root/cache", "clients")
         assert db.starts_with(shared)
         let .Ok(held) = claim_store(.Some(shared), "$root/private") else { assert false; return }
         assert held.db == db
         let overlap = exercise_clients(root, policy, hot, one, "$root/concurrent")
-        assert overlap[1].args[1] == std.path.join("$root/concurrent", "db")
+        assert overlap[2].args[1] == std.path.join("$root/concurrent", "db")
         assert release_store(held) is .Ok
-        for fault in ["sdk", "test", "lint", "dirty"] {
+        for fault in ["sdk", "check", "load", "test", "lint", "dirty"] {
             let failed = exercise_clients(root, policy, hot, one, "$root/failure-$fault", fault)
-            if fault != "sdk" { assert failed[1].args[1] == db }
+            if fault != "sdk" && fault != "check" { assert failed[2].args[1] == db }
         }
         let original = std.sys.Fs.read_text("$root/examples/station/package.blood")?
         assert write_text("$root/examples/station/package.blood", "// edited\n$original") is .Ok
         let again = exercise_clients(root, policy, hot, one, "$root/again")
-        assert again[1].args[1] == db && again[1].cwd != first[1].cwd
-        let prior = std.sys.Fs.read_text("${first[1].cwd}/examples/station/package.blood")?
+        assert again[2].args[1] == db && again[2].cwd != first[2].cwd
+        let prior = std.sys.Fs.read_text("${first[2].cwd}/examples/station/package.blood")?
         assert !prior.contains("// edited")
-        assert read_text("${again[1].cwd}/examples/station/package.blood") == .Ok("// edited\n$prior")
+        assert read_text("${again[2].cwd}/examples/station/package.blood") == .Ok("// edited\n$prior")
     }
 }

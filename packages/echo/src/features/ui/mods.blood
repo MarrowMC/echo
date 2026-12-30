@@ -1,0 +1,82 @@
+namespace echo
+
+@derive(Copy, Eq)
+pub enum ModStatus { Enabled, Disabled, Quarantined }
+
+/// The host supplies facts, not a writer. An empty version means unknown.
+/// A mod providing its own settings names itself as the provider.
+pub struct ModEntry {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub status: ModStatus
+    pub library: bool = false
+    pub settings_provider: Option<str> = .None
+}
+
+priv struct ModRow { entry: ModEntry, searchable: str }
+
+/// One ordered snapshot. Filtering never changes the identities used for actions.
+pub struct ModDirectory {
+    priv entries: Map<str, ModRow>
+    priv hits: Vec<u64>
+    priv query: str = ""
+}
+
+priv fn valid_mod_key(id: str) -> bool {
+    !id.is_empty() && id.trim_view() == id && single_line(id)
+}
+
+pub fn ModDirectory.new(move mods: Vec<ModEntry>) -> Result<ModDirectory, str> {
+    let entries = Map.with_capacity<str, ModRow>(mods.len())
+    let hits = Vec.with_capacity<u64>(mods.len())
+    for item in move mods {
+        if !valid_mod_key(item.id) || !single_line(item.name) || !single_line(item.version) {
+            return .Err("Invalid mod identity or display text")
+        }
+        if item.settings_provider is .Some(owner) && !valid_mod_key(owner) { return .Err("Invalid settings provider") }
+        if entries.contains(item.id) { return .Err("Duplicate mod ID: ${item.id}") }
+        if item.name.trim_view().is_empty() { item.name = item.id.clone() }
+        let searchable = std.text.lower("${item.name} ${item.id} ${item.version}")
+        let key = item.id.clone()
+        hits.push(entries.len())
+        entries.insert(move key, ModRow { entry: move item, searchable: move searchable })
+    }
+    .Ok(ModDirectory { entries: move entries, hits: move hits })
+}
+
+pub fn ModDirectory.query(d: ModDirectory) -> view str { d.query }
+pub fn ModDirectory.count(d: ModDirectory) -> u64 { d.hits.len() }
+
+pub fn ModDirectory.search(mut d: ModDirectory, query: str) {
+    if d.query == query { return }
+    let rows = d.entries.values_view()
+    filter_hits(mut d.hits, rows.len(), d.query, query, { i, words => matches_words(rows[i].searchable, words) })
+    d.query = query.clone()
+}
+
+pub fn ModDirectory.result(d: ModDirectory, index: u64) -> Option<view ModEntry> from { d } {
+    if index >= d.count() { return .None }
+    let rows = d.entries.values_view()
+    .Some(rows[d.hits[index]].entry)
+}
+
+/// A disabled target cannot borrow access from an active provider, or vice versa.
+pub fn ModDirectory.provider(d: ModDirectory, id: str) -> Option<view ModEntry> from { d } {
+    let row = d.entries.get_view(id)?
+    if row.entry.status != .Enabled { return .None }
+    let .Some(owner) = row.entry.settings_provider else { return .None }
+    let provider = d.entries.get_view(owner)?
+    if provider.entry.status != .Enabled { return .None }
+    .Some(provider.entry)
+}
+
+/// Recheck the displayed route against a fresh host snapshot before dispatch.
+/// Even a match is only a request: the host authorizes the actual open.
+pub fn ModDirectory.same_settings(d: ModDirectory, id: str, current: ModDirectory) -> bool {
+    let .Some(old) = d.provider(id) else { return false }
+    let .Some(now) = current.provider(id) else { return false }
+    let .Some(before) = d.entries.get_view(id) else { return false }
+    let .Some(after) = current.entries.get_view(id) else { return false }
+    old.id == now.id && old.version == now.version && before.entry.version == after.entry.version
+}

@@ -4,7 +4,7 @@ Run the examples from the repository root. [Game setup](../README.md#run-the-min
 
 ## Upgrading to the 0.4.0 preview
 
-New builds use [Marrow 0.3.25](../versions.json) on the same Minecraft version. Build a separate instance. Existing packs and worlds keep their original sources, compiler, mod versions and locks. The [package manifest](../packages/echo/package.blood) excludes the Marrow declaration via `unloaded`, not a custom source root. Keep the workspace path `packages/echo` or adjust that one workspace-relative exclusion when embedding elsewhere.
+New builds use [Marrow 0.3.26](../versions.json) on the same Minecraft version. Build a separate instance. Existing packs and worlds keep their original sources, compiler, mod versions and locks. The [package manifest](../packages/echo/package.blood) excludes the Marrow declaration via `unloaded`, not a custom source root. Keep the workspace path `packages/echo` or adjust that one workspace-relative exclusion when embedding elsewhere.
 
 The library requires no new capabilities. The example guide now registers its two in-world actions in Minecraft. Optional [page references](#link-pages) default to an empty list, so older articles and lessons remain valid. No notebook migration or client configuration rewrite is required.
 
@@ -368,9 +368,21 @@ assert widget.place(400.0f32, 240.0f32, size) is .Some(r) && r.x == 300.0f32
 - **Host:** pass `.None` only for a confirmed missing document. Keep the active profile while editing a clone. Adopt the draft only after the save callback accepts the complete replacement. The owner label detects a mismatch; it does not authenticate the user. Keep world and profile selection outside the library.
 - **Placement:** widgets default to hidden, top left and 100%. Scale applies to the preferred size and readability floor, not insets. Supply earlier rectangles as the final argument to `Widget.place` to avoid overlap. A widget shifts vertically within its column, or returns `.None` if hidden, outside 75–200%, or unable to fit. The host scales the contents and chooses priority. See the [dashboard](../examples/fieldguide/src/hud/dashboard.blood) and [edge cases](../tests/reader/interface/hud_tests.blood).
 
+## List mods and open settings
+
+[`echo.ModDirectory`](../packages/echo/src/features/ui/mods.blood) takes an ordered snapshot, not a loader dependency. Supply one `ModEntry` per real package with its stable ID, display name, version and status. Use an empty version when the host does not know it. An empty name falls back to the ID. Duplicate IDs and multiline display text are rejected before publication.
+
+1. Set `settings_provider` to the ID of the mod offering the editor, including the target itself for its own editor. Leave it absent for read-only entries. Both the target and provider must be present and enabled. A library does not need a live hook slot to appear in the list.
+2. Call `search`, then read `count()` and `result(i)`. The filter matches all words across names, IDs and versions. Keep the selected ID, not the filtered row number.
+3. Offer a settings button only when `provider(id)` returns a row. Before dispatch, ask for a fresh snapshot and call `shown.same_settings(id, fresh)`. This checks both IDs, versions and availability, not runtime authorization. A matching name is never authority.
+
+The [guide adapter](../examples/fieldguide/src/mods/catalog.blood) decodes [Marrow’s catalog](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/packages/core/manifest/catalog.blood#L698-L706) on demand. For every entry, including the guide itself, [the browser](../examples/fieldguide/src/mods/browser.blood) passes only the target ID to `marrow.Ui.open_mod_config`. The host chooses the provider, enforces permissions and returns control when the child closes. A menu row is not permission to read or write that mod’s files. See the [standalone tests](../tests/reader/interface/mods_tests.blood) and [SDK screen tests](../examples/fieldguide/tests/client/mods_tests.blood).
+
 ## Edit settings
 
-Use [`echo.Settings`](../packages/echo/src/features/ui/settings.blood) to edit options your mod already owns. No game services are required. Each field has a unique, nonblank key of up to 1,024 UTF-8 bytes, a label, the current value and a default. The mod chooses the value format and decides which fields are editable.
+For mod-wide options, declare `has_config_screen: true` in `marrow.blood` and export a pure `pub fn config_schema() -> content.CfgSchema`. Use `content.CfgSchema.for_mod` with the owning mod ID so enum labels are scoped correctly. [Marrow](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/site/content/docs/first-keybind-config.md#L255-L280) provides the editor, persistence, server-side access rules and reload dispatch. The guide reads normalized defaults with `marrow.cfg_read`; no `.Save` grant is needed to read them. A server-only schema can be offered in singleplayer, not on a remote server.
+
+For a temporary view or a per-world override, use [`echo.Settings`](../packages/echo/src/features/ui/settings.blood) to edit options your mod already owns. No game services are required. Each field has a unique, nonblank key of up to 1,024 UTF-8 bytes, a label, the current value and a default. The mod chooses the value format and decides which fields are editable.
 
 ```blood
 let field = echo.Setting {
@@ -392,7 +404,7 @@ assert result is .Ok(.RestartNeeded) && size == "16"
 - `.Live` is the default. `.ReadOnly` refuses both edits and resets. `needs_restart()` describes pending changes. After acceptance, `.RestartNeeded` tells the caller to show a notice, not to restart the game. Echo does not decide when an option takes effect.
 - `apply` calls the writer once with changed keys in declaration order, including their previous and proposed values. No changes means no call. The writer must validate every value, recheck ownership and accept or reject the entire batch. An error preserves the draft; Echo cannot roll back external writes.
 
-The [field guide](../examples/fieldguide/src/shared/preferences.blood) uses Marrow’s `content.CfgSchema` and `CfgStore` for booleans and choices. It accepts only `.Client` changes, then replaces one local preference document when world saves are enabled. It does not edit other mods’ files or enumerate installed mods. The [standalone consumer](../tests/reader/interface/settings_tests.blood) also exercises read-only fields, rejected writes and restart reporting.
+The [field guide](../examples/fieldguide/src/shared/preferences.blood) uses Marrow’s `content.CfgSchema` and `CfgStore` for booleans and choices. Its F8 editor projects that same schema into a draft. It accepts only `.Client` changes, then replaces one local preference document when world saves are enabled. It never writes the global defaults. It does not edit other mods’ files. The [standalone consumer](../tests/reader/interface/settings_tests.blood) also exercises read-only fields, rejected writes and restart reporting.
 
 ### Settings in a second mod
 
