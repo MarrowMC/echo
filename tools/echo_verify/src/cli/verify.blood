@@ -98,8 +98,12 @@ priv fn verify(v: Verifier, opts: Options) -> Result<(), str> needs { std.sys.Fs
     }
     if opts.command == "exports" { return verify_exports(v) }
     if opts.pack is .Some(pack) {
-        recheck(v.rt, pack, opts.world)?
-        return report("Verified $pack: Minecraft ${v.rt.pins.release.mc}, Marrow ${v.rt.pins.release.marrow} (${v.rt.pins.channel})")
+        // Report the inspected snapshot, never today's defaults or a second read of the lock.
+        let snapshot = recheck(v.rt, pack, opts.world)?
+        let summary = "Verified $pack: Minecraft ${snapshot.mc}, Marrow ${snapshot.marrow} (${snapshot.channel})"
+        summary.push("\nPack contents (${snapshot.mods.len()}):")
+        for item in snapshot.mods { summary.push("\n  ${item.id}@${item.version}") }
+        return report(summary)
     }
     let work = opts.out.clone() ?? std.path.join(v.temp, "packs")
     fresh_dir(work)?

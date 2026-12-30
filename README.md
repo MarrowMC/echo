@@ -163,7 +163,7 @@ blood run echo_verify.main -- versions dist/guide-planner/guide.clot --world /pa
 blood run echo_verify.main -- guide --channel nightly --pack-only --out dist/nightly
 ```
 
-For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
+For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. After all checks pass, `versions` lists what the pack contains, such as `echo@0.4.0` and `fieldguide@0.4.0`. This is a list of packaged versions, not a claim that each mod is running. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
 
 **Faster local rechecks:** add `--incremental` to a pack recheck, `--pack-only` or `--prepare` in a trusted checkout. Blood reuses compiler data, not the CLI executable. The verifier still checks the SDK revision and inspects each pack. Live runs require fresh builds.
 

@@ -174,7 +174,8 @@ test "instance lock binds inspected metadata and local source digests, not fixtu
     let .Ok(actual) = pin_object(generated) else { assert false; return }
     let .Ok(expected) = pin_object(PIN_SAVED) else { assert false; return }
     assert same_pin(expected, actual)
-    assert verify_instance(pin, PIN_INSPECT, PIN_SOURCE, PIN_SAVED) is .Ok(())
+    let .Ok(snapshot) = verify_instance(pin, PIN_INSPECT, PIN_SOURCE, PIN_SAVED) else { assert false; return }
+    assert snapshot.mods.len() == 1 && snapshot.mods[0].id == "echo" && snapshot.mods[0].version == "0.4.0"
     let fixture = PIN_INSPECT.replace("echo", "wayfinder").replace("0.4.0", "0.1.0")
     let sources = PIN_SOURCE.replace("echo", "wayfinder").replace("0.4.0", "0.1.0")
     assert instance_lock(pin, fixture, sources, p.test_mods) is .Ok(_)
@@ -270,7 +271,7 @@ test "saved choice requires its schema, channel, track and every nonempty typed 
 
 test "a recheck ignores object order but rejects changed, extra and differently typed fields" {
     let .Ok(pin) = saved_pins(PIN_SAVED, "latest", "stable") else { assert false; return }
-    assert verify_instance(pin, PIN_INSPECT, PIN_SOURCE, PIN_SAVED) is .Ok(())
+    assert verify_instance(pin, PIN_INSPECT, PIN_SOURCE, PIN_SAVED).is_ok()
     for (from, to) in [("26.4.1", "27.1"), ("stable", "nightly"), (PIN_REV, PIN_HEAD), ("11111111111111111", "00000000000000000"),
         ("\"schema\":1", "\"schema\":true"), ("\"host_abi\":1", "\"host_abi\":1.0"),
         ("\"schema\":1", "\"schema\":1,\"unexpected\":null"), ("\"layers\":[]", "\"layers\":[1]"),
@@ -305,7 +306,9 @@ test "retired libraries only verify in their saved snapshot with each digest tie
     """)
     let info = PIN_INSPECT.replace("\"mod_count\":1", "\"mod_count\":2").replace("0.4.0", "0.2.0").replace("[", "[{\"id\":\"echo_guide\",\"version\":\"0.2.0\"},")
     let original = "$echo\n$guide"
-    assert verify_instance(pin, info, original, saved) is .Ok(())
+    let .Ok(snapshot) = verify_instance(pin, info, original, saved) else { assert false; return }
+    assert snapshot.mods.len() == 2 && snapshot.mods[0].id == "echo" && snapshot.mods[0].version == "0.2.0"
+    assert snapshot.mods[1].id == "echo_guide" && snapshot.mods[1].version == "0.2.0"
     assert instance_lock(pin, info, original, p.mods) is .Err("Unexpected mod pin: echo@0.2.0")
     let swapped = original.replace("2222", "4444").replace("3333", "2222").replace("4444", "3333")
     assert verify_instance(pin, info, swapped, saved) is .Err(why) && why.contains("Instance pin mismatch")

@@ -116,6 +116,7 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 - [ ] Compose reusable controls, navigation, dialogs and accessible focus order. Always leave a working route back to vanilla when a theme or plug-in fails.
 - [ ] Let packs replace the title and pause menus and let a mod build a custom screen using the same controls as Echo.
+- [x] **Local:** [List the mods and libraries in a verified pack](README.md#versions-and-upgrades) with their exact versions. This offline report does not identify active mods or grant settings access.
 - [ ] **Next:** Populate a mod list with installed versions, status and supported actions. Open each participating mod’s settings without granting cross-mod write access.
 - [ ] **Marrow:** customize the hotbar presentation while Minecraft retains inventory, selection and gameplay behavior.
 - [ ] **Marrow:** support world selection and creation, server lists, connecting, joining, disconnects and errors. Test cancellation without losing the previous screen.

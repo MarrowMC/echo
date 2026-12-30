@@ -84,3 +84,38 @@ test "a failing SDK check sees translations but cannot publish a custom guide" {
         assert std.sync.Shared.with_mutex(log) { mut entries => entries.len() } == 2
     }
 }
+
+test "versions lists only verified pack components after the optional world check" {
+    // The inspector reports tides first. The saved lock and report use ID order.
+    let info = PIN_INSPECT.replace("\"mod_count\":1", "\"mod_count\":2")
+        .replace("\"mods\":[", "\"mods\":[{\"id\":\"tides\",\"version\":\"0.7.2\"},")
+    let tools = std.sync.Shared.new_mutex<PackTools>(PackTools { inspection: move info })
+    defer std.sync.Shared.release_mutex(move tools)
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
+        let v = pack_fixture()?
+        let opts = Options { command: "versions", pack: .Some("/work/guide.clot"), world: .Some("/world") }
+        let start = PIN_SOURCE.find("        LockedMod {")?
+        let end = PIN_SOURCE.find("\n    ]")?
+        let first = PIN_SOURCE[start..end]
+        let second = first.replace("slot: 0", "slot: 1").replace("echo", "tides").replace("0.4.0", "0.7.2").replace("2222", "3333")
+        let sources = PIN_SOURCE.replace("mod_count: 1", "mod_count: 2").replace(first, "$first\n$second")
+        let saved = PIN_SAVED.replace("}]}", """
+        },{"id":"tides","version":"0.7.2","layers":[],"blake3":"3333333333333333333333333333333333333333333333333333333333333333"}]}
+        """)
+        std.sys.Fs.write_atomic("/work/marrow.lock", sources)?
+        std.sys.Fs.write_atomic("/work/marrow.lock.json", saved)?
+        let world = "/world/.marrow/pack.lock.json"
+        std.sys.Fs.make_dir_all("/world/.marrow")?
+        std.sys.Fs.write_atomic(world, PIN_WORLD.replace("26.4.1", "26.4.2"))?
+        assert verify(v, opts) is .Err(issue) && issue.contains("World pin mismatch")
+        assert std.sys.Stdio.CaptureControl.stdout_bytes().is_empty()
+        std.sys.Fs.write_atomic(world, PIN_WORLD)?
+        assert verify(v, opts).is_ok()
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "Verified /work/guide.clot: Minecraft 26.4.1, Marrow 0.3.7 (stable)\nPack contents (2):\n  echo@0.4.0\n  tides@0.7.2\n"
+        assert std.sys.Fs.read_text("/work/marrow.lock.json")? == saved
+        assert std.sys.Fs.read_text(world)? == PIN_WORLD
+        assert std.sys.Fs.read_text("/work/marrow.lock")? == sources
+        let calls = pack_commands(tools)
+        assert calls.filter { call => call.args[0] == "inspect" }.len() == 2
+    }
+}
