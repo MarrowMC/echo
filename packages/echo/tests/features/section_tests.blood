@@ -101,6 +101,31 @@ test "a missing value or a loose brace names its place and changes nothing" {
         page.editions[0].texts.insert("load", bad.clone())
         assert page.fill({ _ => .Some("8") }) is .Err(.Invalid { .. })
     }
+    page.editions[0].texts.insert("load", "Add {} wafers.")
+    let asked = 0u64
+    assert page.fill({ _ => asked += 1; .Some("8") }) is .Err(.Invalid { reason: unnamed, .. })
+        && unnamed == "en_us load: name a value between the braces" && asked == 0
+}
+
+test "values cannot grow a page past its byte limit" {
+    let page = rich()
+    page.editions.truncate(1)
+    let edition = page.editions[0].clone()
+    let words = edition.title.len() + edition.summary.len()
+    for section in page.sections { words += (edition.texts.get_view(section.id) ?? "").len() }
+    // What is left once every other word of the page is counted, filled to the last byte.
+    let room = ASSET_LIMIT - (words - "{wafers}".len())
+    let value = "x".repeat(room)
+    assert page.fill({ _ => .Some(value.clone()) }).is_ok()
+    let full = rich()
+    full.editions.truncate(1)
+    let over = "x".repeat(room + 1)
+    assert full.fill({ _ => .Some(over.clone()) }) is .Err(.Invalid { reason, .. }) && reason == "en_us grid: the filled page exceeds $ASSET_LIMIT bytes"
+    assert full.editions[0].texts.get_view("load") is .Some(text) && text == "Add {wafers} wafers."
+    // Many short names share the same limit.
+    full.editions[0].texts.insert("load", "{a}".repeat(1000))
+    let hundred = "x".repeat(100)
+    assert full.fill({ _ => .Some(hundred.clone()) }) is .Err(.Invalid { reason: many, .. }) && many == "en_us load: the filled page exceeds $ASSET_LIMIT bytes"
 }
 
 test "an author hears which section is wrong" {

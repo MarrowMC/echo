@@ -230,7 +230,7 @@ let .Ok(reader) = echo.Reader.new(move snapshot, move lessons, "en_us") else { a
 assert reader.open_section(gate, "beam")
 ```
 
-Here `index` is a [lesson index](field-guide.md#build-the-indexes), `read` supplies the listed assets, and `snapshot` publishes `yard:gate`. `fill` replaces `{name}` in the title, summary, section texts and captions of every edition, so search finds the values too. Write `{{` and `}}` for literal braces. A name without a value or a loose brace returns an error with its locale and place, and leaves that lesson as it was. `Reader.load` and `Reader.from_pack` do not fill anything and show braces as written.
+Here `index` is a [lesson index](field-guide.md#build-the-indexes), `read` supplies the listed assets, and `snapshot` publishes `yard:gate`. `fill` replaces `{name}` in the title, summary, section texts and captions of every edition, so search finds the values too. Write `{{` and `}}` for literal braces. A name without a value, an empty `{}` or a loose brace returns an error with its locale and place, and leaves that lesson as it was. So does filled text that passes 64 KiB in one language. `Reader.load` and `Reader.from_pack` do not fill anything and show braces as written.
 
 ## Publish a blueprint
 
