@@ -96,6 +96,25 @@ test "blueprint controls respect library click gating, pause playback and disapp
     }
 }
 
+test "a block shortcut on a small page leaves room for the text and cannot arm a hidden model" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = blueprint_fixture()?
+    provide { marrow.SimHost(sim) } {
+        let _ = preview(mut desk, 0, 10.0f32, 10.0f32, 139.0f32, 173.0f32)
+        assert shown(sim, "blueprint.rotate") && desk.shown_build.is_some()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.rotate")
+        assert preview(mut desk, 0, 10.0f32, 37.0f32, 139.0f32, 146.0f32) is .Idle
+        assert shown(sim, "summary.0") && shown(sim, "open")
+        assert !shown(sim, "blueprint.rotate") && desk.shown_build.is_none()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "blueprint.rotate")
+        assert preview(mut desk, 0, 10.0f32, 10.0f32, 139.0f32, 173.0f32) is .Idle
+        assert shown(sim, "blueprint.rotate")
+    }
+}
+
 test "blueprint depth order follows the camera, including coincident screen centers" {
     let spec = echo.BlueprintSpec { name: "Corner", palette: [
         echo.BlockPart { state: "demo:bronze" }, echo.BlockPart { state: "demo:brass" }

@@ -1,0 +1,50 @@
+namespace reader
+
+priv fn installed(id: str, version: str, provider: str = "", state: echo.ModStatus = .Enabled) -> echo.ModEntry {
+    let item = echo.ModEntry { id: id.clone(), name: "Harbor Tools", version: version.clone(), status: state }
+    if !provider.is_empty() { item.settings_provider = .Some(provider.clone()) }
+    move item
+}
+
+test "mod searches keep distinct owners with the same label and never turn a label into a settings target" {
+    let .Ok(list) = echo.ModDirectory.new([
+        installed("fog", "2.1.0"), installed("pier", "2.1.0", "pier"), installed("pier_ui", "1.0-beta", "pier_ui")
+    ]) else { assert false; return }
+    for (query, count) in [("HaRbor", 3u64), ("Harbor p", 2u64), ("Harbor pier 2.1", 1u64), ("no match", 0u64), ("", 3u64)] {
+        list.search(query)
+        assert list.count() == count && list.result(count).is_none()
+        if count == 1 { assert list.result(0) is .Some(row) && row.id == "pier" }
+    }
+    assert list.result(0) is .Some(row) && row.id == "fog"
+    assert list.provider("Harbor Tools").is_none() && list.provider("fog").is_none()
+    assert list.provider("pier") is .Some(owner) && owner.id == "pier"
+}
+
+test "mod settings bind both versions and both active owners even after a reload reorders the list" {
+    let .Ok(before) = echo.ModDirectory.new([installed("mill", "1", "panel"), installed("panel", "2")]) else { assert false; return }
+    let .Ok(after) = echo.ModDirectory.new([installed("panel", "2"), installed("mill", "1", "panel")]) else { assert false; return }
+    assert before.same_settings("mill", after)
+    assert !before.same_settings("panel", after)
+    let cases: Vec<Vec<echo.ModEntry>> = [
+        [installed("mill", "1", "panel")], [installed("panel", "2")],
+        [installed("mill", "3", "panel"), installed("panel", "2")],
+        [installed("mill", "1", "panel"), installed("panel", "3")],
+        [installed("mill", "1", "other"), installed("other", "2")],
+        [installed("mill", "1"), installed("panel", "2")],
+        [installed("mill", "1", "panel", .Disabled), installed("panel", "2")],
+        [installed("mill", "1", "panel"), installed("panel", "2", "", .Quarantined)]
+    ]
+    for entries in move cases {
+        let .Ok(changed) = echo.ModDirectory.new(move entries) else { assert false; return }
+        assert !before.same_settings("mill", changed)
+    }
+}
+
+test "a malformed mod directory cannot publish ambiguous identities or multiline rows" {
+    for broken in [installed("", "1"), installed("   ", "1"), installed("a", "v\n2"), installed("x", "1", " ")] {
+        assert echo.ModDirectory.new([broken.clone()]).is_err()
+    }
+    assert echo.ModDirectory.new([installed("a", "1"), installed("a", "2")]).is_err()
+    let .Ok(list) = echo.ModDirectory.new([installed("legacy", "")]) else { assert false; return }
+    assert list.result(0) is .Some(old) && old.version.is_empty()
+}

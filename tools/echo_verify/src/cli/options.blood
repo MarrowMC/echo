@@ -8,7 +8,7 @@ Usage: blood run echo_verify.main -- COMMAND [options]
   guide --out DIR [--inspect] [--extended] [--world-save] [--content PATH]
   pack [--out DIR] [--case NAME | --include-wayfinder]
   station --out DIR                              vanilla controls and SDK readings
-  versions PACK [--world DIR]                    read-only instance check
+  versions PACK [--world DIR]                    verify and list packaged mod versions; read only
   exports                                        compare native provider builds
 
 Guide, pack and station launch the game unless --pack-only or --prepare is set.

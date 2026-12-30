@@ -1,6 +1,6 @@
 # What a Marrow server hook can establish
 
-**Live credit stays disabled.** The pinned host can report a powered lamp, but it also reported the last positive value when vanilla no longer considered the position loaded. A reading without a trustworthy time and availability cannot prove 100 consecutive ticks.
+**Live credit stays disabled.** Marrow 0.3.7 reported a powered lamp, but it also reported the last positive value when vanilla no longer considered the position loaded. A reading without a trustworthy time and availability cannot prove 100 consecutive ticks.
 
 ## Reproduce
 
@@ -14,7 +14,7 @@ The [station driver](../tools/echo_verify/src/cli/verify.blood) builds the probe
 
 Check `vanilla-checks.txt` for the ordered server markers and `results/report.json` for the individual SDK comparisons. When the driver exits nonzero but produced a server log, the verifier keeps the markers before propagating the failure. A missing or reordered control invalidates the comparison. Render-thread chat is ignored. No full game log is copied.
 
-## Current pinned host
+## Marrow 0.3.7 baseline
 
 Minecraft 26.4.1, [Marrow 0.3.7](https://github.com/MarrowMC/marrow/tree/fba2848a94b8a32784a39b9974ced362a9e5dcd9), Blood 0.0.22, JDK 25, Linux ARM64, integrated server. **110 of 111** checks passed. All 14 vanilla markers arrived in order. At request 4, the only mismatch, vanilla reported the position was no longer loaded but the SDK still returned loaded, block 11626 and power 15. The live verifier exits nonzero, as it should.
 
@@ -72,7 +72,7 @@ On that earlier host the live mirror never returned a positive value. The driver
 
 ## Why the readings collapse
 
-The following source links explain the older Minecraft 26.1.2 experiment only. See the [current pinned host](#current-pinned-host) for the changed signal behavior.
+The following source links explain the older Minecraft 26.1.2 experiment only. See the [0.3.7 baseline](#marrow-037-baseline) for the changed signal behavior.
 
 - [World adapter](https://github.com/MarrowMC/marrow/blob/63d009622fa0832c53bb634bf18d8c620ac2dc68/packages/runtime/world.blood#L628-L636): live `redstone_get` reads an override and defaults to zero when absent. The [SDK proxy](https://github.com/MarrowMC/marrow/blob/63d009622fa0832c53bb634bf18d8c620ac2dc68/packages/sdk/bmod_layers.blood#L2224-L2232) can also return zero if the service is unavailable. No presence information crosses this interface.
 - [World mirror](https://github.com/MarrowMC/marrow/blob/63d009622fa0832c53bb634bf18d8c620ac2dc68/packages/runtime/world_live.blood#L353-L379): missing sections read as air. Any loaded section can make a column appear present. [MinecraftAdapter26](https://github.com/MarrowMC/marrow/blob/63d009622fa0832c53bb634bf18d8c620ac2dc68/host/src/main/java/com/marrow/hostcore/MinecraftAdapter26.java#L4159-L4205) gates section ingestion on client terrain drawing while separately dispatching server chunk events. A checked chunk coordinate alone cannot certify a sample at a particular Y.

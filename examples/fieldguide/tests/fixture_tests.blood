@@ -67,7 +67,7 @@ priv fn one_tile_art(last_row: str, height: u64 = 16) -> Art {
     let rows = Vec.filled<str>(height, "................")
     rows[height - 1] = last_row.clone()
     let tiles = Map.new<str, Tile>()
-    tiles.insert("lamp", Tile { palette: [INK, GOLD], rows: move rows })
+    tiles.insert("lamp", Tile { palette: [INK, BRASS], rows: move rows })
     let diagrams = Map.new<str, Diagram>()
     diagrams.insert("lamp:on", Diagram { left: "lamp", right: "lamp", link: false })
     Art { tiles: move tiles, diagrams: move diagrams }
@@ -135,6 +135,21 @@ priv fn input_ids(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<
     std.sync.Shared.with_mutex<marrow.SimState, Vec<str>>(sim, |mut st: marrow.SimState| {
         let ids = Vec.new<str>()
         for node in st.tree { if node.role is .Input { ids.push(node.id.clone()) } }
+        move ids
+    })
+}
+
+// Marrow 0.3.15 traverses buttons and inputs together in registration order.
+// A Space in a typed note activates Close if it was allowed to take the first Tab.
+priv fn first_controls(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, count: u64) -> Vec<str> {
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<str>>(sim, |mut st: marrow.SimState| {
+        let ids = Vec.new<str>()
+        for node in st.tree {
+            if node.role is .Input || node.role is .Button {
+                ids.push(node.id.clone())
+                if ids.len() == count { break }
+            }
+        }
         move ids
     })
 }

@@ -8,20 +8,20 @@ priv fn inspect_pack(rt: Runtime, pack: str) -> Result<str, str> needs { std.sys
     .Ok(move info)
 }
 
-priv fn recheck(rt: Runtime, pack: str, world: Option<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+priv fn recheck(rt: Runtime, pack: str, world: Option<str>) -> Result<InstancePin, str> needs { std.sys.Fs, std.sys.Process } {
     let .Ok(folder) = try std.path.parent(pack) else { return .Err("Invalid pack path: $pack") }
     let path = std.path.join(folder, "marrow.lock.json")
     let saved = read_text(path)?
     let info = inspect_pack(rt, pack)?
     let sources = read_text(std.path.join(folder, "marrow.lock"))?
     if saved != read_text(path)? { return .Err("Instance pin changed during inspection: $path") }
-    verify_instance(rt.pins, info, sources, saved)?
+    let snapshot = verify_instance(rt.pins, info, sources, saved)?
     if world is .Some(dir) {
         let path = std.path.join(dir, ".marrow/pack.lock.json")
         let .Ok(raw) = read_text(path) else { return .Err("Cannot verify world lock: $path") }
         check_world(raw, saved)?
     }
-    .Ok(())
+    .Ok(move snapshot)
 }
 
 priv fn fuse(v: Verifier, work: str, name: str, binding: Binding, assets: u64) -> Result<str, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
@@ -63,7 +63,7 @@ priv fn prepare(rt: Runtime, work: str, document: Scenario) -> Result<str, str> 
 
 priv fn drive(rt: Runtime, work: str, pack: str, scenario_path: str, game_root: Option<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let .Some(native) = rt.native else { return .Err("Live verification requires a freshly built runtime") }
-    recheck(rt, pack, .None)?
+    let _ = recheck(rt, pack, .None)?
     let driver: Vec<str> = []
     if std.os.target() is .Linux && (std.sys.Env.var("DISPLAY") ?? "").is_empty() {
         driver = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX"]

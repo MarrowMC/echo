@@ -242,7 +242,7 @@ priv fn index_guide(root: str, work: str, client: str, opts: Options) -> Result<
     let assets = std.path.join(client, "assets")
     let subjects = std.path.join(root, "examples/subjects.json")
     let content = std.path.join(root, "examples/content")
-    let extras = 6u64 // Two indexes, translations, book and diagram atlas.
+    let extras = 7u64 // Two indexes, translations, book, diagrams and journal sprite sheet.
     if opts.content is .Some(source) {
         if !(opts.mode is .Pack) || opts.extended { return .Err("Use --content with --pack-only and without --extended") }
         content = checked_content(source, work)?

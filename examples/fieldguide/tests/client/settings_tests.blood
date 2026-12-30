@@ -199,7 +199,7 @@ test "a rejected preference write leaves the live settings and draft ready for r
         let scope = current_scope()
         let key = preferences_key(scope)
         bind_preferences(mut app, read_world)
-        let schema = preferences_schema()
+        let schema = config_schema()
         let .Ok(draft) = settings_draft(schema, app.desk.style) else { assert false; return }
         assert draft.set("page_ids", "false").is_ok()
         assert draft.set("details", "ID").is_ok()
@@ -425,7 +425,7 @@ test "a stale, invalid or server-owned change rejects the whole batch before sav
         let app = App { desk: reading_fixture()? }
         provide { marrow.SimHost(sim) } {
             bind_preferences(mut app, read_world)
-            let schema = preferences_schema()
+            let schema = config_schema()
             let .Ok(draft) = settings_draft(schema, app.desk.style) else { assert false; return }
             assert draft.set("page_ids", "false").is_ok()
             assert draft.set("details", if change == "invalid" { "missing" } else { "Hidden" }).is_ok()
@@ -504,5 +504,64 @@ test "settings edit a reader preference without losing the guide query" {
         assert app.desk.reader.enter(0)
         marrow.sim_advance_frame(sim)
         assert session_frame(mut app) && shown(sim, "heading") && !shown(sim, "anchor")
+    }
+}
+
+test "the Enter that submits a new settings filter cannot later change its first value" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        open_settings(mut app)
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert("settings.search", "page")
+            let _ = st.submitted_inputs.insert("settings.search")
+        })
+        marrow.sim_tap_key(sim, marrow.KEY_ENTER)
+        assert session_frame(mut app)
+        handle_keys(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app)
+        assert app.view is .Settings(editor) && editor.draft.changed() == 0
+    }
+}
+
+test "Marrow client defaults seed a reader without overriding an existing world profile" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "harbor")
+    install_card(sim)
+    configure(sim, "fieldguide.details", "ID")
+    configure(sim, "fieldguide.page_ids", "false")
+    configure(sim, "fieldguide.key_hints", "bad")
+    configure(sim, "other.details", "Hidden")
+    provide { marrow.SimHost(sim) } {
+        let .Ok(desk) = open_desk() else { assert false; return }
+        let defaults = ReadingStyle { details: "ID", page_ids: false, key_hints: true }
+        assert desk.style == defaults
+        let scope = current_scope()
+        assert load_style(scope, read_world) is .Ok(style) && style == defaults
+        assert read_world(preferences_key(scope)) is .Ok(.None)
+        let custom = ReadingStyle { details: "Hidden", page_ids: true, key_hints: false }
+        assert accept_style(.World(scope.clone()), custom, write_world).is_ok()
+        assert load_style(scope, read_world) is .Ok(style) && style == custom
+        let .Ok(wire) = content.encode_cfg_schema(config_schema()) else { assert false; return }
+        let .Ok(schema) = content.decode_cfg_schema(wire.view_of()) else { assert false; return }
+        assert schema.mod_id == "fieldguide"
+        let .Ok(draft) = settings_draft(schema, custom) else { assert false; return }
+        assert draft.reset("details").is_ok()
+        let .Ok(style) = draft.apply({ changes =>
+            assert changes.len() == 1 && changes[0].key == "details"
+            assert changes[0].previous == "Hidden" && changes[0].value == "ID"
+            .Ok(())
+        }) else { assert false; return }
+        assert style is .Applied
+        assert load_style(scope, read_world) is .Ok(previous) && previous == custom
+        assert marrow.Core.cfg_get_str("fieldguide.details", "") == "ID"
+        bind_profile(sim, "guest")
+        assert load_style(current_scope(), read_world) is .Ok(style) && style == defaults
     }
 }

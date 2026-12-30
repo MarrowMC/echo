@@ -4,17 +4,19 @@
 
 ## Current results and next work
 
-**27 December 2026** · Echo 0.4.0 preview · [Minecraft 26.4.1, Marrow 0.3.25, Blood 0.0.26](versions.json)
+**30 December 2026** · Echo 0.4.0 preview · Minecraft 26.4.1 · Blood 0.0.26
 
-A tick covers only the behavior described. Checked work is in [main at f861fc2](https://github.com/MarrowMC/echo/tree/f861fc2b3b2be333e68ea8ae326caa633d7998f9) unless marked **Local** (tested, not merged). Open **Marrow** items need a host capability or proof on that host. Tasks vary in size; the count is not a completion percentage.
+[PR #16](https://github.com/MarrowMC/echo/pull/16) moved new builds to Marrow 0.3.25. The [local build](versions.json) targets 0.3.26. This is not a published release.
 
-**Next:** build a permission-aware mod list and settings entry point using the shared screen lifecycle. Keep quest credit disabled until a [server reading](docs/server-observations.md) proves when and where it was sampled.
+A tick covers only the behavior described. Checked work is in [main at 26d3786](https://github.com/MarrowMC/echo/tree/26d3786b9989728089b566391db53d8da0441797) unless marked **Local** (tested, not merged). Open **Marrow** items need a host capability or proof on that host. Tasks vary in size; the count is not a completion percentage.
+
+**Review point:** [settings and menu ownership](ARCHITECTURE.md#settings-and-menu-ownership) now follow Marrow and Mod Menu. Keep quest credit disabled until a [server reading](docs/server-observations.md) proves when and where it was sampled.
 
 [Library](#0-prove-the-integration-boundary) · [Player journey](#2-deliver-one-playable-experience) · [HUD and menus](#shared-interface-foundation) · [Authoring](#3-let-another-author-rebuild-the-example) · [Multiplayer](#4-make-shared-worlds-and-updates-dependable) · [Release](#5-release-the-library-on-evidence) · [Longer term](#expansion-without-a-second-framework)
 
 ## Release path
 
-The library preview can stand on its own. The [starter integration](docs/field-guide.md#what-the-tests-establish) has been exercised on Minecraft Java Edition through the pinned host. A playable alpha needs **earned progress**, not just a quest hint. The author preview needs a second author to rebuild the example. The shared-world beta needs a dedicated server and two clients. A stable release needs the relevant compatibility proofs, not every advanced planner. See [design and responsibilities](ARCHITECTURE.md#where-the-boundaries-go).
+The library preview can stand on its own. The [starter integration](docs/field-guide.md#what-the-tests-establish) has been exercised on Minecraft Java Edition through Marrow 0.3.7. A playable alpha needs **earned progress**, not just a quest hint. The author preview needs a second author to rebuild the example. The shared-world beta needs a dedicated server and two clients. A stable release needs the relevant compatibility proofs, not every advanced planner. See [design and responsibilities](ARCHITECTURE.md#where-the-boundaries-go).
 
 ## 0. Prove the integration boundary
 
@@ -51,10 +53,10 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 - [x] [Search translated articles](examples/fieldguide) by name, words and captions. Restore the previous search, highlight and paused frame with Back.
 - [x] Reach the same named lesson from a block, translated search or hint. Keep a topic chooser distinct from a cleared search.
 - [x] Play [captioned 2D diagrams](packages/echo/src/features/guide/playback.blood), pause, step, seek and replay without changing the world.
-- [x] **Local:** [Link articles, lessons and other authors’ pages](docs/library.md#link-pages). Show automatic backlinks, keep the paused step on return and flag missing pages in preview.
+- [x] [Link articles, lessons and other authors’ pages](docs/library.md#link-pages). Show automatic backlinks, keep the paused step on return and flag missing pages in preview.
 - [ ] Add rich sections, inventory entry points and embedded recipe or scene references. Keep browsing usable without EBI or a website.
 - [ ] Translate controls and disclose fallback languages. Check accents, clipping, keyboard focus and readable scaling in actual frames, not just text labels.
-- [x] **Local:** Show [layered multiblock previews](docs/field-guide.md#inspect-a-build) in a guide frame using the public build API.
+- [x] Show [layered multiblock previews](docs/field-guide.md#inspect-a-build) in a guide frame using the public build API.
 - [ ] Add isolated game models, annotations and camera tracks with reduced motion and a readable diagram fallback.
 - [ ] Let a third party add an interactive checkpoint or scene track. Seek from a checkpoint and close the preview without changing the camera, world or progress.
 
@@ -72,7 +74,7 @@ The library preview can stand on its own. The [starter integration](docs/field-g
 - [x] [Evaluate thresholds and durations](packages/echo/src/features/rules/rules.blood) without a screen. Use the author’s definition of identity and keep progress independent for each use.
 - [x] [Distinguish zero, a missing tick and an unsupported source](tests/reader/rules/observation_tests.blood). Ignore duplicates and retire a lost source. These are controlled inputs, not server credit.
 - [x] Show a quest hint as a link to a lesson. Opening it cannot complete a quest.
-- [x] **Local:** [Compare numbered station readings](docs/server-observations.md#current-pinned-host) with independent vanilla checks. Keep the markers on failure. The verifier catches a stale positive; it does not repair the source.
+- [x] [Compare numbered station readings](docs/server-observations.md#marrow-037-baseline) with independent vanilla checks. Keep the markers on failure. The verifier catches a stale positive; it does not repair the source.
 - [ ] **Marrow:** supply one trustworthy server tick, world, dimension, position and measurement or absence together. Do not load a chunk just to check it.
 - [ ] Run the rule with all screens closed, record one durable milestone and derive the next article unlock from it. Show current state, earned history and unfinished plans separately after reconnecting.
 - [ ] Build an optional questbook with chapters, branches, prerequisites, discovery, tracking and explanations. Support more than four prerequisites; reject circular requirements without banning wiki links.
@@ -106,17 +108,20 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 ### Settings and controls
 
-- [x] **Local:** [Search and edit a settings draft](docs/library.md#edit-settings) by stable key. Keep filtered edits, support read-only and restart notices and preserve the draft on rejection.
-- [x] **Local:** Change the [guide’s own settings](docs/field-guide.md#reader-settings) and return to the same search. Check session reset and opt-in world persistence after relaunch.
-- [x] **Local:** [Edit a number and a startup catalog](docs/library.md#settings-in-a-second-mod) in the independent inspector. Reject invalid batches, apply spacing live and load the chosen catalog on relaunch.
-- [x] **Local:** [Register the guide and HUD actions in Minecraft Key Binds](examples/fieldguide/src/client/controls.blood). Verify conflict, unbind, remap, reset and restart persistence without an Echo key file.
-- [x] **Local:** [Exercise desktop input](docs/field-guide.md#native-input-check) through the game. Keep camera movement, movement keys, attack and hotbar scrolling out of the world while the guide owns the screen.
+- [x] [Search and edit a settings draft](docs/library.md#edit-settings) by stable key. Keep filtered edits, support read-only and restart notices and preserve the draft on rejection.
+- [x] Change the [guide’s own settings](docs/field-guide.md#reader-settings) and return to the same search. Check session reset and opt-in world persistence after relaunch.
+- [x] [Edit a number and a startup catalog](docs/library.md#settings-in-a-second-mod) in the independent inspector. Reject invalid batches, apply spacing live and load the chosen catalog on relaunch.
+- [x] [Register the guide and HUD actions in Minecraft Key Binds](examples/fieldguide/src/client/controls.blood). Verify conflict, unbind, remap, reset and restart persistence without an Echo key file.
+- [x] [Exercise desktop input](docs/field-guide.md#native-input-check) through the game. Keep camera movement, movement keys, attack and hotbar scrolling out of the world while the guide owns the screen.
 
 ### Menus and vanilla screens
 
 - [ ] Compose reusable controls, navigation, dialogs and accessible focus order. Always leave a working route back to vanilla when a theme or plug-in fails.
 - [ ] Let packs replace the title and pause menus and let a mod build a custom screen using the same controls as Echo.
-- [ ] **Next:** Populate a mod list with installed versions, status and supported actions. Open each participating mod’s settings without granting cross-mod write access.
+- [x] **Local:** [List the mods and libraries in a verified pack](README.md#versions-and-upgrades) with their exact versions. This offline report does not identify active mods or grant settings access.
+- [x] **Local:** [Browse the live mod list](docs/field-guide.md#browse-mods) and open Marrow’s built-in settings. The same `content.CfgSchema` supplies F8 overrides. Mod Menu owns the title and pause entries.
+- [x] **Local:** Open a separately compiled Mod Menu from the guide, return to the same search and edit native defaults in Minecraft. The SDK simulator also checks denied requests, disabled providers and interrupted input.
+- [ ] Verify a provider failure and recovery in Minecraft, including a server-owned setting on a remote connection.
 - [ ] **Marrow:** customize the hotbar presentation while Minecraft retains inventory, selection and gameplay behavior.
 - [ ] **Marrow:** support world selection and creation, server lists, connecting, joining, disconnects and errors. Test cancellation without losing the previous screen.
 - [ ] **Marrow:** show genuine generation and loading phases, optional map visuals and reduced motion. Show an unknown duration rather than inventing progress.
@@ -158,7 +163,7 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] Keep new features on latest. Refuse the LTS track until a fixes-only release is designated; there is none in the current pins.
 - [x] Build external consumers with the distributed SDK. Inspect grants and test a book-free consumer, an independent kind, an add-on to an add-on and a data-only card.
 - [x] Verify the guide in Minecraft with and without extra authors, inspection and local saves. Distinguish [scripted checks](docs/field-guide.md#what-the-tests-establish) from physical controls and clean restart from crash recovery.
-- [x] **Local:** Run [verification in Blood](tools/echo_verify), package the exact source bytes that passed indexing, and [reuse compilation without skipping tests](docs/perf-ledger.md#verification-cost).
+- [x] Run [verification in Blood](tools/echo_verify), package the exact source bytes that passed indexing, and [reuse compilation without skipping tests](docs/perf-ledger.md#verification-cost).
 - [x] [Share verification work](tools/echo_verify/src/cli/verify.blood) across seven standard packs and optional Wayfinder, match all 40 staged files and allow compiler reuse only outside live checks.
 - [ ] Test sample integrations from a clean release, including a custom editor and a guide-free pack. Fail on private imports, privileged registrations or hardcoded publisher exceptions.
 - [ ] Publish a compatibility kit with example packs, migration tests and supported targets. Version the API, content contracts, formats and saves independently.
@@ -166,16 +171,16 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 ### Reliability and speed
 
-- [x] **Local:** [Separate source, tests and host hooks](ARCHITECTURE.md#repository-layout) without splitting the public library. Validate workspace membership and check for cycles across folders.
-- [x] **Local:** [Map every file](ARCHITECTURE.md#explore-the-code), check compiler dependencies against ownership layers and reject cycles in the atlas build.
+- [x] [Separate source, tests and host hooks](ARCHITECTURE.md#repository-layout) without splitting the public library. Validate workspace membership and check for cycles across folders.
+- [x] [Map every file](ARCHITECTURE.md#explore-the-code), check compiler dependencies against ownership layers and reject cycles in the atlas build.
 
 - [x] Compare indexed lookups with independent walks, exercise delayed updates and enforce [allocation limits](docs/perf-ledger.md) on frequently repeated reads.
-- [x] **Local:** [Measure navigation, HUD lookups, typing and saving a changed row](docs/perf-ledger.md#interactive-paths-in-the-040-preview). Native timings are not a game frame-rate claim.
-- [x] **Local:** [Retry the Materials notebook](docs/field-guide.md#loading-and-controls) independently of the layout. Use bounded delays, leave invalid data alone and stop reading when the tally recovers.
-- [x] **Local:** Honor an early Settings request after loading the correct preferences. Discard it on Escape or a change of world or profile.
-- [x] **Local:** Limit tooltip measurements once the available width is filled. Test scale and simulated font changes without keeping widths across draws.
-- [x] **Local:** Narrow typed searches and compare with a fresh scan across long translations, paste, backspace, empty queries and topic choices.
-- [x] **Local:** Measure [inspection setup](packages/echo/src/features/ui/inspection.blood) with 1,000 unrelated groups. Check only relevant paths and borrow long labels and values without new allocations.
+- [x] [Measure navigation, HUD lookups, typing and saving a changed row](docs/perf-ledger.md#interactive-paths-in-the-040-preview). Native timings are not a game frame-rate claim.
+- [x] [Retry the Materials notebook](docs/field-guide.md#loading-and-controls) independently of the layout. Use bounded delays, leave invalid data alone and stop reading when the tally recovers.
+- [x] Honor an early Settings request after loading the correct preferences. Discard it on Escape or a change of world or profile.
+- [x] Limit tooltip measurements once the available width is filled. Test scale and simulated font changes without keeping widths across draws.
+- [x] Narrow typed searches and compare with a fresh scan across long translations, paste, backspace, empty queries and topic choices.
+- [x] Measure [inspection setup](packages/echo/src/features/ui/inspection.blood) with 1,000 unrelated groups. Check only relevant paths and borrow long labels and values without new allocations.
 - [ ] Compare no Echo, idle and active in identical empty, typical and dense packs. Measure startup, slow frames, server tick time, network traffic, reloads and memory after unload. Set budgets from those runs without relying on Vessel.
 
 ## Expansion without a second framework
@@ -189,9 +194,9 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 
 ### Spatial planning
 
-- [x] **Local:** [Index sparse builds](packages/echo/src/base/spatial/blueprint.blood), rotate and page the visible layer, and derive optional recipe totals from the same model.
-- [x] **Local:** [Compare a visible page](packages/echo/src/base/spatial/placement.blood) with loaded blocks on request. Distinguish missing, different and unknown cells without loading chunks.
-- [x] **Local:** [Exercise Marrow’s decoded schematics](tests/wayfinder/tests/schematic_tests.blood). Offer builds by exact subject to any browser without a second registry.
+- [x] [Index sparse builds](packages/echo/src/base/spatial/blueprint.blood), rotate and page the visible layer, and derive optional recipe totals from the same model.
+- [x] [Compare a visible page](packages/echo/src/base/spatial/placement.blood) with loaded blocks on request. Distinguish missing, different and unknown cells without loading chunks.
+- [x] [Exercise Marrow’s decoded schematics](tests/wayfinder/tests/schematic_tests.blood). Offer builds by exact subject to any browser without a second registry.
 - [ ] Prove a [setup document](ARCHITECTURE.md#responsibilities-inside-one-project) beyond blocks: two independent providers, stable part IDs, typed port connections and an editable missing-provider state. Check a move, reload and removal without requiring an editor or running machine.
 - [ ] Connect the future EBI browser, add a file-selection workflow, and let machine authors supply orientation-aware state and alternative-part rules.
 - [ ] Show optional ghost overlays only after proving the preview cannot place blocks, change the world or award progress.

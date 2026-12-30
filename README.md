@@ -2,7 +2,7 @@
 
 **Echo is the shared framework for in-game information and interfaces in [Marrow](https://github.com/MarrowMC/marrow) mods.** It’s a single library written in Blood. Mods and modpacks use it to help Minecraft players answer three questions: *What am I looking at? How does it work? What do I need to build it?*
 
-**Echo 0.4.0 preview** · Minecraft 26.4.1 · Marrow 0.3.25 · Blood 0.0.26 · JDK 25
+**Echo 0.4.0 preview** · Minecraft 26.4.1 · Marrow 0.3.26 · Blood 0.0.26 · JDK 25
 
 [Players](#try-the-field-guide) · [Pack authors](#make-your-first-card) · [Mod developers](#use-the-library) · [Contributors](#what-belongs-in-echo) · [Folder map](ARCHITECTURE.md#repository-layout) · [Roadmap](ROADMAP.md) · [Versions](#versions-and-upgrades)
 
@@ -10,11 +10,13 @@
 
 ## What works today
 
-With block inspection enabled, aim at an oak log to see which way the grain runs. Open **About: Oak Log** to learn how to lay a beam. Pin the page and [list the logs you need](https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/plan.png). One [JSON card](examples/starter/woodshop/logs.json) supplies the explanation and grain labels. The player supplies the plan.
+Open **Harbor signal** and step through a working lamp circuit. Rotate the stand, check one layer against your build and [pin a material list](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/restored.png) for the next time you play.
 
-<a href="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/sideways.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/sideways.png" alt="Minecraft showing Grain: East / west above a horizontal oak log" width="49%"></a> <a href="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/library.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/library.png" alt="Field guide showing About: Oak Log and the article Lay a log sideways" width="49%"></a>
+<a href="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/library.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/library.png" alt="Field journal open to the illustrated Harbor signal lesson" width="49%"></a> <a href="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/powered.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/powered.png" alt="Step two: a rotatable lamp stand, its parts and playback controls" width="49%"></a>
 
-[Original Minecraft captures](https://github.com/MarrowMC/echo/pull/5) · [What the game tests establish](docs/field-guide.md#what-the-tests-establish)
+With inspection enabled, [aim at an oak log](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/card-sideways.png) to see which way the grain runs. Open [About: Oak Log](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/card-article.png) to learn how to lay a beam. One [JSON card](examples/starter/woodshop/logs.json) supplies the explanation and grain labels.
+
+[Article](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/article.png) · [Recipe](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/recipes.png) · [HUD editor](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/layout.png) · [Mod list](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/mods.png) · [What the game tests establish](docs/field-guide.md#what-the-tests-establish)
 
 | Feature | What you can do |
 | --- | --- |
@@ -23,6 +25,7 @@ With block inspection enabled, aim at an oak log to see which way the grain runs
 | [Multiblock previews](docs/field-guide.md#inspect-a-build) | Turn a build, isolate a layer and check the visible blocks against a site. The same definition can supply a project checklist. |
 | [Personal projects](docs/field-guide.md#local-projects) | Save a note, choose an authored recipe and check off materials. Checkmarks are yours, not an inventory scan. |
 | [Heads-up display (HUD)](docs/field-guide.md#player-hud) | Share one reading across views. Show, hide, position, resize or reset individual widgets. |
+| [Mods](docs/field-guide.md#browse-mods) | See installed versions and status. Open the settings screen a mod offers through Marrow. |
 | [Reader settings](docs/field-guide.md#reader-settings) | Search options, change which details the guide shows, and reset individual choices before applying them. |
 | [Rules and observations](docs/library.md#use-rules-without-minecraft) | Test a condition over time without a screen. Tell a real zero apart from a missing reading. |
 
@@ -44,14 +47,15 @@ Expect `Grain: Upright`, then `Grain: East / west`, both linked to the same arti
 
 ## Try the field guide
 
-These [controls](docs/field-guide.md#controls) belong to the example, not the library. **G** and **H** are defaults you can change in Minecraft’s Key Binds screen. With the guide loaded in a world:
+The [illustrated journal](docs/field-guide.md#change-the-journal-design) and its [controls](docs/field-guide.md#controls) belong to the example, not the library. **G** and **H** are defaults you can change in Minecraft’s Key Binds screen. With the guide loaded in a world:
 
 1. Press **G** to open the library. Use **Tab** to search or **Esc** to close. With `--inspect`, aim at a block before pressing **G** to see **About** when a page exists.
 2. Open **Quest hint** and advance to **Step 2**. Use **Rotate** or **Layer** to inspect the lamp stand. Press **F6** to pin the step. Press **F7** to compare recipes, choose **Use recipe** and add a note. **F8** saves your list. **F9** returns to that step.
 3. Press **H** in the world to edit the HUD. Move a widget, change its size and choose **Apply**. With `--world-save`, enable **Materials** to see your checklist progress while building.
 4. From the library, choose **Settings** or press **F8**. Try **Result details** to switch between page types, source IDs and no subtitle. **Apply** returns to your search.
+5. Choose **Mods** or press **F9** in the library. Search by name, ID or version. **Settings** beside **Echo field guide** opens Marrow’s defaults for new guides. With [Mod Menu](https://github.com/MarrowMC/modmenu) installed, its title and pause buttons remain the only Mods entries there.
 
-**By default, closing the guide clears its notebook and reader settings.** The pack can independently enable crosshair inspection (`--inspect`, `WorldRead`) and [local world saves](docs/field-guide.md#local-projects) (`--world-save`, `Save`). Neither grants `WorldWrite`.
+**By default, closing the guide clears its notebook and F8 overrides.** Marrow keeps mod defaults separately. The pack can independently enable crosshair inspection (`--inspect`, `WorldRead`) and [local world saves](docs/field-guide.md#local-projects) (`--world-save`, `Save`). Neither grants `WorldWrite`.
 
 To build the example, use the [pinned SDK](#versions-and-upgrades) and a fresh folder for each command. `--extended` adds Keeper. These commands build or validate packs; they do not install them or launch Minecraft. See [live prerequisites](docs/field-guide.md#live-prerequisites) to run the game checks.
 
@@ -77,6 +81,8 @@ To [define new behavior](docs/library.md#define-an-extension), supply the data f
 ## Build a mod interface
 
 Use [panels](docs/library.md#place-a-panel) to fit a screen or overlay around reserved space. Use [signals and HUD profiles](docs/library.md#share-a-live-value) to share a measurement and remember a player’s layout even when a widget provider is absent. The [field guide](examples/fieldguide/src/reader/layout.blood) and [inspector](examples/inspector/src/report.blood) share placement rules, not a required visual style.
+
+Use the [mod directory](docs/library.md#list-mods-and-open-settings) to search a host snapshot and check a settings request after a reload. The directory does not write configuration or require game permissions. [Marrow owns the settings screen](ARCHITECTURE.md#settings-and-menu-ownership); Echo supplies a schema and adds no title or pause button.
 
 **Try settings in your own mod.** The [inspector example](docs/library.md#settings-in-a-second-mod) validates a number and a catalog name together. Row spacing changes immediately; the catalog changes on the next launch. Build its opt-in version with the [pinned SDK](#versions-and-upgrades):
 
@@ -104,7 +110,7 @@ Before adding a feature:
 
 ### What is still planned
 
-The [settings API](docs/library.md#edit-settings) supports read-only and restart-required options. Each example owns its preferences. A [shared mod list and settings browser](ROADMAP.md#shared-interface-foundation), custom menus, hotbars and loading screens are still planned.
+The [settings API](docs/library.md#edit-settings) supports read-only and restart-required options. Each example owns its preferences. The [Mods browser](docs/field-guide.md#browse-mods) lists the packages Marrow has loaded and opens a participating mod’s settings through the host. Custom menus, hotbars and loading screens are still [planned](ROADMAP.md#shared-interface-foundation).
 
 The [longer-term goals](ROADMAP.md#expansion-without-a-second-framework) include in-world ghost blocks, an in-game editor, a questbook, team projects and production planning. The guide draws isometric models and diagrams; it doesn’t assemble or activate a machine. A quest hint opens a page; it doesn’t award progress. [Server-verified quest credit](docs/server-observations.md) is still open.
 
@@ -139,9 +145,9 @@ blood run echo_verify.main -- check --client fieldguide --incremental
 blood run echo_verify.main -- check --incremental
 ```
 
-The first command checks just the field guide. The second tests and lints the guide, inspector and station together in **one temporary SDK**. Wayfinder stays internal: select it explicitly with `--client wayfinder`. These are real Blood tests using Marrow’s simulator. No Java host, game, display, pack or save is needed.
+Both run Marrow’s strict wiring and asset checks on the staged SDK before compiling. The first command checks just the field guide. The second tests and lints the guide, inspector and station together in **one temporary SDK**. Wayfinder stays internal: select it explicitly with `--client wayfinder`. These are real Blood tests using Marrow’s simulator. No Java host, game, display, pack or save is needed.
 
-`--incremental` reuses compiler data, not test verdicts or a staged copy of your sources. Omit it for a private, cold check. Use [pack verification](#run-the-minecraft-proof) for compiled grants and assets, and a live client only for behavior the simulator cannot show.
+`--incremental` reuses compiler data, not test verdicts or a staged copy of your sources. The verifier runs `blood load .` under the cache lock to bind the current SDK before running tests. Omit it for a private, cold check. Use [pack verification](#run-the-minecraft-proof) for compiled grants and assets, and a live client only for behavior the simulator cannot show.
 
 ### Check scaling
 
@@ -151,9 +157,9 @@ Run `blood --json bench benchmarks` and compare `allocs_per_iter` and `heap_byte
 
 ## Versions and upgrades
 
-[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.25`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
+[versions.json](versions.json) pins each new verification build to an exact Minecraft release, Marrow revision, host adapter, Blood compiler and set of mod versions. The manifests declare compatible SDK versions (`^0.3.26`), not instructions to upgrade an instance. The [Marrow registry](https://github.com/MarrowMC/registry/blob/main/runtime.json) names one latest Minecraft release and **no LTS yet**. Echo follows latest for features and at most one designated LTS for fixes. Archived releases are not LTS.
 
-- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.25](https://github.com/MarrowMC/marrow/tree/4971514d2c5241ac787c9cc8fb94cece8f414604). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
+- **Stable** is the default. Set `MARROW_SDK` to a clean source checkout at [v0.3.26](https://github.com/MarrowMC/marrow/tree/62cfe63cf2b5819fadf034c956edc7299b90c1a7). The verifier builds its own CLI from that revision. It does not install a runtime or change your default.
 - **Nightly** requires `--channel nightly` or `MARROW_CHANNEL=nightly` and Blood 0.0.26. The flag overrides the environment. Use a clean development checkout, preferably separate from stable. The verifier pins its exact commit and generated SDK schema even if the SemVer matches stable. Changing channels does not change the Minecraft target. `--track lts` refuses until an LTS is designated.
 - **Keep an existing world pinned.** Retain the pack, both lockfiles and its original source revisions. Build updates separately. Compare a copy of the save before any manual migration. Never point a newer Minecraft at the only copy of a world.
 
@@ -163,7 +169,7 @@ blood run echo_verify.main -- versions dist/guide-planner/guide.clot --world /pa
 blood run echo_verify.main -- guide --channel nightly --pack-only --out dist/nightly
 ```
 
-For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
+For the first two commands use the original SDK checkout, compiler, channel and track. They read the existing build and optional world without changing them. After all checks pass, `versions` lists what the pack contains, such as `echo@0.4.0` and `fieldguide@0.4.0`. This is a list of packaged versions, not a claim that each mod is running. The last command builds a separate instance; set `MARROW_SDK` to the desired development checkout first. [Compatibility checks and limits](docs/library.md#instance-pins) explain which mismatches they reject.
 
 **Faster local rechecks:** add `--incremental` to a pack recheck, `--pack-only` or `--prepare` in a trusted checkout. Blood reuses compiler data, not the CLI executable. The verifier still checks the SDK revision and inspects each pack. Live runs require fresh builds.
 
@@ -210,10 +216,10 @@ The inspector demonstrates relationships only. It does not play sounds, award qu
 blood run echo_verify.main -- station --prepare --out dist/station-test
 ```
 
-This builds the probe and checks its scenario, not the server. In the [live station test](docs/server-observations.md#current-pinned-host), the signal changed with the lamp but stayed positive when vanilla reported the location was not loaded. The verifier flags this stale result and keeps the server markers. Echo does not award quest credit.
+This builds the probe and checks its scenario, not the server. In the [Marrow 0.3.7 station test](docs/server-observations.md#marrow-037-baseline), the signal changed with the lamp but stayed positive when vanilla reported the location was not loaded. The verifier flags this stale result and keeps the server markers. Echo does not award quest credit.
 
 ## Native provider limit
 
-With the same pinned SDK, run `blood run echo_verify.main -- exports`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On the tested revision, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
+With the same pinned SDK, run `blood run echo_verify.main -- exports`. It compiles a [small provider](tests/waypoint) three times in a temporary directory. On Marrow 0.3.7, declaring `waypoint.current` in `exports` changed the lockfile but produced a byte-identical dispatcher and pack. Adding a real shutdown hook changed all three. The script reports differences rather than treating changed output as proof of a working binding.
 
-This rules out relying on the manifest export alone. The [network service](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a39b9974ced362a9e5dcd9/packages/sdk/services_v2.blood#L777-L789) addresses players and servers; it does not identify a native provider to a local consumer. Echo needs a supported way to bind a versioned offer to its owning mod, read a changing value and invalidate the binding on unload or revocation. [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until the separate-mod test succeeds.
+That test only covers manifest exports. Marrow 0.3.26 also exposes [local service calls](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/packages/sdk/services_v2.blood#L1049-L1068). [Trial C](ROADMAP.md#0-prove-the-integration-boundary) stays open until two separately built mods demonstrate verified provider identity, delivery and revocation.

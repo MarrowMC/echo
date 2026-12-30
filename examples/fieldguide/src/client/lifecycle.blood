@@ -30,7 +30,7 @@ priv fn modal(client: Client) -> bool {
 // The host close operation also closes vanilla containers. An id alone never
 // establishes ownership, and a menu takes precedence over a stale screen id.
 priv fn owns_screen(client: Client) -> bool needs { marrow.Ui } {
-    client.owns_screen && marrow.Ui.gui_screen_id() == GUIDE_SCREEN.to_u32() && marrow.Ui.menu_info().is_none()
+    client.owns_screen && !marrow.Ui.is_screen_suspended() && marrow.Ui.gui_screen_id() == GUIDE_SCREEN.to_u32() && marrow.Ui.menu_info().is_none()
 }
 
 // One native screen covers the entire stack, including deferred returns.
@@ -102,7 +102,7 @@ priv fn dismiss(mut client: Client) needs { marrow.Ui } {
 // Defer returning to the reader until the next draw, as for the HUD editor.
 // A single Escape may also be visible on the client tick.
 priv fn escape_screen(mut client: Client) needs { marrow.Ui } {
-    if client.screen is .Guide(active) && (active.view is .OpenSettings(_) || active.view is .Settings(_)) {
+    if client.screen is .Guide(active) && (active.view is .OpenSettings(_) || active.view is .Settings(_) || active.view is .Mods(_)) {
         if std.mem.replace(mut client.screen, Screen.Closed) is .Guide(app) {
             app.view = .Reading
             client.return_to = .Some(move app)
@@ -138,11 +138,11 @@ priv fn hidden(client: Client) -> bool needs { marrow.Core, marrow.Ui } {
     hud_hidden()
 }
 
-// The native screen isolates gameplay. In Marrow 0.3.7 cancelling an input
-// event also discards the pending text or click, so only intercept Escape.
+// The native screen isolates gameplay. Let focused widgets receive text
+// and clicks; intercept only Escape for the active view.
 pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui } {
     with_client(false, |mut client: Client| {
-        if !modal(client) { return }
+        if !modal(client) || marrow.Ui.is_screen_suspended() { return }
         if hidden(client) { close_all(mut client); return }
         if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) {
             marrow.Core.cancel_event()
@@ -176,6 +176,7 @@ priv fn open_screen(client: Client, action: ShortcutAction) -> Screen needs { ma
 
 /// Ticks own key edges. HUD frames can repeat or miss an entire tap.
 pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Ui } {
+    if marrow.Ui.is_screen_suspended() { return }
     let requested = shortcut()
     with_client(requested.is_some(), |mut client: Client| {
         if client.hud.is_some() || client.screen is .OpenLayout(_) {

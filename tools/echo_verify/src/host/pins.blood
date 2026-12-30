@@ -290,7 +290,7 @@ priv fn expect_metadata(doc: std.json.Value, key: str, expected: std.json.Value)
     .Ok(())
 }
 
-priv fn instance_lock(pins: Pins, info: str, sources: str, allowed: Map<str, str>) -> Result<str, str> {
+priv fn assemble_pin(pins: Pins, info: str, sources: str, allowed: Map<str, str>) -> Result<InstancePin, str> {
     let doc = pin_object(info)?
     let compiled = locked_versions(doc)?
     let r = pins.release.clone()
@@ -323,6 +323,11 @@ priv fn instance_lock(pins: Pins, info: str, sources: str, allowed: Map<str, str
         marrow: r.marrow, revision: r.revision, clot_blake3: move clot,
         required_pack_hash: move required, mods: move mods
     }
+    .Ok(move lock)
+}
+
+priv fn instance_lock(pins: Pins, info: str, sources: str, allowed: Map<str, str>) -> Result<str, str> {
+    let lock = assemble_pin(pins, info, sources, allowed)?
     let encoded = std.json.encode(lock)
     let .Ok(pretty) = try std.json.format_pretty(encoded) else { return .Err("Cannot encode instance pin") }
     .Ok("$pretty\n")
@@ -349,14 +354,14 @@ priv fn same_pin(expected: std.json.Value, actual: std.json.Value) -> bool {
     true
 }
 
-priv fn verify_instance(pins: Pins, info: str, sources: str, saved: str) -> Result<(), str> {
+priv fn verify_instance(pins: Pins, info: str, sources: str, saved: str) -> Result<InstancePin, str> {
     let lock = pin_object(saved)?
     // Retired libraries may be rechecked only as an unchanged snapshot.
-    let expected = instance_lock(pins, info, sources, locked_versions(lock)?)?
-    if !same_pin(pin_object(expected)?, lock) {
+    let expected = assemble_pin(pins, info, sources, locked_versions(lock)?)?
+    if !same_pin(pin_object(std.json.encode(expected))?, lock) {
         return .Err("Instance pin mismatch. Keep this instance and build in a new directory.")
     }
-    .Ok(())
+    .Ok(move expected)
 }
 
 priv fn check_world(raw: str, pins_json: str) -> Result<(), str> {

@@ -25,7 +25,10 @@ priv fn line_control(ch: u32) -> bool {
 /// Check a UTF-8 byte budget and reject line breaks and control characters.
 /// Empty text is valid; the caller decides whether a value is required.
 pub fn fits_line(text: str, max_bytes: u64) -> bool {
-    if text.len() > max_bytes { return false }
+    text.len() <= max_bytes && single_line(text)
+}
+
+priv fn single_line(text: str) -> bool {
     for ch in text.chars() {
         if line_control(ch) { return false }
     }

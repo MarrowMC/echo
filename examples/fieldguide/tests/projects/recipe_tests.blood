@@ -110,6 +110,32 @@ test "recipe navigation cannot save, resume or discard the manual form" {
     }
 }
 
+test "the ledger draws an item by registry ID without narrowing counts or guessing from labels" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let part = echo.Material { name: "Spare", quantity: 4294967295 }
+    provide { marrow.SimHost(sim) } {
+        material_line("manual", part, 16.0f32, 20.0f32, 180.0f32, INK)
+        for (i, id, kind, version) in [
+            (0u64, "minecraft:lever", "mod:tool", 1u32), (1u64, "minecraft:lever", "minecraft:item", 2u32),
+            (2u64, "minecraft:lever#pin", "minecraft:item", 1u32), (3u64, "minecraft:lever", "minecraft:item", 1u32)
+        ] {
+            part.item = .Some(echo.Ref { id: id.clone(), kind: kind.clone(), version })
+            material_line("row.$i", part, 16.0f32, 42.0f32 + i.to_f32() * 21.0f32, 180.0f32, INK)
+            assert glyph(sim, "row.$i") == "4294967295 x Spare"
+        }
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.item_draws.len() == 1 && st.item_draws[0].id == "row.3.icon"
+        let icon = st.item_draws[0]
+        assert icon.stack.id == "minecraft:lever" && icon.stack.count == 1
+        for label in st.glyphs {
+            if label.id == "row.3" { assert label.x >= icon.bounds.x + icon.bounds.w }
+            else { assert label.x == 16.0f32 }
+        }
+    })
+}
+
 test "minimum width picker pages ingredients safely and never applies an invalid selection" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

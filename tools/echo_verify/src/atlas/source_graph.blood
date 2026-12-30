@@ -50,7 +50,7 @@ priv fn query_callers(tree: SourceTree, targets: [str]) -> Result<Vec<Callers>, 
 // definitions and outgoing references are already recorded by the root pass.
 priv fn include_caller(tree: SourceTree, path: str, only: Option<str>) -> bool {
     if only is .Some(entry) { return path == entry }
-    !tree.sdk || !path.starts_with("$ECHO_PACKAGE/")
+    !tree.sdk || !path.starts_with("$SDK_ECHO/")
 }
 
 priv fn scan_sources(mut graph: SourceGraph, tree: SourceTree, only: Option<str> = .None) -> Result<(), str> needs { std.sys.Process } {
@@ -69,7 +69,10 @@ priv fn scan_sources(mut graph: SourceGraph, tree: SourceTree, only: Option<str>
         }
         if def.kind == "test" { continue }
         if targets.contains(def.name) { return .Err("Ambiguous symbol ${def.name}") }
-        targets.insert(move def.name, move def.file)
+        // Point client calls back to the real checkout, not the SDK mirror.
+        if tree.sdk && (try def.file.strip_prefix("$SDK_ECHO/")) is .Ok(path) {
+            targets.insert(move def.name, "$ECHO_PACKAGE/$path")
+        } else { targets.insert(move def.name, move def.file) }
     }
     let keys = targets.keys_view()
     let start = 0u64
@@ -118,7 +121,7 @@ priv fn source_graph(v: Verifier, move packages: Vec<str>) -> Result<SourceGraph
     scan_sources(mut graph, root)?
     let sdk = std.path.join(v.temp, "sdk")
     install_clients(v.root, v.rt, sources, targets, sdk)?
-    targets.push(ECHO_PACKAGE.clone())
+    targets.push(SDK_ECHO.clone())
     let tree = SourceTree { root: sdk.clone(), database: std.path.join(v.temp, "sdk-db"),
         env: move env, packages: move targets, sdk: true }
     scan_sources(mut graph, tree)?

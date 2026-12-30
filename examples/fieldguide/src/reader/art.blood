@@ -19,9 +19,26 @@ priv struct Diagram {
 priv struct Art {
     tiles: Map<str, Tile>
     diagrams: Map<str, Diagram>
+    covers: Option<Map<str, u64>> = .None
+}
+
+// The center of each 384 x 80 strip survives a narrow page. Cropping rather
+// than stretching keeps the pixel grid aligned at every GUI scale.
+priv fn cover(art: Art, page: str, x: f32, y: f32, w: f32) -> bool needs { marrow.Ui } {
+    let .Some(covers) = art.covers else { return false }
+    let .Some(row) = covers.get_view(page) else { return false }
+    if w < 1.0f32 || w > 384.0f32 { return false }
+    let key = content.id_hash_full("assets/fieldguide/textures/gui/journal.png")
+    let src = marrow.rect(std.f32.floor((384.0f32 - w) / 2.0f32), row.to_f32() * 80.0f32, w, 80.0f32)
+    marrow.Ui.sprite(key, src, marrow.rect(x, y, w, 80.0f32), 0xFFFFFFFFu32)
 }
 
 priv fn check_art(art: Art) -> Result<(), str> {
+    if art.covers is .Some(covers) {
+        for row in covers.values_view() {
+            if row >= 2 { return .Err("Invalid journal strip in $DIAGRAM_ASSET") }
+        }
+    }
     for tile in art.tiles.values_view() {
         if tile.rows.len() != 16 { return .Err("Expected 16 pixel rows") }
         for row in tile.rows {
@@ -57,9 +74,9 @@ priv fn stamp(tile: Tile, x: f32, y: f32, scale: f32) needs { marrow.Ui } {
 }
 
 priv fn picture(art: Art, visual: str, x: f32, y: f32, w: f32) needs { marrow.Ui } {
-    bevel(x, y, w, 82.0f32, 0x12202BFFu32, 0x0B131AFFu32, 0x435865FFu32)
+    bevel(x, y, w, 82.0f32, CLOTH, EDGE, RULE)
     let .Some(diagram) = art.diagrams.get_view(visual) else {
-        label("fallback", "Diagram unavailable", x + 12.0f32, y + 35.0f32, GOLD)
+        label("fallback", "Diagram unavailable", x + 12.0f32, y + 35.0f32, BRASS)
         return
     }
     let .Some(left) = art.tiles.get_view(diagram.left) else { return }
@@ -73,12 +90,12 @@ priv fn picture(art: Art, visual: str, x: f32, y: f32, w: f32) needs { marrow.Ui
     let base = top + size
     let gx = mid
     while gx < x + w - 4.0f32 {
-        fill(gx, y + 3.0f32, 1.0f32, 76.0f32, 0x1B2C37FFu32)
-        fill(mid - (gx - mid), y + 3.0f32, 1.0f32, 76.0f32, 0x1B2C37FFu32)
+        fill(gx, y + 3.0f32, 1.0f32, 76.0f32, 0x24464DFFu32)
+        fill(mid - (gx - mid), y + 3.0f32, 1.0f32, 76.0f32, 0x24464DFFu32)
         gx += 16.0f32
     }
     for i in 0u64..5u64 {
-        fill(x + 3.0f32, y + 8.0f32 + 16.0f32 * i.to_f32(), w - 6.0f32, 1.0f32, 0x1B2C37FFu32)
+        fill(x + 3.0f32, y + 8.0f32 + 16.0f32 * i.to_f32(), w - 6.0f32, 1.0f32, 0x24464DFFu32)
     }
     if diagram.link {
         fill(right_x - 6.0f32, top - 6.0f32, size + 12.0f32, size + 12.0f32, 0xFFBE4033u32)
@@ -90,7 +107,7 @@ priv fn picture(art: Art, visual: str, x: f32, y: f32, w: f32) needs { marrow.Ui
     }
     stamp(left, left_x, top, scale)
     stamp(right, right_x, top, scale)
-    let arrow = if diagram.link { GOLD } else { 0x617986FFu32 }
+    let arrow = if diagram.link { BRASS } else { SILVER }
     fill(mid - 10.0f32, y + 39.0f32, 20.0f32, 2.0f32, arrow)
     for i in 1u64..4u64 {
         let offset = i.to_f32() * 2.0f32

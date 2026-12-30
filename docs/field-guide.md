@@ -21,19 +21,31 @@ If you pinned **Direct power** before it included the stand, the old checklist r
 
 The preview is a colored diagram drawn inside the guide, not a hologram in the world. It does not force chunks to load, edit the world, check off a shopping list or confirm that a machine works. [Author your own build](library.md#publish-a-blueprint).
 
+## Browse mods
+
+Open the library with **G** and choose **Mods** (or **F9**). The list comes from Marrow, not the example book or an offline pack lock. It includes libraries, shows the version when known and distinguishes disabled or quarantined entries. A quarantined mod was stopped by the host. It cannot open a settings screen here.
+
+- **Tab** focuses the search box. Type any combination of name, ID and version. Use **Up/Down** to select, **Enter** for settings, or the page arrows to browse longer lists.
+- **Refresh** or **F5** reads the list again. Before opening settings, Echo checks the selected mod and its settings provider again. If either changed, choose again. If Marrow cannot supply a valid list, you can retry or return to the guide.
+- Try **Echo field guide → Settings**. Marrow opens its own screen. **Done** saves the defaults for the next guide you open. **Cancel** leaves those defaults alone. Both return to the filtered mod list. **Esc** goes back to the original guide search. In a project, F9 still resumes the pinned step.
+
+[Mod Menu](https://github.com/MarrowMC/modmenu) provides the title and pause menu entry when installed. The field guide never adds a second button there.
+
+A missing **Settings** button means there is no available editor for that row. For another mod, Marrow opens its own or its declared provider’s screen. The guide gives up input while that screen is active. Echo never opens someone else’s settings file.
+
 ## Reader settings
 
-Press **G**, then choose **Settings** or press **F8** in the main library. This changes the guide, not the game or the server. In the project editor F8 still saves the project.
+Press **G**, then choose **Settings** or press **F8** in the main library. This changes the current reader, not the mod defaults or the server. In the project editor F8 still saves the project.
 
 - **Page IDs** shows or hides the source name above an open lesson or article.
 - **Result details** cycles the subtitle below each search result: page type, source ID or hidden.
 - **Key hints** toggles the shortcut line below the guide. The shortcuts still work when the line is hidden.
 
-Use **Tab** to search settings. Use Up and Down to select a row, Enter to change it and **F7** to reset it to the default. Filtering does not discard edits. If you filter and press F8 together, Apply still saves the entire draft. A row change or reset waits for a fresh action on the new list. **Apply** or **F8** accepts all changes together. **Cancel**, **Esc** or the close button returns to your previous search without changing anything.
+Use **Tab** to search settings. Use Up and Down to select a row, Enter to change it and **F7** to reset it to the Marrow default read when this editor opened. Filtering does not discard edits. If you filter and press F8 together, Apply still saves the entire draft. A row change or reset waits for a fresh action on the new list. **Apply** or **F8** accepts all changes together. **Cancel**, **Esc** or the close button returns to your previous search without changing anything.
 
-**Guide only** lasts until the guide closes. **Local world** (`--world-save`) keeps settings for the current world and profile separately from projects and HUD layout. A rejected save keeps the draft open. If the save is temporarily unavailable, you can keep reading or cancel the pending settings request. Echo retries with bounded delays and opens an editable draft only after a definitive read. A damaged document stays untouched. Switching world or profile discards a pending draft. These three settings apply without restarting Minecraft.
+**Guide only** lasts until the guide closes. A new guide starts with Marrow’s defaults unless it has a saved profile. **Local world** (`--world-save`) keeps settings for the current world and profile separately from projects and HUD layout. A rejected save keeps the draft open. If the save is temporarily unavailable, you can keep reading or cancel the pending settings request. Echo retries with bounded delays and opens an editable draft only after a definitive read. A damaged document stays untouched. Switching world or profile discards a pending draft. These three settings apply without restarting Minecraft.
 
-**Building the example:** The client contributes two key bindings and English and Spanish labels for their actions and category. Even a single-card build includes these language files; it still omits the demo book and diagram atlas. No blocks or items are registered.
+**Building the example:** The client contributes two key bindings and English and Spanish labels for their actions and category. Even a single-card build includes these language files; it still omits the demo book, diagrams and journal artwork. No blocks or items are registered.
 
 ## Player HUD
 
@@ -165,6 +177,14 @@ For the full format, add a publisher folder under [examples/content](../examples
 
 Follow a direct anchor or a link to it, such as `coast:hint`, and the first page on that path opens. Otherwise the reader checks the subject’s descendants. It opens a single match, offers multiple matches, or reports no match. A broken typed link is an error, not a fuzzy search.
 
+## Change the journal design
+
+These are choices in the example client, not requirements for an Echo mod. The library supplies the selected page, playback, references and notebook. Your renderer can use those without copying the book, registering its controls or loading any of its art.
+
+- **Restyle the book:** [shared/ui.blood](../examples/fieldguide/src/shared/ui.blood) draws the paper, binding, bookmark, fields and controls. [reader/layout.blood](../examples/fieldguide/src/reader/layout.blood) places them. Leave the widget IDs intact if you want to keep the same keyboard and automation paths.
+- **Illustrate a page:** In [diagrams.json](../examples/fieldguide/assets/fieldguide/diagrams.json), `covers` maps a full anchor ID, including its fragment, to a zero-based strip in [journal.png](../examples/fieldguide/assets/fieldguide/textures/gui/journal.png). The two strips are 384 × 80 pixels each. Put the subject near the middle: a narrow preview can show only the central 139 pixels. The assignment follows the page across translations, not the translated title.
+- **Leave it out:** Omit `covers` or an individual entry. The library view falls back to the first diagram or plain text. A first-frame blueprint takes priority over cover art, and the guide drops previews that would crowd out the summary. Inside a lesson the actual step always determines the diagram or build.
+
 ## Build the indexes
 
 From the repository root, with the [pinned Blood compiler](../README.md#versions-and-upgrades), no game required:
@@ -243,9 +263,13 @@ The [native screen](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a3
 
 ## What the tests establish
 
-The [stable verification commands](../README.md#run-the-minecraft-proof) check the compiled grants for each storage mode, the two native bindings and their six localized entries. The driver checks the UI tree and captures frames. The [recorded runs](#loading-and-controls) predate the final search-focus refinements. Those were checked with the [headless workflow](../README.md#test-a-mod-without-minecraft), including an outside click, a refocus before the next tick and returning from another screen. Driver input, simulator input and the OS-level check above exercise different paths.
+The [stable verification commands](../README.md#run-the-minecraft-proof) check compiled grants for each storage mode, both native bindings and their localized entries. The driver checks the UI tree and captures frames. These Linux ARM64 runs used the separately built, unmodified Marrow host and driver. Marrow’s own `ParallelFeatureAccelTest` intermittently fails during the host build, before Minecraft launches. This is separate from the game results below. [SDK tests](../examples/fieldguide/tests/client/mods_tests.blood) also exercise disabled or quarantined entries, an interrupted settings request, typing while changing pages, and a provider opening a child screen. The live handoff check below exercises a second mod without linking it into Echo.
 
-- **Blueprint run (local):** the inspection-enabled client passed 599/599 scripted checks in Minecraft 26.4.1 on Marrow 0.3.7. Against a deliberately different platform the guide reported 1 match, 5 missing and 9 wrong. After two quarter-turns **and selecting the top layer**, both visible blocks matched. The driver set up the test world. The guide issued no placement commands. These two samples cover different sets of cells, not a repair of the stand.
+- **Marrow 0.3.26, Blood 0.0.26:** the default guide passed 460/460 live driver checks. The inspection, Keeper and world-save build passed 600/600 including relaunch. Both opened the native defaults screen, cancelled back to the same filtered list and edited F8 preferences separately. The HUD test waits for the selected widget’s heading before checking its controls.
+- **Marrow 0.3.26 with [Mod Menu 0.0.2](https://github.com/MarrowMC/modmenu/tree/17eee629b71057957736bdd5381355ba314c09f0):** two independently compiled packs ran together on Minecraft 26.4.1, Linux ARM64. From **Mods**, filter to `modmenu`, choose **Settings**, then **Done**. The same filtered list returns. Filter to `fieldguide`, choose **Settings**, change **Result details** from **Type** to **ID** and choose **Done**. The existing guide retains its style; the next guide shows IDs. The driver passed 70/70 checks, including the host-owned controls and the returning search. It did not alter a real player’s installation or test remote server settings.
+- **Earlier browser check, Marrow 0.3.15:** Minecraft 26.4.1 on Linux ARM64, Blood 0.0.23. The default guide passed 455/455 driver checks. Inspection with Keeper and world saves passed 595/595, including the second launch. Both searched the host’s real catalog, distinguished the Echo library from the field guide, opened the guide’s settings and returned to the filtered list. The original guide search survived. These are driver actions, not physical keystrokes.
+- Tab now visits buttons as well as text fields. Registering Close first made the space in a note activate the button. The note, item and quantity now precede buttons. The unchanged test typed all three and verified the saved note after restarting. One run alongside compilation timed out waiting for five frames (594/595); the same pack and script passed when run alone.
+- **Earlier blueprint run:** the inspection-enabled client passed 599/599 scripted checks in Minecraft 26.4.1 on Marrow 0.3.7. Against a deliberately different platform the guide reported 1 match, 5 missing and 9 wrong. After two quarter-turns **and selecting the top layer**, both visible blocks matched. The driver set up the test world. The guide issued no placement commands. These two samples cover different sets of cells, not a repair of the stand.
 - The 0.3.7 single-card pack contains the authored file, two indexes and two language files, no example atlas or shortcut list. Before the addition of native key labels, a separate build with only [one card](../examples/starter/woodshop/logs.json) and two generated indexes showed both grain directions. The player could open **About: Oak Log**, pin the article, add 12 logs and return to the same page. With no recipe provider, F7 left the notebook open. Rebuilding from the whole starter folder produced the same pack and both lockfiles byte for byte on this host.
 - The [settings scenario](../tools/echo_verify/src/scenarios/guide.blood) changes a filtered result from **Article** to its source ID, cancels a reset and checks that the guide kept the original search. Closing the default guide dropped the change. The world-save run with Keeper and inspection restored it in a second process, then reset it. [Simulator tests](../examples/fieldguide/tests/client/settings_tests.blood) cover rejected writes, damaged saves and a profile switch.
 - The [default guide run](../tools/echo_verify/src/scenarios/guide.blood) exercised translations, search, navigation, keyboard recipe selection and clearing session projects on close. Both session packs opened the HUD with H and from the library, resized a widget and cancelled a reset without losing the applied layout.

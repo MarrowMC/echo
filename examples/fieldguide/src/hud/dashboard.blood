@@ -166,12 +166,12 @@ priv fn overlay(mut board: Dashboard) needs { marrow.Ui } {
         board.occupied.push(r)
         let scale = widget.scale.to_f32() / 100.0f32
         let height = r.h - 3.0f32 * scale
-        fill(r.x, r.y, r.w, height, 0x101D29E6u32)
-        fill(r.x, r.y, 2.0f32 * scale, height, MINT)
+        fill(r.x, r.y, r.w, height, 0x152E36E6u32)
+        fill(r.x, r.y, 2.0f32 * scale, height, BRASS)
         let x = r.x + 8.0f32 * scale
         marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, height))
-        marrow.Ui.glyph_run(meter.label_id, meter.label, x, r.y + 6.0f32 * scale, 0, scale, MINT, marrow.GLYPH_FLAG_SHADOW)
-        marrow.Ui.glyph_run(meter.value_id, meter.text, x, r.y + 18.0f32 * scale, 0, scale, INK, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run(meter.label_id, meter.label, x, r.y + 6.0f32 * scale, 0, scale, BRASS, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run(meter.value_id, meter.text, x, r.y + 18.0f32 * scale, 0, scale, CHALK, marrow.GLYPH_FLAG_SHADOW)
         marrow.Ui.pop_clip()
     }
 }
