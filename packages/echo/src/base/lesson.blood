@@ -43,6 +43,7 @@ pub struct Page {
     pub frames: Vec<Frame>
     /// As authored, including unavailable destinations for author diagnostics.
     pub links: Vec<Ref>
+    /// The body below the summary, in reading order. `section_text` gives the words of one.
     pub sections: Vec<Section>
     priv captions: Vec<str>
     priv texts: Vec<str>

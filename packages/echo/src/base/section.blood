@@ -12,6 +12,7 @@ pub enum SectionKind { Heading, Text, Bullet, Step, Note, Embed }
 pub struct Section {
     /// Translations, links and bookmarks use this name, never the position.
     pub id: str
+    /// How the section reads: a heading, a paragraph, a bullet, a numbered step, a note or an embed.
     pub kind: SectionKind = .Text
     /// What this section shows or is about: an item, a recipe, a build or a kind of your own.
     /// An embed needs one. A consumer that cannot show it still has the text.
