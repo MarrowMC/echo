@@ -29,6 +29,44 @@ priv fn check_rows(text: view str, w: f32) needs { marrow.Ui } {
     assert row == body.rows.len()
 }
 
+test "a translated article title shrinks before the source ID and grows again on resize" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let anchor = echo.Ref { id: "harbor:signal#test", kind: "guide:step", version: 1 }
+    let draft = echo.Catalog.new()
+    assert draft.add(anchor, .None).is_ok()
+    let page = article(anchor)
+    let title = "Lámpara del puerto"
+    page.editions[0].title = title.clone()
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move draft), [move page], "en_us") else { assert false; return }
+    let desk = reading_fixture()?
+    desk.reader = move reader
+    assert desk.reader.enter(0)
+    provide { marrow.SimHost(sim) } {
+        let size = width(title)
+        let previous = 0.0f32
+        for sw in [292i32, 640i32] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = sw })
+            marrow.sim_advance_frame(sim)
+            let _ = render(mut desk)
+            assert glyph(sim, "heading") == title && glyph(sim, "anchor") == anchor.id
+            let scale = std.sync.Shared.with_mutex<marrow.SimState, f32>(sim, |mut st: marrow.SimState| {
+                let right = 0.0f32
+                let source = 0.0f32
+                let drawn = 0.0f32
+                for g in st.glyphs {
+                    if g.id == "heading" { drawn = g.scale; right = g.x + size * drawn }
+                    if g.id == "anchor" { source = g.x }
+                }
+                assert right + 4.0f32 <= source
+                drawn
+            })
+            assert scale >= 1.0f32 && scale > previous
+            previous = scale
+        }
+    }
+}
+
 test "paragraph wraps match whole-prefix fits at and between glyph boundaries" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

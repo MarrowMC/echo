@@ -15,11 +15,13 @@ priv fn GuideRun.start() -> GuideRun {
 
 priv fn guide_id(widget: str) -> str { "mod:fieldguide/$widget" }
 
-priv fn GuideRun.observe(mut r: GuideRun, widget: str) {
-    let id = std.json.encode(guide_id(widget))
+priv fn GuideRun.observe_id(mut r: GuideRun, target: str) {
+    let id = std.json.encode(target)
     r.steps.push("{\"type\":\"wait\",\"tree_has\":$id}")
     r.steps.push("{\"type\":\"tree\"}")
 }
+
+priv fn GuideRun.observe(mut r: GuideRun, widget: str) { r.observe_id(guide_id(widget)) }
 
 // Direct widget edits run on draw. Key taps and typed characters share the
 // input queue and must reach a tick before the UI's next observation.
@@ -158,23 +160,30 @@ priv fn GuideRun.session_projects(mut r: GuideRun, extended: bool) {
     r.expect(EMPTY_PROJECTS)
 }
 
+// Selection is applied at the end of a HUD pass. Wait for the controls
+// belonging to that widget, not an arbitrary number of rendered frames.
+priv fn GuideRun.select_widget(mut r: GuideRun, slot: str) {
+    r.click(slot, "$slot.selected")
+}
+
 priv fn GuideRun.layout(mut r: GuideRun, progress: str = "") {
     r.key("H", "hud_apply")
     r.labels(["HUD layout", "Frame time", "Timer", "100%"])
     r.expect(if progress != "" { "Local world" } else { "Session only" })
     r.code(32)
-    r.expect("Hide")
-    r.key("Tab")
-    r.expect("Show")
+    r.at("hud_toggle.text", "Hide")
+    r.key("Tab", "widget.1.selected")
+    r.at("widget.1.selected", "Editing: Timer")
+    r.at("hud_toggle.text", "Show")
     r.click("hud_toggle")
-    r.expect("Hide")
+    r.at("hud_toggle.text", "Hide")
     r.anchor(2, "Top right")
     r.click("anchor.8")
     r.anchor(8, "Bottom right")
     r.click("hud_grow")
     r.expect("125%")
     if progress != "" {
-        r.click("widget.2")
+        r.select_widget("widget.2")
         r.expect(progress)
         r.anchor(6, "Bottom left")
         r.at("widget.2.state", "Off")
@@ -194,8 +203,27 @@ priv fn GuideRun.layout(mut r: GuideRun, progress: str = "") {
 priv fn GuideRun.reader_settings(mut r: GuideRun, persistent: bool) {
     r.text("search", "tide")
     r.labels(["1 result", "Channel crossing", "Article"])
+    r.click("mods", "mods.search")
+    r.text("mods.search", "echo")
+    r.at("mods.status.echo", "Library")
+    r.absent("mods.config.echo")
+    r.capture("mods")
+    r.text("mods.search", "fieldguide")
+    r.at("mods.name.fieldguide", "Echo field guide")
+    r.at("mods.status.fieldguide", "Enabled")
+    // The loader, not the guide, owns this screen and its controls.
+    r.click("mods.config.fieldguide")
+    let cancel = "mod:marrow/marrow.cfg.fieldguide.cancel"
+    r.observe_id(cancel)
+    r.steps.push(text_node("", cancel, "Button"))
+    r.absent("settings.apply")
+    r.capture("marrow-defaults")
+    r.act(.Widget, "{\"type\":\"click\",\"id\":${std.json.encode(cancel)}}", "mods.search")
+    r.at("mods.count", "1 found")
+    r.key("Escape", "search")
+    r.labels(["1 result", "Channel crossing", "Article"])
     r.click("settings")
-    r.expect("Settings")
+    r.expect("Reader settings")
     r.expect(if persistent { "Local world" } else { "Guide only" })
     r.labels(["Page IDs", "Result details", "Key hints", "No pending changes"])
     r.capture("settings")
@@ -275,14 +303,14 @@ priv fn GuideRun.projects(mut first: GuideRun, mut again: GuideRun, extended: bo
     again.labels(["Frame time", "Timer", "Materials", progress.clone()])
     again.capture("hud-restored")
     again.key("H", "hud_apply")
-    again.click("widget.1")
+    again.select_widget("widget.1")
     again.anchor(8, "Bottom right")
     again.labels(["125%", "Hide"])
-    again.click("widget.2")
+    again.select_widget("widget.2")
     again.anchor(0, "Top left")
     again.labels(["100%", "Hide"])
     if inspect {
-        again.click("widget.3")
+        again.select_widget("widget.3")
         again.anchor(2, "Top right")
         again.labels(["Block info", "125%", "Hide"])
     }
@@ -459,8 +487,12 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.command("forceload add 8 8", 50)
     r.command("fill 4 78 3 12 78 11 minecraft:stone")
     r.command("setblock 8 80 8 minecraft:redstone_lamp")
-    r.command("tp @p 8.5 79 5.5 0 0", 140)
-    r.labels(["Redstone Lamp", "minecraft:redstone_lamp", "Light: Off"])
+    r.command("tp @p 8.5 79 5.5 0 0")
+    // The crosshair can still be over the old block. Wait for the lamp's
+    // reading, not the generic card or a guessed number of rendered frames.
+    r.observe("detail.meter:light")
+    r.labels(["Redstone Lamp", "minecraft:redstone_lamp"])
+    r.at("detail.meter:light", "Light: Off")
     if extended { r.expect("Tip: Try a lever") } else { r.absent("detail.keeper:") }
     r.capture("inspection-off")
     r.command("setblock 9 80 8 minecraft:redstone_block", 50)
@@ -497,7 +529,7 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     let slot = if persistent { "widget.3" } else { "widget.2" }
     r.key("H", "hud_apply")
     r.absent("inspect.")
-    r.click(slot)
+    r.select_widget(slot)
     r.labels(["Block info", "Hide"])
     r.click("hud_toggle")
     r.click("hud_apply")
@@ -505,7 +537,7 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.absent("inspect.")
     r.absent("detail.")
     r.key("H", "hud_apply")
-    r.click(slot)
+    r.select_widget(slot)
     r.at("${slot}.state", "Off")
     r.click("hud_toggle")
     r.at("${slot}.state", "On")
@@ -563,13 +595,13 @@ priv fn GuideRun.session(mut r: GuideRun, extended: bool, inspect: bool) {
     r.key("G", "search")
     r.click("hud_layout")
     r.expect("HUD layout")
-    r.click("widget.1")
+    r.select_widget("widget.1")
     r.anchor(8, "Bottom right")
     if inspect {
-        r.click("widget.2")
+        r.select_widget("widget.2")
         r.anchor(2, "Top right")
     }
-    r.click("widget.0")
+    r.select_widget("widget.0")
     r.anchor(0, "Top left")
     r.click("hud_reset")
     r.at("widget.0.state", "Off")

@@ -114,11 +114,12 @@
     {
       "title": "HUD & preferences",
       "layer": "Features",
-      "role": "Share labeled samples, resolve widget profiles and validate setting changes. A consuming mod decides storage and visibility.",
+      "role": "Share labeled samples, resolve widget profiles, validate setting changes and check mod settings routes. A consuming mod decides storage and visibility.",
       "files": [
         "packages/echo/src/features/ui/signal.blood",
         "packages/echo/src/features/ui/hud.blood",
-        "packages/echo/src/features/ui/settings.blood"
+        "packages/echo/src/features/ui/settings.blood",
+        "packages/echo/src/features/ui/mods.blood"
       ]
     },
     {
@@ -159,6 +160,15 @@
       ]
     },
     {
+      "title": "Mod browser",
+      "layer": "Clients",
+      "role": "Decode the live Marrow catalog, search the list and route settings to the current owner without editing another mod.",
+      "files": [
+        "examples/fieldguide/src/mods/catalog.blood",
+        "examples/fieldguide/src/mods/browser.blood"
+      ]
+    },
+    {
       "title": "Spatial preview",
       "layer": "Clients",
       "role": "Project the visible page, rotate, select heights and draw a legend. Resolve crosshair facts only through the optional read adapter.",
@@ -180,7 +190,7 @@
     {
       "title": "HUD & settings editors",
       "layer": "Clients",
-      "role": "Apply player preferences, present dashboard samples, edit a layout and save or discard pending changes.",
+      "role": "Publish Marrow configuration defaults, edit local reader overrides and arrange HUD widgets.",
       "files": [
         "examples/fieldguide/src/hud/dashboard.blood",
         "examples/fieldguide/src/hud/hud_editor.blood",
@@ -251,7 +261,8 @@
       "layer": "Tools",
       "role": "Inspect real authored files with the game’s resolver. Export validated indexes and the exact input bytes for staging.",
       "files": [
-        "tools/echo_index/src/main.blood"
+        "tools/echo_index/src/main.blood",
+        "tools/echo_index_lib/src/lib.blood"
       ]
     },
     {
@@ -349,6 +360,7 @@
         "tests/reader/content/section_tests.blood",
         "tests/reader/core/session_tests.blood",
         "tests/reader/interface/settings_tests.blood",
+        "tests/reader/interface/mods_tests.blood",
         "tests/reader/interface/signal_tests.blood",
         "tests/reader/core/snapshot_tests.blood",
         "tests/reader/core/contracts_tests.blood",
@@ -375,6 +387,7 @@
         "examples/fieldguide/tests/client/session_tests.blood",
         "examples/fieldguide/tests/client/settings_tests.blood",
         "examples/fieldguide/tests/reader/section_tests.blood",
+        "examples/fieldguide/tests/client/mods_tests.blood",
         "examples/fieldguide/tests/reader/text_tests.blood"
       ]
     },
@@ -397,7 +410,7 @@
       "layer": "Proof",
       "role": "Test real assets, process boundaries, verification order, ownership checks and scenario controls.",
       "files": [
-        "tools/echo_index/tests/index_tests.blood",
+        "tools/echo_index_lib/tests/index_tests.blood",
         "tools/echo_verify/tests/packs/artifacts_tests.blood",
         "tools/echo_verify/tests/atlas_tests.blood",
         "tools/echo_verify/tests/packs/bindings_tests.blood",
@@ -453,6 +466,7 @@
       "files": [
         "examples/fieldguide/assets/fieldguide/book.json",
         "examples/fieldguide/assets/fieldguide/diagrams.json",
+        "examples/fieldguide/assets/fieldguide/textures/gui/journal.png",
         "examples/fieldguide/assets/fieldguide/lang/en_us.json",
         "examples/fieldguide/assets/fieldguide/lang/es_es.json",
         "examples/inspector/assets/inspector/queries.json",
@@ -495,6 +509,7 @@
         "tests/waypoint/marrow.blood",
         "tests/waypoint/package.blood",
         "tools/echo_index/package.blood",
+        "tools/echo_index_lib/package.blood",
         "tools/echo_verify/package.blood",
         "workspace.blood"
       ]
@@ -549,6 +564,11 @@
       "source": "examples/fieldguide/package.blood",
       "target": "packages/echo/package.blood",
       "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "examples/fieldguide/marrow.blood",
+      "target": "examples/fieldguide/src/shared/preferences.blood",
+      "reason": "has_config_screen exposes the guide’s pure config_schema to Marrow"
     },
     {
       "source": "examples/fieldguide/marrow.blood",
@@ -687,8 +707,23 @@
     },
     {
       "source": "tools/echo_index/package.blood",
+      "target": "tools/echo_index_lib/package.blood",
+      "reason": "wraps the shared indexer library"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "tools/echo_index_lib/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "tools/echo_index_lib/package.blood",
       "target": "packages/echo/package.blood",
       "reason": "depends on the one Echo package"
+    },
+    {
+      "source": "tools/echo_index_lib/package.blood",
+      "target": "tools/echo_index_lib/src/lib.blood",
+      "reason": "starting file for this package"
     },
     {
       "source": "tools/echo_index/package.blood",
@@ -702,7 +737,7 @@
     },
     {
       "source": "tools/echo_verify/package.blood",
-      "target": "tools/echo_index/package.blood",
+      "target": "tools/echo_index_lib/package.blood",
       "reason": "links the indexer"
     },
     {
@@ -843,7 +878,12 @@
     {
       "source": "examples/fieldguide/src/reader/book.blood",
       "target": "examples/fieldguide/assets/fieldguide/diagrams.json",
-      "reason": "loads the optional diagram atlas"
+      "reason": "loads the optional diagram atlas and cover assignments"
+    },
+    {
+      "source": "examples/fieldguide/src/reader/art.blood",
+      "target": "examples/fieldguide/assets/fieldguide/textures/gui/journal.png",
+      "reason": "draws the assigned cover at native pixel scale"
     },
     {
       "source": "examples/fieldguide/src/client/controls.blood",
@@ -1209,6 +1249,41 @@
           "title": "Apply or discard",
           "file": "examples/fieldguide/src/shared/preferences.blood",
           "detail": "The consumer owns the profile, defaults and write boundary."
+        }
+      ]
+    },
+    {
+      "title": "Browse installed mods",
+      "steps": [
+        {
+          "title": "Read the host",
+          "file": "examples/fieldguide/src/mods/catalog.blood",
+          "detail": "Decode a bounded Marrow snapshot. Include libraries, not virtual grouping labels."
+        },
+        {
+          "title": "Resolve settings",
+          "file": "packages/echo/src/features/ui/mods.blood",
+          "detail": "Match by ID, not display name. Both the target and provider must be enabled."
+        },
+        {
+          "title": "Open a row",
+          "file": "examples/fieldguide/src/mods/browser.blood",
+          "detail": "Recheck the two identities against a fresh snapshot before asking Marrow to open the target."
+        },
+        {
+          "title": "Use the owner’s schema",
+          "file": "examples/fieldguide/src/shared/preferences.blood",
+          "detail": "For the guide, Marrow renders the exported schema and saves defaults. F8 only overrides the reader."
+          },
+          {
+          "title": "Yield input",
+          "file": "examples/fieldguide/src/client/lifecycle.blood",
+          "detail": "Suspend drawing and input until a child screen returns."
+        },
+        {
+          "title": "Test the boundary",
+          "file": "examples/fieldguide/tests/client/mods_tests.blood",
+          "detail": "Reject changed providers, handle a denied request and restore the filtered list."
         }
       ]
     },

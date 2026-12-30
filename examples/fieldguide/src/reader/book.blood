@@ -14,15 +14,6 @@ priv struct Book {
 
 priv fn can_switch_language(book: Book) -> bool { book.locales.len() > 1 }
 
-// A tick requests focus and the next draw applies it.
-@derive(Copy)
-priv enum SearchFocus { Idle, Requested, Focused }
-
-// A tick queues Enter for the next draw. Ignored lasts through the next tick,
-// which may still see the Enter that Search lost with its focus.
-@derive(Copy)
-priv enum EnterKey { Idle, Queued, Ignored }
-
 @derive(Copy)
 priv enum Survey {
     Idle
@@ -64,8 +55,9 @@ priv struct Desk {
     language: u64
     style: ReadingStyle = default_style()
     last_ms: Option<u64> = .None
-    search: SearchFocus = .Idle
-    enter: EnterKey = .Idle
+    search: SearchGuard = SearchGuard {}
+    focus_requested: bool = false
+    enter: bool = false
     message: str = ""
     inspected: Option<Inspected> = .None
 }
@@ -74,8 +66,9 @@ priv struct Desk {
 // a blur, so the first Enter after the library returns still counts.
 priv fn leave_search(mut desk: Desk) needs { marrow.Ui } {
     marrow.Ui.set_focus(0)
-    desk.search = .Idle
-    desk.enter = .Idle
+    desk.search = SearchGuard {}
+    desk.focus_requested = false
+    desk.enter = false
 }
 
 // A check is opt-in and anchored at the exact last displayed hit. Merely
@@ -116,12 +109,13 @@ priv fn open_desk() -> Result<Desk, str> needs { marrow.Assets, marrow.Core } {
         tiles: Map.new<str, Tile>(), diagrams: Map.new<str, Diagram>()
     }
     check_art(art)?
-    .Ok(Desk { book: move book, art: move art, reader: move reader, language })
+    .Ok(Desk { book: move book, art: move art, reader: move reader, language, style: configured_style() })
 }
 
 priv enum Action {
     Idle
     Close
+    Mods
     Settings
     Layout
     Projects
@@ -150,11 +144,11 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
         desk.plan = PlanView {}
     }
     match move action {
-        .Idle | .Close | .Settings | .Layout | .Projects => (),
+        .Idle | .Close | .Mods | .Settings | .Layout | .Projects => (),
         .Back => { let _ = desk.reader.back() },
         .Related => { let _ = desk.reader.open_related() },
-        .Submit => { desk.enter = .Queued },
-        .Focus => { desk.search = .Requested },
+        .Submit => { desk.enter = true },
+        .Focus => { desk.focus_requested = true },
         .SearchAndOpen(text) => {
             desk.reader.search(text)
             let _ = desk.reader.enter(0)

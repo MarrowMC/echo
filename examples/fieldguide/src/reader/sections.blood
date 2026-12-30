@@ -106,7 +106,7 @@ priv fn embedded_plan(model: echo.Blueprint, id: str, x: f32, y: f32, w: f32) ne
     let total = model.count()
     let plan = drawing(model, PlanView {}, 0, total, w, PLAN_ROOM)
     paint_plan(plan, x, y, w, PLAN_ROOM)
-    if plan.shown < total { label("${id}.count", "${plan.shown}/$total", x + 3.0f32, y + 3.0f32, MUTED) }
+    if plan.shown < total { label("${id}.count", "${plan.shown}/$total", x + 3.0f32, y + 3.0f32, SILVER) }
 }
 
 // True when the player chose the link of this section.
@@ -114,24 +114,21 @@ priv fn draw_passage(reader: echo.Reader, section: echo.Section, passage: Passag
     let ty = y
     match passage.kind {
         .Heading | .Text => (),
-        .Bullet => fill(x + 2.0f32, y + 3.0f32, 3.0f32, 3.0f32, MINT),
-        .Step => label("${id}.mark", passage.mark, x, y, MINT),
-        .Note => {
-            fill(x, y, w, passage.h, 0x1D2B35FFu32)
-            ty += 5.0f32
-        },
-        .Embed => {
-            bevel(x, y, w, passage.h, 0x12202BFFu32, 0x0B131AFFu32, 0x435865FFu32)
+        .Bullet => fill(x + 2.0f32, y + 3.0f32, 3.0f32, 3.0f32, RUST),
+        .Step => label("${id}.mark", passage.mark, x, y, RUST),
+        .Note | .Embed => {
+            fill(x, y, w, passage.h, LEAF)
             ty += 5.0f32
         },
     }
     if passage.build is .Some(parent) && section.subject is .Some(build) {
         if reader.snapshot().blueprint(parent, build) is .Some(model) {
+            fill(x + 3.0f32, y + 3.0f32, w - 6.0f32, PLAN_ROOM, CLOTH)
             embedded_plan(model, id, x + 3.0f32, y + 3.0f32, w - 6.0f32)
         }
         ty += PLAN_ROOM + 3.0f32
     }
-    let color = if passage.kind == .Heading { GOLD } else { INK }
+    let color = if passage.kind == .Heading { CLOTH } else { INK }
     for row in 0..passage.rows.len() {
         label("${id}.$row", passage.rows[row], x + passage.indent, ty, color)
         ty += 12.0f32
@@ -140,7 +137,7 @@ priv fn draw_passage(reader: echo.Reader, section: echo.Section, passage: Passag
     let lx = x + passage.indent
     let area = marrow.rect(lx, ty - 1.0f32, std.num.min(width(title), w - passage.indent), 11.0f32)
     let event = marrow.Ui.sense("${id}.link", .Button, title, area)
-    let tint = if event.hovered { INK } else { MINT }
+    let tint = if event.hovered { RUST } else { TEAL }
     clipped("${id}.link.text", title, lx, ty, area.w, tint)
     fill(lx, ty + 9.0f32, area.w, 1.0f32, tint)
     event.clicked
@@ -200,8 +197,8 @@ priv fn draw_body(mut desk: Desk, area: marrow.Rect) -> Action needs { marrow.Ui
     if total > area.h {
         let thumb = std.num.max(8.0f32, std.f32.floor(area.h * area.h / total))
         let travel = std.f32.floor((area.h - thumb) * offset / (total - area.h))
-        fill(area.x + area.w + 2.0f32, area.y, 2.0f32, area.h, EDGE)
-        fill(area.x + area.w + 2.0f32, area.y + travel, 2.0f32, thumb, 0x627884FFu32)
+        fill(area.x + area.w + 2.0f32, area.y, 2.0f32, area.h, RULE)
+        fill(area.x + area.w + 2.0f32, area.y + travel, 2.0f32, thumb, MUTED)
     }
     let _ = desk.reader.read_to(top)
     move action

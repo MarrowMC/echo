@@ -6,6 +6,7 @@ priv enum SettingAction { Idle, Change, Reset, Apply, Cancel }
 priv struct SettingsEditor {
     schema: content.CfgSchema
     draft: echo.Settings
+    search: SearchGuard = SearchGuard {}
     scope: SaveScope
     selected: u64 = 0
     pending: SettingAction = .Idle
@@ -15,6 +16,7 @@ priv struct SettingsEditor {
 
 priv enum View {
     Reading
+    Mods { browser: ModBrowser }
     OpenSettings { scope: SaveScope }
     Settings { editor: SettingsEditor }
     Layout
@@ -42,6 +44,7 @@ priv struct App {
 // A client tick and its HUD pass may see different world or profile settings.
 priv fn retire_stale(mut app: App) -> bool needs { marrow.Core, marrow.Ui } {
     let stale = match app.view {
+        .Mods(b) => b.scope != current_scope(),
         .Editing(e) => e.journal.scope != current_scope(),
         .Settings(e) => e.scope != current_scope(),
         .Opening(scope) => scope != current_scope(),

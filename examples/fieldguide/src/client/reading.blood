@@ -1,12 +1,19 @@
 namespace fieldguide
 
+priv fn open_mods(mut app: App) needs { marrow.Core, marrow.Ui } {
+    leave_search(mut app.desk)
+    app.accepts = .Neither
+    app.view = .Mods(ModBrowser { scope: current_scope(), data: load_mods() })
+}
+
 priv fn read_frame(mut app: App, accepts: Accepts) -> bool needs { marrow.Core, marrow.Ui, marrow.Assets } {
     advance_reader(mut app.desk)
     let action = render(mut app.desk, accepts is .Reader)
-    if app.desk.enter is .Queued { app.desk.enter = .Idle }
+    app.desk.enter = false
     if !(accepts is .Reader || accepts is .ReaderTextOnly) { action = .Idle }
     match move action {
         .Close => return false,
+        .Mods => open_mods(mut app),
         .Settings => open_settings(mut app),
         .Layout => { leave_search(mut app.desk); app.view = .Layout },
         .Projects => { leave_search(mut app.desk); app.view = .Opening(current_scope()) },
@@ -24,9 +31,10 @@ priv fn advance_reader(mut desk: Desk) needs { marrow.Core, marrow.Ui } {
     let now = marrow.Core.wall_time_ns() / 1000000u64
     if desk.last_ms is .Some(last) && now >= last { desk.reader.advance(now - last) }
     desk.last_ms = .Some(now)
-    if desk.search is .Requested {
+    if desk.focus_requested {
         marrow.Ui.set_focus(std.hash.xxh64("mod:fieldguide/search", 0))
-        desk.search = .Focused
+        desk.focus_requested = false
+        desk.search.focused = true
     }
 }
 
@@ -47,7 +55,7 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
     } else {
         if marrow.Input.key_just_pressed(marrow.KEY_TAB) { return .Focus }
         if can_switch_language(desk.book) && marrow.Input.key_just_pressed(marrow.KEY_F7) { return .Language }
-        if !(desk.enter is .Ignored) && marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
+        if !desk.search.ignore_tick && marrow.Input.key_just_pressed(marrow.KEY_ENTER) { return .Submit }
         if marrow.Input.key_just_pressed(marrow.KEY_DELETE) { return .Search("") }
         if desk.book.shortcuts.len() > 0 && marrow.Input.key_just_pressed(marrow.KEY_PAGE_UP) { return .Follow(desk.book.shortcuts[0].target.clone()) }
         if desk.book.shortcuts.len() > 1 && marrow.Input.key_just_pressed(marrow.KEY_PAGE_DOWN) { return .Follow(desk.book.shortcuts[1].target.clone()) }
@@ -64,7 +72,7 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
 
 priv fn guide_keys(mut app: App) needs { marrow.Input, marrow.Assets, marrow.Ui } {
     let action = keyboard(app.desk)
-    if app.desk.enter is .Ignored { app.desk.enter = .Idle }
+    app.desk.search.ignore_tick = false
     if action is .Back || action is .Follow(_) { leave_search(mut app.desk) }
     // These put other controls under a click that is already queued.
     if action is .Back || action is .Language || action is .Follow(_) || action is .Search(_) { app.accepts = .Neither }

@@ -115,7 +115,7 @@ priv fn error_closed(error: str) -> bool needs { marrow.Ui } {
     let (sw, sh) = marrow.Ui.viewport()
     let .Some(r) = bounds(sw, sh) else { return small_window() }
     if window(r, "Cannot open", sw, sh) { return true }
-    clipped("error", error, r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, GOLD)
+    clipped("error", error, r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, RUST)
     false
 }
 
@@ -157,6 +157,7 @@ priv fn draw_client(
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
     inspection: bool, inspect: (mut Dashboard, bool) -> ()
 ) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
+    if marrow.Ui.is_screen_suspended() { return }
     with_client(persistent || inspection, |mut client: Client| {
         if hidden(client) {
             if client.hud.is_some() { retire_dashboard(mut client, current_scope()) }

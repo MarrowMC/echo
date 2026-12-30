@@ -1,4 +1,8 @@
 {
+  "covers": {
+    "harbor:signal#test": 0,
+    "voyage:channel#jetty": 1
+  },
   "tiles": {
     "socket": {
       "palette": [

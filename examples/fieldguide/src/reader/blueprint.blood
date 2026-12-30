@@ -117,10 +117,10 @@ priv fn paint_plan(page: Drawing, x: f32, y: f32, w: f32, h: f32) needs { marrow
     let oy = y + std.f32.floor((h - rise * scale) / 2.0f32)
     marrow.Ui.push_clip(marrow.rect(x, y, w, h))
     for col in 1..(w / 12.0f32).to_u64() {
-        fill(x + col.to_f32() * 12.0f32, y, 1.0f32, h, 0x1C303FFFu32)
+        fill(x + col.to_f32() * 12.0f32, y, 1.0f32, h, 0x24464DFFu32)
     }
     for row in 1..(h / 12.0f32).to_u64() {
-        fill(x, y + row.to_f32() * 12.0f32, w, 1.0f32, 0x1C303FFFu32)
+        fill(x, y + row.to_f32() * 12.0f32, w, 1.0f32, 0x24464DFFu32)
     }
     fill(ox, oy + rise * scale - 1.0f32, span * scale, 1.0f32, 0x0C1822FFu32)
     for v in page.voxels[0..page.shown] {
@@ -150,7 +150,7 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
     let page = drawing(model, pose, first + start, total - start, canvas, height)
     let shown = page.shown
     let paged = start != 0 || shown < total
-    bevel(x, y, w, 82.0f32, 0x12202BFFu32, 0x0B131AFFu32, 0x435865FFu32)
+    bevel(x, y, w, 82.0f32, CLOTH, EDGE, RULE)
     paint_plan(page, x + 3.0f32, y + 3.0f32, canvas, height)
     // Never truncate a numeric denominator into a different, plausible total.
     let check_width = if can_check { 42.0f32 } else { 0.0f32 }
@@ -158,7 +158,7 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
         let box = marrow.rect(x + 4.0f32, y + height + 4.0f32, 38.0f32, 13.0f32)
         let event = marrow.Ui.sense("blueprint.check", .Button, "Check", box)
         fill(box.x, box.y, box.w, box.h, if event.hovered { 0x367D74FFu32 } else { 0x24554FFFu32 })
-        centered("blueprint.check.text", "Check", box.x, box.y + 2.0f32, box.w, INK)
+        centered("blueprint.check.text", "Check", box.x, box.y + 2.0f32, box.w, CHALK)
         if event.clicked {
             action = .Inspect(PlanView { survey: .Requested { first: first + start, count: shown }, ..pose })
         }
@@ -166,7 +166,7 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
     let count = "$shown/$total"
     if width(count) > canvas - check_width { count = "$shown shown" }
     let count_x = x + 3.0f32 + check_width + std.num.max(0.0f32, std.f32.floor((canvas - check_width - width(count)) / 2.0f32))
-    clipped("blueprint.count", count, count_x, y + height + 6.0f32, rx - count_x - 4.0f32, MUTED)
+    clipped("blueprint.count", count, count_x, y + height + 6.0f32, rx - count_x - 4.0f32, SILVER)
     fill(rx - 4.0f32, y + 4.0f32, 1.0f32, height + 11.0f32, 0x395360FFu32)
     let title_w = rail
     if paged {
@@ -174,11 +174,11 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
         let size = width(offset)
         if size < rail - 12.0f32 {
             title_w -= size + 3.0f32
-            label("blueprint.offset", offset, rx + rail - size, y + 4.0f32, MUTED)
+            label("blueprint.offset", offset, rx + rail - size, y + 4.0f32, SILVER)
         }
     }
-    clipped("blueprint.name", model.name(), rx, y + 4.0f32, title_w, GOLD)
-    clipped("blueprint.view", "$scope / ${pose.turns * 90}", rx, y + 16.0f32, rail, MINT)
+    clipped("blueprint.name", model.name(), rx, y + 4.0f32, title_w, BRASS)
+    clipped("blueprint.view", "$scope / ${pose.turns * 90}", rx, y + 16.0f32, rail, SILVER)
     let colors = page.colors
     let legend = if pose.legend < colors { pose.legend } else { 0u64 }
     let room = if colors > 3 { rail - 21.0f32 } else { rail }
@@ -193,8 +193,8 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
         fill(rx + 5.0f32, ty + 2.0f32, 2.0f32, 5.0f32, paint.right)
         let amount = "x${entry.count}"
         let end = room - width(amount)
-        clipped("blueprint.part.$row", if part.name.is_empty() { part.state } else { part.name }, rx + 10.0f32, ty, end - 13.0f32, INK)
-        label("blueprint.quantity.$row", amount, rx + end, ty, MUTED)
+        clipped("blueprint.part.$row", if part.name.is_empty() { part.state } else { part.name }, rx + 10.0f32, ty, end - 13.0f32, CHALK)
+        label("blueprint.quantity.$row", amount, rx + end, ty, SILVER)
     }
     if colors > 3 && button("blueprint.legend", "+", rx + rail - 17.0f32, y + 31.0f32, 17.0f32, false) {
         let legend = if legend + 3 < colors { legend + 3 } else { 0u64 }

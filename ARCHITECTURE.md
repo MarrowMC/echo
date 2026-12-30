@@ -21,7 +21,7 @@ packages/echo/              One capability-free library
   src/assembly/             Decode cards, declarations, blueprints and lesson documents
   tests/                    Internal tests by core, feature and assembly boundary
 examples/                   Playable clients and a standalone research program
-  fieldguide/src/           client/  hooks/  hud/  projects/  reader/  shared/
+  fieldguide/src/           client/  hooks/  hud/  mods/  projects/  reader/  shared/
   inspector/src/            Inspector logic and selectable hooks/
   station/src/              Host events, observations and reports
   research/src/             Standalone rules consumer
@@ -31,7 +31,8 @@ tests/                     Independent consumers and integration inputs
   wayfinder/  waypoint/     Internal fixture mods, never shipped by default
   addons/                   Optional content fixtures
 tools/                     Development commands, not runtime dependencies
-  echo_index/src/           Author preview and indexing
+  echo_index/src/           Author preview and indexing CLI entry
+  echo_index_lib/src/       Shared author preview and indexing library
   echo_verify/src/          atlas/  cli/  host/  packs/  scenarios/
 benchmarks/src/            Opt-in measurements
 docs/                      Guides, evidence and file ownership
@@ -39,7 +40,7 @@ docs/                      Guides, evidence and file ownership
 
 - **Package roots** hold `package.blood` and, for mods, `marrow.blood`. Put implementation in `src/` and tests in the package’s `tests/`. Small packages need no extra folders. Split larger ones by responsibility, not into catch-all helpers. Keep the `*_tests.blood` suffix: Marrow excludes tests by filename, not just by folder.
 - **Public contract tests** live in [tests/reader](tests/reader), a test-only workspace member. Use `blood test tests/reader` to exercise that boundary without the SDK. Keep simulator tests beside the specific mod, and authored assets at their existing publisher paths.
-- **Client hooks** belong in `src/hooks/` when there are alternate entry points. [Bindings](tools/echo_verify/src/packs/bindings.blood) select one. Use package-relative `unloaded` paths for standalone Marrow clients; only the [temporary SDK installer](tools/echo_verify/src/packs/consumers.blood) qualifies them with the member path. Echo itself is already a checkout workspace member and uses a workspace-relative exclusion.
+- **Client hooks** belong in `src/hooks/` when there are alternate entry points. [Bindings](tools/echo_verify/src/packs/bindings.blood) select one. Use package-relative `unloaded` paths for standalone Marrow clients; only the [temporary SDK installer](tools/echo_verify/src/packs/consumers.blood) qualifies them with the member path. Echo is a checkout member under `packages/echo`. The SDK reserves `packages/` for Marrow’s own code, so the installer stages Echo under `mods/echo`, rebases its exclusion there and checks the complete workspace with `marrow check . --strict-wiring`. The atlas maps SDK references back to checkout paths.
 
 ## Explore the code
 
@@ -104,7 +105,15 @@ Echo owns how players arrange, read and interact with information. Marrow owns g
 
 **Input:** The [field guide](examples/fieldguide/src/client/controls.blood) declares the two opening actions. Marrow and Minecraft own key assignment, persistence and conflict display. The guide checks action edges, not raw G or H. The guide, settings, notebook and layout editor share one host screen across nested returns. The background HUD never opens a screen. The client checks its ownership before releasing that screen, never closing an unrelated menu. Ordinary input must reach focused widgets; the native screen isolates gameplay.
 
-**Settings:** The [draft](packages/echo/src/features/ui/settings.blood) owns filtering, stable edit targets, reset and change tracking. The [field guide](examples/fieldguide/src/shared/preferences.blood) supplies a Marrow schema, validates client scope and writes only on acceptance. Its [screen](examples/fieldguide/src/client/settings.blood) borrows the existing guide session. The library does not acquire a game or configuration service.
+### Settings and menu ownership
+
+Echo’s decision for [issue #15](https://github.com/MarrowMC/echo/issues/15) is to **extend Marrow, not replace its settings system**.
+
+- **Mod defaults:** [one schema](examples/fieldguide/src/shared/preferences.blood) defines keys, types, choices, labels and defaults. Marrow discovers it via [the manifest](examples/fieldguide/marrow.blood). [Marrow’s built-in screen](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/packages/runtime/mod_config_ui.blood#L780-L899) (`0xFF03`) uses `kit_vanilla.config_screen`, scopes writes to the owning mod and enforces remote locks. Echo neither replaces that screen nor writes another mod’s configuration.
+- **Reader overrides:** F8 uses the same fields in the current guide. The [draft](packages/echo/src/features/ui/settings.blood) handles filtering, reset and pending changes, not types or persistence. The guide accepts only client fields and saves per world and profile only with `--world-save`. A saved profile overrides the mod defaults.
+- **Entry points:** [Mod Menu](https://github.com/MarrowMC/modmenu/blob/17eee629b71057957736bdd5381355ba314c09f0/lib.blood#L310-L342) owns the player-facing title and pause buttons when installed. [Workbench](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/packages/runtime/workbench_button.blood#L3-L8) (`0xFF01`) belongs to Marrow and requires `-Dmarrow.dev=true`. Echo registers neither. Its in-guide [directory](examples/fieldguide/src/mods/browser.blood) passes an advertised target ID to [Marrow](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/packages/sdk/services_v2.blood#L2613-L2622) and yields input until the child closes. Mod Menu is optional, not a dependency.
+
+**Other host features:** the [0.3.26 SDK](https://github.com/MarrowMC/marrow/blob/62cfe63cf2b5819fadf034c956edc7299b90c1a7/packages/sdk/services_v2.blood) provides entity previews, contextual HUD bars, tooltips, screen backdrops, toasts, local number symbols and advancement checks. These are host operations for clients to opt into, not new dependencies or behavior in the Echo library. Checking an advancement does not prove a machine ran continuously.
 
 **Planned:** replaceable menus must keep keyboard navigation, readable scaling and a recovery path. Loading screens must use the actual host phase, never fake progress. See the [interface sequence](ROADMAP.md#shared-interface-foundation).
 
@@ -346,7 +355,7 @@ Marrow owns schematic codecs, coordinate and state reads and rendering services.
 
 ## Marrow evidence
 
-The [current new-build target](versions.json) is Marrow 0.3.7. See [native screen and key input](docs/field-guide.md#native-input-check), [independent exports](README.md#native-provider-limit) and [server readings](docs/server-observations.md#current-pinned-host) for the current results. Public declarations can be shared; the manifest export test still does not establish a callable native provider.
+The [current new-build target](versions.json) is Marrow 0.3.26. See [native screen and key input](docs/field-guide.md#native-input-check), [independent exports](README.md#native-provider-limit) and [server readings](docs/server-observations.md#marrow-037-baseline) for the versions actually tested. Public declarations can be shared; the manifest export test still does not establish a callable native provider.
 
 Source review at [Marrow `9fd808e`](https://github.com/MarrowMC/marrow/tree/9fd808efbe30e696f2ccc84730a8eae8a2171616). These links are evidence for design choices, **not** an Echo build, test run or guarantee that every internal package is distributed through the external SDK.
 

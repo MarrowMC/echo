@@ -1,0 +1,42 @@
+namespace fieldguide
+
+priv fn catalog_status(flags: u32) -> echo.ModStatus {
+    if flags & manifest.CATALOG_FLAG_QUARANTINED != 0 { return .Quarantined }
+    if flags & manifest.CATALOG_FLAG_ENABLED != 0 { return .Enabled }
+    .Disabled
+}
+
+// The host builds a fresh payload for each call. Read only when opening,
+// refreshing or activating a row; never poll or decode this on every frame.
+priv fn load_mods() -> Result<echo.ModDirectory, str> needs { marrow.Core } {
+    let probe: [u8; 0] = []
+    let length = marrow.Core.mod_catalog(mut probe)
+    if length <= 0 || length.to_u64() > manifest.CATALOG_MAX_BYTES { return .Err("Mod list unavailable. Try Refresh.") }
+    let bytes = Vec.filled<u8>(length.to_u64(), 0)
+    if marrow.Core.mod_catalog(mut bytes.view_of_mut()) != length { return .Err("Mod list changed. Try Refresh.") }
+    let .Ok(records) = manifest.decode_mod_catalog_v1(bytes.view_of()) else { return .Err("Unreadable mod list. Try Refresh.") }
+    let mods = Vec.with_capacity<echo.ModEntry>(records.len())
+    for record in move records {
+        if record.flags & manifest.CATALOG_FLAG_IS_REAL == 0 { continue }
+        let provider: Option<str> = .None
+        // The live flag includes delegated editors and reflects remote-side restrictions.
+        if record.flags & manifest.CATALOG_FLAG_HAS_CONFIG != 0 {
+            provider = if record.config_provider_id.is_empty() { .Some(record.id.clone()) } else { .Some(move record.config_provider_id) }
+        }
+        mods.push(echo.ModEntry {
+            id: move record.id, name: move record.name, version: move record.version,
+            library: record.kind is .Library || record.kind is .Kit,
+            status: catalog_status(record.flags), settings_provider: move provider
+        })
+    }
+    echo.ModDirectory.new(move mods)
+}
+
+priv fn config_message(status: i32) -> str {
+    if status == marrow.CONFIG_OPEN_OK { return "" }
+    if status == marrow.CONFIG_OPEN_NO_CONFIG_SCREEN { return "No settings screen for this mod." }
+    if status == marrow.CONFIG_OPEN_DISABLED_OR_QUARANTINED { return "This mod or its settings provider is disabled." }
+    if status == marrow.CONFIG_OPEN_UNKNOWN_MOD { return "Mod no longer loaded. Try Refresh." }
+    if status == marrow.CONFIG_OPEN_DENIED_OR_DEPTH_LIMIT { return "Marrow declined the settings request." }
+    "Could not open the settings screen."
+}

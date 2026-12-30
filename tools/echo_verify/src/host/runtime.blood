@@ -118,7 +118,9 @@ priv fn build_host(sdk: str, db: str, version: str) -> Result<str, str> needs { 
     run_env(["blood", "--db", db.clone(), "build", "runtime", "--cdylib", "--opt=2", "-o", native.clone()], sdk, env)?
     env.insert("MARROW_SDK", sdk.clone())
     env.insert("MARROW_BLOOD", move blood)
-    run_env(["bash", "host/src/build-core.sh"], sdk, env)?
+    // The host's Java wire test creates a compiler store. Blood rejects it on
+    // group-writable systems unless the build process uses a private mask.
+    run_env(["bash", "-c", "umask 077 && exec bash host/src/build-core.sh"], sdk, env)?
     .Ok(move native)
 }
 
