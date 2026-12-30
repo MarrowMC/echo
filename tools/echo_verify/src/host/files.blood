@@ -155,7 +155,7 @@ priv fn copy_children(source: str, target: str, omit: Option<str>) -> Result<(),
             },
             .Link => (),
             _ => {
-                if name.ends_with(".blood") || name.ends_with(".json") { copy_new(src, dst)? }
+                if name.ends_with(".blood") || name.ends_with(".json") || name.ends_with(".png") { copy_new(src, dst)? }
             },
         }
     }

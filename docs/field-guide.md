@@ -45,7 +45,7 @@ Use **Tab** to search settings. Use Up and Down to select a row, Enter to change
 
 **Guide only** lasts until the guide closes. A new guide starts with Marrow’s defaults unless it has a saved profile. **Local world** (`--world-save`) keeps settings for the current world and profile separately from projects and HUD layout. A rejected save keeps the draft open. If the save is temporarily unavailable, you can keep reading or cancel the pending settings request. Echo retries with bounded delays and opens an editable draft only after a definitive read. A damaged document stays untouched. Switching world or profile discards a pending draft. These three settings apply without restarting Minecraft.
 
-**Building the example:** The client contributes two key bindings and English and Spanish labels for their actions and category. Even a single-card build includes these language files; it still omits the demo book and diagram atlas. No blocks or items are registered.
+**Building the example:** The client contributes two key bindings and English and Spanish labels for their actions and category. Even a single-card build includes these language files; it still omits the demo book, diagrams and journal artwork. No blocks or items are registered.
 
 ## Player HUD
 
@@ -176,6 +176,14 @@ For the full format, add a publisher folder under [examples/content](../examples
 5. For a demonstration add frames with distinct IDs, positive `duration_ms` and a visual key. IDs must be nonblank, at most 256 UTF-8 bytes, and free of ASCII control characters. The reader checks this before publishing a page so the notebook can save the same ID. Shorten incompatible IDs in the source and update their caption keys together. Existing pins never redirect to a renamed step. Every edition needs exactly one nonblank caption per frame ID, not per array position. Reorder the frames without renaming the captions. The [signal lesson](../examples/content/harbor/guide/signal.json) uses the example renderer’s [diagram atlas](../examples/fieldguide/assets/fieldguide/diagrams.json). A missing visual shows “Diagram unavailable” without hiding the caption.
 
 Follow a direct anchor or a link to it, such as `coast:hint`, and the first page on that path opens. Otherwise the reader checks the subject’s descendants. It opens a single match, offers multiple matches, or reports no match. A broken typed link is an error, not a fuzzy search.
+
+## Change the journal design
+
+These are choices in the example client, not requirements for an Echo mod. The library supplies the selected page, playback, references and notebook. Your renderer can use those without copying the book, registering its controls or loading any of its art.
+
+- **Restyle the book:** [shared/ui.blood](../examples/fieldguide/src/shared/ui.blood) draws the paper, binding, bookmark, fields and controls. [reader/layout.blood](../examples/fieldguide/src/reader/layout.blood) places them. Leave the widget IDs intact if you want to keep the same keyboard and automation paths.
+- **Illustrate a page:** In [diagrams.json](../examples/fieldguide/assets/fieldguide/diagrams.json), `covers` maps a full anchor ID, including its fragment, to a zero-based strip in [journal.png](../examples/fieldguide/assets/fieldguide/textures/gui/journal.png). The two strips are 384 × 80 pixels each. Put the subject near the middle: a narrow preview can show only the central 139 pixels. The assignment follows the page across translations, not the translated title.
+- **Leave it out:** Omit `covers` or an individual entry. The library view falls back to the first diagram or plain text. A first-frame blueprint takes priority over cover art, and the guide drops previews that would crowd out the summary. Inside a lesson the actual step always determines the diagram or build.
 
 ## Build the indexes
 

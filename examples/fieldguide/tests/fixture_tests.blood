@@ -67,7 +67,7 @@ priv fn one_tile_art(last_row: str, height: u64 = 16) -> Art {
     let rows = Vec.filled<str>(height, "................")
     rows[height - 1] = last_row.clone()
     let tiles = Map.new<str, Tile>()
-    tiles.insert("lamp", Tile { palette: [INK, GOLD], rows: move rows })
+    tiles.insert("lamp", Tile { palette: [INK, BRASS], rows: move rows })
     let diagrams = Map.new<str, Diagram>()
     diagrams.insert("lamp:on", Diagram { left: "lamp", right: "lamp", link: false })
     Art { tiles: move tiles, diagrams: move diagrams }

@@ -101,7 +101,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
         if window(r, "Reader settings", sw, sh) || button("settings.cancel", "Cancel", r.x + 11.0f32, r.y + r.h - 29.0f32, 66.0f32, false) {
             app.view = .Reading
         } else {
-            clipped("settings.wait", "Waiting for world settings...", r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, GOLD)
+            clipped("settings.wait", "Waiting for world settings...", r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, RUST)
         }
         return true
     }
@@ -120,7 +120,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
         },
         .Notice(text) => {
             if close_button(r) { return false }
-            clipped("notice", text, r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, GOLD)
+            clipped("notice", text, r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, RUST)
             if !button("return", "< Guide", r.x + 12.0f32, r.y + r.h - 32.0f32, 65.0f32, false) && !(action is .Back) {
                 app.view = .Notice(move text)
             }
@@ -136,7 +136,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
         } else if app.view is .Editing(_) {
             "F6: Back    F8: Save    F9: Open"
         } else { "F6: Back    Esc: Close" }
-        if width(hint) < sw { centered("keys", hint, r.x, r.y + r.h + 9.0f32, r.w, INK) }
+        key_hint("keys", hint, r, sw)
     }
     true
 }

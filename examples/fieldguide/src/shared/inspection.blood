@@ -169,16 +169,16 @@ priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mu
     }
     occupied.push(r)
     let h = r.h - 3.0f32 * scale
-    fill(r.x, r.y, r.w, h, 0x101D29EDu32)
-    fill(r.x, r.y, 2.0f32 * scale, h, MINT)
+    fill(r.x, r.y, r.w, h, 0x152E36F2u32)
+    fill(r.x, r.y, 2.0f32 * scale, h, BRASS)
     let x = r.x + 9.0f32 * scale
     marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, h))
-    marrow.Ui.glyph_run("inspect.title", card.title, x, r.y + 6.0f32 * scale, 0, scale, MINT, marrow.GLYPH_FLAG_SHADOW)
-    marrow.Ui.glyph_run("inspect.id", card.subject.id, x, r.y + 18.0f32 * scale, 0, scale, MUTED, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.glyph_run("inspect.title", card.title, x, r.y + 6.0f32 * scale, 0, scale, BRASS, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.glyph_run("inspect.id", card.subject.id, x, r.y + 18.0f32 * scale, 0, scale, SILVER, marrow.GLYPH_FLAG_SHADOW)
     for i in 0..count {
         let row = card.rows[i]
         let y = r.y + (31.0f32 + i.to_f32() * 13.0f32) * scale
-        marrow.Ui.glyph_run(row.id, row.text, x, y, 0, scale, INK, marrow.GLYPH_FLAG_SHADOW)
+        marrow.Ui.glyph_run(row.id, row.text, x, y, 0, scale, CHALK, marrow.GLYPH_FLAG_SHADOW)
     }
     marrow.Ui.pop_clip()
     true

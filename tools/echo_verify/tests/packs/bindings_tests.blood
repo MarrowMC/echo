@@ -37,7 +37,7 @@ test "only explicit cases select optional inspector storage or the independent w
 
 // Compare all staged files to the authored tree, including nested assets. Only
 // the checkout side may omit caches, links and non-source files.
-priv fn binding_inventory(root: str, authored: bool, mut files: Map<str, str>, prefix: str = "") -> Result<(), str> needs { std.sys.Fs } {
+priv fn binding_inventory(root: str, authored: bool, mut files: Map<str, Vec<u8>>, prefix: str = "") -> Result<(), str> needs { std.sys.Fs } {
     let .Ok(entries) = try std.sys.Fs.list(root) else { return .Err(root.clone()) }
     for entry in entries {
         if authored && entry.name.starts_with(".") { continue }
@@ -47,8 +47,9 @@ priv fn binding_inventory(root: str, authored: bool, mut files: Map<str, str>, p
             binding_inventory(path, authored, mut files, "$key/")?
             continue
         }
-        if authored && (entry.kind != .File || !(key.ends_with(".blood") || key.ends_with(".json"))) { continue }
-        files.insert(move key, read_text(path)?)
+        if authored && (entry.kind != .File || !(key.ends_with(".blood") || key.ends_with(".json") || key.ends_with(".png"))) { continue }
+        let bytes = read_bytes(path)?
+        files.insert(move key, bytes.view_of().to_vec())
     }
     .Ok(())
 }
@@ -104,7 +105,8 @@ test "each guide stages just its hook, grants and requested assets without editi
         std.sys.Fs.make_dir_all("$small/$dir/assets/fieldguide/lang")?
         std.sys.Fs.write_atomic("$small/$dir/assets/fieldguide/lang/en_us.json", "{}")?
         std.sys.Fs.write_atomic("$small/$dir/assets/fieldguide/book.json", "{}")?
-        for path in ["packages/echo/marrow.blood", "$dir/package.blood", "$dir/marrow.blood"] {
+        let plate = "assets/fieldguide/textures/gui/journal.png"
+        for path in ["packages/echo/marrow.blood", "$dir/package.blood", "$dir/marrow.blood", "$dir/$plate"] {
             assert copy_new(path, "$small/$path") is .Ok(())
         }
         for file in entries { assert copy_new("$dir/src/hooks/$file", "$small/$dir/src/hooks/$file") is .Ok(()) }
@@ -134,14 +136,17 @@ test "each guide stages just its hook, grants and requested assets without editi
             assert manifest_paths(staged_manifest, "deps", ["echo"])
             let .Ok(caps) = binding_field(staged_manifest, "caps") else { assert false; return }
             assert caps.value == "[.Assets, .Hud, .Input$grants]"
+            assert std.sys.Fs.exists("$client/$plate")? == save
             if save && inspect {
-                let authored = Map.new<str, str>()
-                let staged = Map.new<str, str>()
+                let authored = Map.new<str, Vec<u8>>()
+                let staged = Map.new<str, Vec<u8>>()
                 assert binding_inventory("packages/echo", true, mut authored, "echo/") is .Ok(())
                 assert binding_inventory(dir, true, mut authored, "fieldguide/") is .Ok(())
                 assert binding_inventory(mods, false, mut staged) is .Ok(())
-                authored.insert("fieldguide/package.blood", expected.clone())
-                authored.insert("fieldguide/marrow.blood", expected_manifest.clone())
+                let package_bytes: [u8] = expected
+                let manifest_bytes: [u8] = expected_manifest
+                authored.insert("fieldguide/package.blood", package_bytes.to_vec())
+                authored.insert("fieldguide/marrow.blood", manifest_bytes.to_vec())
                 assert staged.len() == authored.len()
                 for key in authored.keys() { assert staged.get(key)? == authored.get(key)? }
             }

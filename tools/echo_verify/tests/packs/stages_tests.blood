@@ -163,6 +163,13 @@ priv fn stage_guide_fixture() needs { std.sys.Fs } fails { std.sys.IoError, std.
         "examples/starter/woodshop/logs.json"] { stage_fixture(path)? }
     for path in hook_paths("fieldguide") { stage_fixture("examples/fieldguide/$path")? }
     stage_fixture("examples/fieldguide/assets/fieldguide/book.json")?
+    stage_plate()?
+}
+
+priv fn stage_plate() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "/repo/examples/fieldguide/assets/fieldguide/textures/gui"
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_atomic("$folder/journal.png", "plate")?
 }
 
 priv fn stage_samples() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -288,14 +295,16 @@ test "guide indexes include nested lessons and only the selected inspections and
         for file in ["book", "diagrams", "lang/en_us", "lang/es_es"] { stage_fixture("examples/fieldguide/assets/fieldguide/$file.json")? }
         stage_fixture("examples/starter/woodshop/logs.json")?
         for file in ["meter/lamps", "keeper/notes", "keeper/guide/circuit", "keeper/guide/marker"] { stage_fixture("tests/addons/$file.json")? }
-        for (name, inspect, extended, count) in [("base", false, false, 14u64), ("inspect", true, false, 16u64), ("extended", false, true, 17u64), ("both", true, true, 19u64)] {
+        stage_plate()?
+        for (name, inspect, extended, count) in [("base", false, false, 15u64), ("inspect", true, false, 17u64), ("extended", false, true, 18u64), ("both", true, true, 20u64)] {
             let work = "/out/$name"
             let client = "$work/mods/fieldguide"
             let assets = "$client/assets"
             assert copy_sources("/repo/examples/fieldguide/assets", assets) is .Ok(_)
             let opts = Options { command: "guide", inspect: inspect, extended: extended }
             let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
-            assert stage_file_count(assets)? == 4
+            assert stage_file_count(assets)? == 5
+            assert std.sys.Fs.read_text("$assets/fieldguide/textures/gui/journal.png")? == "plate"
             assert publish_guide(indexes) is .Ok(total) && total == count
             assert stage_file_count(assets)? == count
             assert std.sys.Fs.read_text("$assets/fieldguide/catalog.json")? == std.sys.Fs.read_text("$work/index.json")?
@@ -324,6 +333,7 @@ test "custom guide builds preserve translations without sample assets, ignore si
             let opts = Options { command: "guide", mode: .Pack, content: .Some(source.clone()), inspect: true }
             let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
             assert stage_file_count("$client/assets")? == 2
+            assert !std.sys.Fs.exists("$client/assets/fieldguide/textures/gui/journal.png")?
             assert publish_guide(indexes) is .Ok(5)
             assert stage_file_count("$client/assets")? == 5
             assert std.sys.Fs.read_text("$work/subjects.json")? == "[]"

@@ -460,6 +460,7 @@
       "files": [
         "examples/fieldguide/assets/fieldguide/book.json",
         "examples/fieldguide/assets/fieldguide/diagrams.json",
+        "examples/fieldguide/assets/fieldguide/textures/gui/journal.png",
         "examples/fieldguide/assets/fieldguide/lang/en_us.json",
         "examples/fieldguide/assets/fieldguide/lang/es_es.json",
         "examples/inspector/assets/inspector/queries.json",
@@ -866,7 +867,12 @@
     {
       "source": "examples/fieldguide/src/reader/book.blood",
       "target": "examples/fieldguide/assets/fieldguide/diagrams.json",
-      "reason": "loads the optional diagram atlas"
+      "reason": "loads the optional diagram atlas and cover assignments"
+    },
+    {
+      "source": "examples/fieldguide/src/reader/art.blood",
+      "target": "examples/fieldguide/assets/fieldguide/textures/gui/journal.png",
+      "reason": "draws the assigned cover at native pixel scale"
     },
     {
       "source": "examples/fieldguide/src/client/controls.blood",
