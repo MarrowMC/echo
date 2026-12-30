@@ -283,7 +283,7 @@ priv fn render(mut desk: Desk, clicks: bool = true) -> Action needs { marrow.Ui 
     let chooser = desk.reader.current().is_none() && desk.reader.can_back()
     paint_window(r, if chooser { "Related pages" } else { "Field guide" }, sw, sh)
     if desk.style.key_hints && sh >= h + 45.0f32 {
-        let sections = !desk.body.passages.is_empty()
+        let sections = desk.reader.current() is .Some(page) && !page.sections.is_empty()
         let hint = if sections && desk.reader.frame().is_some() {
             "Left / Right: Step    Up / Down: Scroll    Space: Play    R: Replay    Esc: Close"
         } else if desk.reader.frame().is_some() {
