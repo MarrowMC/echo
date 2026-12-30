@@ -10,11 +10,13 @@
 
 ## What works today
 
-With block inspection enabled, aim at an oak log to see which way the grain runs. Open **About: Oak Log** to learn how to lay a beam. Pin the page and [list the logs you need](https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/plan.png). One [JSON card](examples/starter/woodshop/logs.json) supplies the explanation and grain labels. The player supplies the plan.
+Open **Harbor signal** and step through a working lamp circuit. Rotate the stand, check one layer against your build and [pin a material list](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/restored.png) for the next time you play.
 
-<a href="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/sideways.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/sideways.png" alt="Minecraft showing Grain: East / west above a horizontal oak log" width="49%"></a> <a href="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/library.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/896338e3f184a301f55b41a1c606180f279be556/library.png" alt="Field guide showing About: Oak Log and the article Lay a log sideways" width="49%"></a>
+<a href="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/library.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/library.png" alt="Field journal open to the illustrated Harbor signal lesson" width="49%"></a> <a href="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/powered.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/powered.png" alt="Step two: a rotatable lamp stand, its parts and playback controls" width="49%"></a>
 
-[Original Minecraft captures](https://github.com/MarrowMC/echo/pull/5) · [What the game tests establish](docs/field-guide.md#what-the-tests-establish)
+With inspection enabled, [aim at an oak log](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/card-sideways.png) to see which way the grain runs. Open [About: Oak Log](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/card-article.png) to learn how to lay a beam. One [JSON card](examples/starter/woodshop/logs.json) supplies the explanation and grain labels.
+
+[Article](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/article.png) · [Recipe](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/recipes.png) · [HUD editor](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/layout.png) · [Mod list](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/mods.png) · [What the game tests establish](docs/field-guide.md#what-the-tests-establish)
 
 | Feature | What you can do |
 | --- | --- |
@@ -45,7 +47,7 @@ Expect `Grain: Upright`, then `Grain: East / west`, both linked to the same arti
 
 ## Try the field guide
 
-These [controls](docs/field-guide.md#controls) belong to the example, not the library. **G** and **H** are defaults you can change in Minecraft’s Key Binds screen. With the guide loaded in a world:
+The [illustrated journal](docs/field-guide.md#change-the-journal-design) and its [controls](docs/field-guide.md#controls) belong to the example, not the library. **G** and **H** are defaults you can change in Minecraft’s Key Binds screen. With the guide loaded in a world:
 
 1. Press **G** to open the library. Use **Tab** to search or **Esc** to close. With `--inspect`, aim at a block before pressing **G** to see **About** when a page exists.
 2. Open **Quest hint** and advance to **Step 2**. Use **Rotate** or **Layer** to inspect the lamp stand. Press **F6** to pin the step. Press **F7** to compare recipes, choose **Use recipe** and add a note. **F8** saves your list. **F9** returns to that step.
