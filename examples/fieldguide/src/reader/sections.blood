@@ -17,7 +17,8 @@ priv struct Passage {
 // The page drawn last. Any other page or screen drops it, and the next draw then starts at the
 // section the reader remembers rather than at an offset from before.
 priv struct Body {
-    page: str = ""
+    page: Option<echo.Ref> = .None
+    locale: str = ""
     width_px: f32 = 0.0f32
     passages: Vec<Passage> = []
     height: f32 = 0.0f32
@@ -64,10 +65,11 @@ priv fn build_parent(reader: echo.Reader, build: echo.Ref) -> Option<echo.Ref> {
     if reader.snapshot().blueprint(anchor, build).is_some() { .Some(move anchor) } else { .None }
 }
 
-// Wrap a whole page once. Only a new page or another width measures again.
+// Wrap a whole page once. Only another page, language or width measures again.
 priv fn measure(mut desk: Desk, w: f32) -> bool needs { marrow.Ui } {
     let .Some(page) = desk.reader.current() else { return false }
-    if desk.body.page == page.anchor.id && desk.body.width_px == w { return false }
+    let same_page = desk.body.page is .Some(seen) && seen == page.anchor && desk.body.locale == page.locale
+    if same_page && desk.body.width_px == w { return false }
     let passages = Vec.with_capacity<Passage>(page.sections.len())
     let scratch = Paragraph {}
     let y = 0.0f32
@@ -97,7 +99,7 @@ priv fn measure(mut desk: Desk, w: f32) -> bool needs { marrow.Ui } {
         y += passage.h + if boxed { 6.0f32 } else { 3.0f32 }
         passages.push(move passage)
     }
-    desk.body = Body { page: page.anchor.id.clone(), width_px: w, passages: move passages, height: y }
+    desk.body = Body { page: .Some(page.anchor.clone()), locale: page.locale.clone(), width_px: w, passages: move passages, height: y }
     true
 }
 
