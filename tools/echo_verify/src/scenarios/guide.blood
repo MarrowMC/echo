@@ -487,8 +487,12 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.command("forceload add 8 8", 50)
     r.command("fill 4 78 3 12 78 11 minecraft:stone")
     r.command("setblock 8 80 8 minecraft:redstone_lamp")
-    r.command("tp @p 8.5 79 5.5 0 0", 140)
-    r.labels(["Redstone Lamp", "minecraft:redstone_lamp", "Light: Off"])
+    r.command("tp @p 8.5 79 5.5 0 0")
+    // The crosshair can still be over the old block. Wait for the lamp's
+    // reading, not the generic card or a guessed number of rendered frames.
+    r.observe("detail.meter:light")
+    r.labels(["Redstone Lamp", "minecraft:redstone_lamp"])
+    r.at("detail.meter:light", "Light: Off")
     if extended { r.expect("Tip: Try a lever") } else { r.absent("detail.keeper:") }
     r.capture("inspection-off")
     r.command("setblock 9 80 8 minecraft:redstone_block", 50)

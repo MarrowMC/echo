@@ -106,6 +106,26 @@ test "guide page, selected anchor and undo assertions identify the actual widget
     assert std.text.join(drafts, ",") == "PX,P,PX,Fresh,Fresh"
 }
 
+test "inspection waits for the first lamp reading, not a frame count or an unrelated tooltip" {
+    for saved in [false, true] {
+        let game = guide_scenario(false, saved, "test", true)
+        let .Ok(doc) = try std.json.Value.parse(game.json) else { assert false; return }
+        let .Some(steps) = doc.get_view("steps") else { assert false; return }
+        let reached = false
+        for i in 0..steps.len() {
+            let .Some(step) = steps.at_view(i) else { assert false; return }
+            if guide_field(step, "text") != "/tp @p 8.5 79 5.5 0 0" { continue }
+            let .Some(wait) = steps.at_view(i + 1) else { assert false; return }
+            assert guide_field(wait, "type") == "wait" && wait.get_view("frames").is_none()
+            assert guide_field(wait, "tree_has") == "mod:fieldguide/detail.meter:light"
+            let .Some(tree) = steps.at_view(i + 2) else { assert false; return }
+            assert guide_field(tree, "type") == "tree"
+            reached = true
+        }
+        assert reached
+    }
+}
+
 test "guide session counts track every content combination without a saved world" {
     for extended in [false, true] {
         for inspect in [false, true] {
