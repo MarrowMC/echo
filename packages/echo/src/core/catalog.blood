@@ -7,6 +7,7 @@ pub struct Catalog {
     priv recipes: Map<Ref, Vec<Recipe>>
     priv blueprints: Map<Ref, Vec<BlueprintOffer>> = Map.new<Ref, Vec<BlueprintOffer>>()
     priv articles: Vec<Lesson> = []
+    priv hud_presets: Vec<HudOffer> = []
     // Only payload-bearing declarations pay for data. IDs are unique within this catalog.
     priv payloads: Map<str, str>
     // Empty in drafts. Published entries point into Snapshot.order; zero means disconnected.

@@ -7,47 +7,30 @@ priv fn recipe_space(e: Editor) -> f32 {
 
 priv fn fields(mut e: Editor, r: marrow.Rect) -> bool needs { marrow.Ui } {
     let y = r.y + recipe_space(e)
-    let x = r.x + 12.0f32
-    let w = r.w - 24.0f32
-    let note = write_field(e.inputs.note, e.draft.note, "Add a note...", echo.NOTE_LIMIT.to_u32(),
-        marrow.rect(x, y + 57.0f32, w, 19.0f32), marrow.EDIT_FLAG_NO_HISTORY)
-    let item = write_field(e.inputs.material, e.item, "Material...", echo.NAME_LIMIT.to_u32(),
-        marrow.rect(x, y + 100.0f32, w - 108.0f32, 19.0f32), marrow.EDIT_FLAG_NO_HISTORY)
-    // Tab can focus a retained field without selecting its contents. A real
-    // leading 1 would turn the player's first 2 into 12.
-    let qty = write_field(e.inputs.quantity, e.count, "Qty: 1", QUANTITY_DIGITS + 1,
-        marrow.rect(x + w - 103.0f32, y + 100.0f32, 52.0f32, 19.0f32), marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS | marrow.EDIT_FLAG_NO_HISTORY)
+    let x = r.x + PAGE_MARGIN
+    let w = r.w - 2.0f32 * PAGE_MARGIN
+    let note = write_field(e.inputs.note, e.draft.note, "Add a note", echo.NOTE_LIMIT.to_u32(),
+        marrow.rect(x, y + 56.0f32, w, 20.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    let item = write_field(e.inputs.material, e.item, "Material", echo.NAME_LIMIT.to_u32(),
+        marrow.rect(x, y + 100.0f32, w - 108.0f32, 20.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    let qty = quantity_field(e.inputs.quantity, e.count, marrow.rect(x + w - 104.0f32, y + 100.0f32, 52.0f32, 20.0f32))
     if note.changed || item.changed || qty.changed {
         e.feedback = .None
     }
     if note.changed { e.draft.note = move note.value }
     if item.changed { e.item = move item.value }
     if qty.changed { e.count = move qty.value }
-    button("add", "+ Add", x + w - 46.0f32, y + 99.0f32, 46.0f32, false) || item.submitted || qty.submitted
-}
-
-// Only the vanilla item contract names a stack here. Keep the written count
-// authoritative even when the host has no icon or the author used a custom kind.
-priv fn material_line(id: str, row: echo.Material, x: f32, y: f32, w: f32, color: u32) needs { marrow.Ui } {
-    let inset = 0.0f32
-    if row.item is .Some(item) && item.kind == "minecraft:item" && item.version == 1 && !item.id.contains("#") {
-        let stack = marrow.item_view_empty()
-        stack.id = item.id.clone()
-        stack.count = 1
-        marrow.Ui.item("${id}.icon", stack, marrow.rect(x, y - 4.0f32, 16.0f32, 16.0f32))
-        inset = 21.0f32
-    }
-    clipped(id, "${row.quantity} x ${row.name}", x + inset, y, w - inset, color)
+    button("add", "+ Add", x + w - 48.0f32, y + 100.0f32, 48.0f32, false) || item.submitted || qty.submitted
 }
 
 priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
-    let x = r.x + 12.0f32
-    let right = r.x + r.w - 12.0f32
+    let x = r.x + PAGE_MARGIN
+    let right = r.x + r.w - PAGE_MARGIN
     let count = e.draft.row_count()
     let ready = e.draft.ready_count()
     let offset = recipe_space(e)
     let top = r.y + offset + 86.0f32
-    label("materials", "Materials", x, top, TEAL)
+    label("materials", "Materials", x, top, INK)
     clipped("tally", "$ready / $count ready", x + 65.0f32, top, r.w - 136.0f32, MUTED)
     // A row has a 20px control on a 24px pitch. Leave two clear pixels
     // before the feedback line, without reserving a whole extra row.
@@ -63,12 +46,12 @@ priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
     for i in e.first..std.num.min(count, e.first + visible) {
         let y = first_y + (i - e.first).to_f32() * 24.0f32
         let .Some(row) = e.draft.row(i) else { continue }
-        let color = if row.ready { TEAL } else { INK }
+        let color = if row.ready { MUTED } else { INK }
         let mark = if row.ready { "x" } else { " " }
         if button("check.$i", mark, x, y, 20.0f32, row.ready) { action = .Toggle(i) }
         let manual = i >= e.draft.recipe_rows()
         let width = if manual { r.w - 76.0f32 } else { r.w - 51.0f32 }
-        material_line("row.$i", row, x + 27.0f32, y + 6.0f32, width, color)
+        material_line("row.$i", row, x + 24.0f32, y + 6.0f32, width, color)
         if manual && button("remove.$i", "-", right - 20.0f32, y, 20.0f32, false) { action = .Remove(i) }
     }
     // Scroll in the header, not on top of the last visible material name.
@@ -82,8 +65,8 @@ priv fn checklist(mut e: Editor, r: marrow.Rect) -> Edit needs { marrow.Ui } {
 }
 
 priv fn ingredients(recipe: echo.Recipe, start: u64, r: marrow.Rect) -> Edit needs { marrow.Ui } {
-    let x = r.x + 12.0f32
-    let right = r.x + r.w - 12.0f32
+    let x = r.x + PAGE_MARGIN
+    let right = r.x + r.w - PAGE_MARGIN
     let count = recipe.materials.len()
     // Reserve the feedback line and footer even when there is no error.
     let visible = std.f32.floor((r.h - 153.0f32) / 21.0f32).to_u64()
@@ -92,7 +75,7 @@ priv fn ingredients(recipe: echo.Recipe, start: u64, r: marrow.Rect) -> Edit nee
     let end = std.num.min(count, first + visible)
     let range = if count == 0 { "None" } else { "${first + 1}-$end / $count" }
     fill(x, r.y + 79.0f32, r.w - 24.0f32, 1.0f32, RULE)
-    clipped("ingredient_count", "Ingredients  $range", x, r.y + 89.0f32, r.w - 74.0f32, TEAL)
+    clipped("ingredient_count", "Ingredients  $range", x, r.y + 89.0f32, r.w - 74.0f32, INK)
     for i in first..end {
         let row = recipe.materials[i]
         let y = r.y + 111.0f32 + (i - first).to_f32() * 21.0f32
@@ -109,14 +92,14 @@ priv fn ingredients(recipe: echo.Recipe, start: u64, r: marrow.Rect) -> Edit nee
 }
 
 priv fn recipe_picker(e: Editor, snapshot: echo.Snapshot, cursor: Picker, r: marrow.Rect) -> Edit needs { marrow.Ui } {
-    let x = r.x + 12.0f32
-    let right = r.x + r.w - 12.0f32
-    let w = r.w - 24.0f32
-    let y = r.y + r.h - 29.0f32
+    let x = r.x + PAGE_MARGIN
+    let right = r.x + r.w - PAGE_MARGIN
+    let w = right - x
+    let y = r.y + r.h - FOOTER
     let action: Edit = .Idle
     let compact = r.w < 350.0f32
     let page = if compact { right - 92.0f32 } else { right - 139.0f32 }
-    if !compact { label("recipe_heading", "Recipes", page, r.y + 44.0f32, TEAL) }
+    if !compact { label("recipe_heading", "Recipes", page, r.y + 44.0f32, MUTED) }
     let i = cursor.index
     if snapshot.recipes(e.draft.anchor) is .Ok(options) && i < options.len() {
         let recipe = options[i]
@@ -147,34 +130,34 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
         if key is .Back || key is .UseRecipe || key is .Preview(_) { return key }
         return picked
     }
-    let x = r.x + 12.0f32
-    let right = r.x + r.w - 12.0f32
+    let x = r.x + PAGE_MARGIN
+    let right = r.x + r.w - PAGE_MARGIN
     let add = fields(mut e, r)
     let action = if key is .Recipes { Edit.Idle } else { key }
     let total = e.journal.book.entries().len()
     let slot = e.journal.book.index(e.draft.anchor)
     if slot is .Some(i) {
-        label("project_count", "${i + 1} / $total", right - 111.0f32, r.y + 13.0f32, SILVER)
+        label("project_count", "${i + 1} / $total", right - 120.0f32, r.y + HEADER_Y + 6.0f32, MUTED)
         if i > 0 {
-            if tab("prior_pin", "<", right - 66.0f32, r.y + 7.0f32, 20.0f32) { action = .Select(i - 1) }
+            if tab("prior_pin", "<", right - 68.0f32, r.y + HEADER_Y, 20.0f32) { action = .Select(i - 1) }
         }
         if i + 1 < total {
-            if tab("next_pin", ">", right - 42.0f32, r.y + 7.0f32, 20.0f32) { action = .Select(i + 1) }
+            if tab("next_pin", ">", right - 44.0f32, r.y + HEADER_Y, 20.0f32) { action = .Select(i + 1) }
         }
-    } else { label("new_pin", "New pin", right - 76.0f32, r.y + 13.0f32, BRASS) }
+    } else { label("new_pin", "New pin", right - 76.0f32, r.y + HEADER_Y + 6.0f32, MUTED) }
     let title = if reader.page(e.draft.anchor) is .Some(page) { page.title.clone() } else { e.draft.anchor.id.clone() }
     let detail = if e.draft.step is .Some(step) { "$title  /  $step" } else { title }
     let offer = can_manage_recipes(e.draft, reader.snapshot())
     let title_width = if offer { r.w - 91.0f32 } else { r.w - 24.0f32 }
-    clipped("project_title", detail, x, r.y + 41.0f32, title_width, RUST)
-    if offer && (button("recipes", "Recipes", right - 62.0f32, r.y + 35.0f32, 62.0f32, false) || key is .Recipes) {
+    clipped("project_title", detail, x, r.y + 40.0f32, title_width, INK)
+    if offer && (button("recipes", "Recipes", right - 62.0f32, r.y + 34.0f32, 62.0f32, false) || key is .Recipes) {
         action = .Recipes
     }
     if e.draft.recipe is .Some(active) {
         let status = e.draft.recipe_status(reader.snapshot())
         let warning = status is .Changed || status is .Unavailable
         let prefix = if status is .Changed { "Recipe changed" } else if status is .Unavailable { "Recipe missing" } else { "Recipe" }
-        clipped("active_recipe", "$prefix: ${active.name}", x, r.y + 58.0f32, r.w - 24.0f32, if warning { RUST } else { TEAL })
+        clipped("active_recipe", "$prefix: ${active.name}", x, r.y + 56.0f32, r.w - 24.0f32, if warning { RUST } else { MUTED })
     }
     if add && action is .Idle { action = .Add }
     if action is .Recipes { marrow.Ui.set_focus(0) }
@@ -188,17 +171,17 @@ priv fn project_form(mut e: Editor, reader: echo.Reader, r: marrow.Rect, key: Ed
         .Error(reason) => reason.clone(),
     }
     let warning = unsaved || e.feedback is .Error(_) || e.feedback is .ConfirmUnpin
-    clipped("project_status", line, x, r.y + r.h - 43.0f32, r.w - 24.0f32, if warning { RUST } else { TEAL })
-    let y = r.y + r.h - 29.0f32
-    let w = std.f32.floor((r.w - 39.0f32) / 4.0f32)
+    clipped("project_status", line, x, r.y + r.h - 43.0f32, r.w - 24.0f32, if warning { RUST } else { MUTED })
+    let y = r.y + r.h - FOOTER
+    let w = std.f32.floor((r.w - 36.0f32) / 4.0f32)
     let back = if unsaved { "Discard" } else { "< Guide" }
     if button("return", back, x, y, w, false) { return .Back }
     if slot.is_some() {
         let forget = if e.feedback is .ConfirmUnpin { "Confirm" } else { "Unpin" }
-        if button("unpin", forget, x + w + 5.0f32, y, w, false) { return .Forget }
+        if button("unpin", forget, x + w + 4.0f32, y, w, false) { return .Forget }
     }
     let resume = if e.draft.step.is_some() { "Open step" } else { "Open page" }
-    if button("resume", resume, right - w * 2.0f32 - 5.0f32, y, w, false) { return .Resume }
+    if button("resume", resume, right - w * 2.0f32 - 4.0f32, y, w, false) { return .Resume }
     if button("save", "Save", right - w, y, w, true) { return .Save }
     action
 }

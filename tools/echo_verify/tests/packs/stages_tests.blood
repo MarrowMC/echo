@@ -160,7 +160,7 @@ priv fn stage_fixture(path: str) needs { std.sys.Fs } fails { std.sys.IoError, s
 priv fn stage_guide_fixture() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for path in ["packages/echo/package.blood", "examples/fieldguide/package.blood", "examples/fieldguide/marrow.blood",
         "examples/fieldguide/assets/fieldguide/lang/en_us.json", "examples/fieldguide/assets/fieldguide/lang/es_es.json",
-        "examples/starter/woodshop/logs.json"] { stage_fixture(path)? }
+        "examples/starter/woodshop/logs.json", "examples/starter/woodshop/site.json"] { stage_fixture(path)? }
     for path in hook_paths("fieldguide") { stage_fixture("examples/fieldguide/$path")? }
     stage_fixture("examples/fieldguide/assets/fieldguide/book.json")?
     stage_plate()?
@@ -264,17 +264,18 @@ test "restoration observes the gap and linked edits fail before indexing" {
     }
 }
 
-test "publication uses the exact cards and lessons that passed indexing before SDK checks" {
+test "publication uses the exact cards, HUD presets and lessons that passed indexing before SDK checks" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         stage_samples()?
         stage_fixture("examples/starter/woodshop/logs.json")?
-        for (name, card) in [("card", "woodshop/logs.json"), ("book", "harbor/lesson.json")] {
+        stage_fixture("examples/starter/woodshop/site.json")?
+        for (name, card) in [("card", "woodshop/logs.json"), ("preset", "woodshop/site.json"), ("book", "harbor/lesson.json")] {
             let work = "/out/$name"
             let client = "$work/mods/fieldguide"
             std.sys.Fs.make_dir_all("$client/assets/fieldguide")?
-            let chosen = if name == "card" { "/repo/examples/starter/$card" } else { "/repo/examples/content/$card" }
+            let chosen = if name != "book" { "/repo/examples/starter/$card" } else { "/repo/examples/content/$card" }
             let opts = Options { command: "guide", mode: .Pack }
-            if name == "card" { opts.content = .Some(chosen.clone()) }
+            if name != "book" { opts.content = .Some(chosen.clone()) }
             let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
             let old = std.sys.Fs.read_text(chosen)?
             std.sys.Fs.write_atomic(chosen, "{")?
@@ -294,9 +295,10 @@ test "guide indexes include nested lessons and only the selected inspections and
         stage_samples()?
         for file in ["book", "diagrams", "lang/en_us", "lang/es_es"] { stage_fixture("examples/fieldguide/assets/fieldguide/$file.json")? }
         stage_fixture("examples/starter/woodshop/logs.json")?
+        stage_fixture("examples/starter/woodshop/site.json")?
         for file in ["meter/lamps", "keeper/notes", "keeper/guide/circuit", "keeper/guide/marker"] { stage_fixture("tests/addons/$file.json")? }
         stage_plate()?
-        for (name, inspect, extended, count) in [("base", false, false, 15u64), ("inspect", true, false, 17u64), ("extended", false, true, 18u64), ("both", true, true, 20u64)] {
+        for (name, inspect, extended, count) in [("base", false, false, 15u64), ("inspect", true, false, 18u64), ("extended", false, true, 18u64), ("both", true, true, 21u64)] {
             let work = "/out/$name"
             let client = "$work/mods/fieldguide"
             let assets = "$client/assets"
@@ -315,6 +317,10 @@ test "guide indexes include nested lessons and only the selected inspections and
             assert std.sys.Fs.exists("$assets/keeper/guide/circuit.json")? == extended
             assert std.sys.Fs.exists("$assets/meter/lamps.json")? == inspect
             assert std.sys.Fs.exists("$assets/woodshop/logs.json")? == inspect
+            assert std.sys.Fs.exists("$assets/woodshop/site.json")? == inspect
+            if inspect {
+                assert std.sys.Fs.read_text("$assets/woodshop/site.json")? == std.sys.Fs.read_text("/repo/examples/starter/woodshop/site.json")?
+            }
             assert !std.sys.Fs.exists("$assets/woodshop/guide")?
         }
     }
@@ -327,15 +333,16 @@ test "custom guide builds preserve translations without sample assets, ignore si
         std.sys.Fs.make_dir_all("/drafts/mill")?
         std.sys.Fs.write_atomic("/drafts/mill/press.json", "{\"block\":\"mill:press\",\"detail\":{\"label\":\"Tip\",\"text\":\"Sneak\"}}")?
         std.sys.Fs.write_atomic("/drafts/mill/unfinished.json", "{")?
-        for (source, card) in [("/repo/examples/starter", "woodshop/logs.json"), ("/drafts/mill/press.json", "mill/press.json")] {
+        for (source, card, count) in [("/repo/examples/starter", "woodshop/logs.json", 6u64), ("/drafts/mill/press.json", "mill/press.json", 5u64)] {
             let work = "/out/$card"
             let .Ok(client) = stage_binding("/repo", policy, guide_binding(false, true), "$work/mods", .Translations) else { assert false; return }
             let opts = Options { command: "guide", mode: .Pack, content: .Some(source.clone()), inspect: true }
             let .Ok(indexes) = index_guide("/repo", work, client, opts) else { assert false; return }
             assert stage_file_count("$client/assets")? == 2
             assert !std.sys.Fs.exists("$client/assets/fieldguide/textures/gui/journal.png")?
-            assert publish_guide(indexes) is .Ok(5)
-            assert stage_file_count("$client/assets")? == 5
+            assert publish_guide(indexes) is .Ok(total) && total == count
+            assert stage_file_count("$client/assets")? == count
+            assert std.sys.Fs.exists("$client/assets/woodshop/site.json")? == (source == "/repo/examples/starter")
             assert std.sys.Fs.read_text("$work/subjects.json")? == "[]"
             assert std.sys.Fs.read_text("$client/assets/fieldguide/lessons.json")? == "{\"format\":1,\"sources\":[]}"
             assert std.sys.Fs.exists("$client/assets/$card")?

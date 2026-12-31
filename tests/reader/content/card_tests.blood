@@ -329,3 +329,70 @@ test "a card can link to another publisher without changing block discovery or c
         } else { assert reader.open_related() is .NoMatch }
     }
 }
+
+test "an arbitrary subject can publish an article without a sidecar or empty edition maps" {
+    let catalog = echo.Catalog.new()
+    let target = echo.Ref { id: "mill:boiler", kind: "mill:machine", version: 4 }
+    let key = echo.Ref { id: "mill:startup", kind: "mill:manual", version: 2 }
+    let page = echo.Article { title: "Start the boiler", text: "Fill it before lighting.", keywords: ["water"] }
+    assert catalog.add_article(key, .Some(target.clone()), echo.Article { title: " ", ..page.clone() }) is .Err(_)
+    assert catalog.add_article(key, .Some(target.clone()), page).is_ok()
+    assert catalog.add(target, .None).is_ok()
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "de_de") else { assert false; return }
+    reader.search("water")
+    assert reader.count() == 1 && reader.follow(target) is .Ok(.Opened)
+    assert reader.current() is .Some(p) && p.anchor == key && p.title == page.title && p.summary == page.text
+}
+
+test "one card creates a real project recipe and stable item references all the way through save" {
+    let raw = """
+    {"block":"yard:press","page":{"title":"Press","text":"Bolt it down"},
+     "detail":{"label":"Tip","text":"Use steel"},
+     "materials":[{"item":"minecraft:iron_ingot","quantity":3},{"item":"yard:bolt","name":"Fastener"}]}
+    """
+    let assets = Map.new<str, str>()
+    assets.insert("maker:press.json", raw.clone())
+    let .Ok((index, _)) = echo.index_content([], assets) else { assert false; return }
+    let .Ok(reader) = echo.Reader.from_pack(index, echo.lesson_index_json([]), { name => assets.lookup(name) }, "en_us") else { assert false; return }
+    let .Some(block) = echo.BlockState.parse("yard:press") else { assert false; return }
+    assert reader.follow(block.subject()) is .Ok(.Opened)
+    let .Some(page) = reader.current() else { assert false; return }
+    let .Ok(options) = reader.snapshot().recipes(page.anchor) else { assert false; return }
+    assert options.len() == 1 && options[0].key.id == "maker:press#recipe"
+    assert options[0].name == "Press" && options[0].materials[0].name == "Iron Ingot"
+    assert options[0].materials[0].item is .Some(item) && item.id == "minecraft:iron_ingot" && item.kind == "minecraft:item" && item.version == 1
+    assert options[0].materials[1].name == "Fastener" && options[0].materials[1].quantity == 1
+    let plan = echo.Plan { anchor: page.anchor.clone() }
+    assert plan.choose(reader.snapshot(), options[0].key).is_ok()
+    assert plan.row(0) is .Some(row) && row.quantity == 3
+    let .Ok(notes) = echo.Projects.open("pilot", .None) else { assert false; return }
+    let raw_save = ""
+    assert notes.put(plan, { bytes => raw_save = bytes.clone(); true }).is_ok()
+    let .Ok(restored) = echo.Projects.open("pilot", .Some(raw_save)) else { assert false; return }
+    assert restored.entries()[0].recipe_status(reader.snapshot()) == .Available
+}
+
+test "card materials fail before publishing the subject, detail or article" {
+    let catalog = echo.Catalog.new()
+    let item = echo.CardItem { item: "minecraft:stone" }
+    let card = echo.BlockCard {
+        block: "work:base", page: .Some(echo.Article { title: "Base", text: "Start here" }),
+        detail: .Some(echo.BlockDetail { label: "Top", text: .Some("Open") }), materials: [item.clone()]
+    }
+    for bad in [echo.CardItem { quantity: 0, ..item.clone() }, echo.CardItem { item: "work:Base" }, echo.CardItem { name: "a\nb", ..item.clone() }] {
+        let input = echo.BlockCard { materials: [bad.clone()], ..card.clone() }
+        assert catalog.add_block_card("work:base", input) is .Err(issue) && issue.describe().contains("materials[0]")
+    }
+    assert catalog.add_block_card("work:base", echo.BlockCard { materials: [item.clone(), item.clone()], ..card.clone() }) is .Err(_)
+    assert catalog.add_block_card("work:base", echo.BlockCard { page: .None, ..card.clone() }) is .Err(_)
+    let recipe = echo.Ref { id: "work:base#recipe", kind: "test:other", version: 1 }
+    assert catalog.add(recipe, .None).is_ok()
+    assert catalog.add_block_card("work:base", card) is .Err(.Duplicate("work:base#recipe"))
+    let block = echo.Ref { id: "work:base", kind: "minecraft:block", version: 1 }
+    assert catalog.add(block, .None).is_ok()
+    assert catalog.discover(block) is .Ok(found) && found.is_empty()
+    let raw = """
+    {"block":"work:base","page":{"title":"Base","text":"Build"},"materials":[{"item":"work:rock","quantiy":3}]}
+    """
+    assert card_failure(raw).contains("materials[0].quantiy")
+}

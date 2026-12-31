@@ -14,6 +14,10 @@ The [station driver](../tools/echo_verify/src/cli/verify.blood) builds the probe
 
 Check `vanilla-checks.txt` for the ordered server markers and `results/report.json` for the individual SDK comparisons. When the driver exits nonzero but produced a server log, the verifier keeps the markers before propagating the failure. A missing or reordered control invalidates the comparison. Render-thread chat is ignored. No full game log is copied.
 
+## Marrow 0.3.26 recheck
+
+Minecraft 26.4.1, Blood 0.0.28, Linux ARM64, [pinned host](https://github.com/MarrowMC/marrow/tree/62cfe63cf2b5819fadf034c956edc7299b90c1a7). The integrated server reproduced the stale positive: **110 of 111** checks passed. All 14 vanilla markers arrived in order. At request 4, both vanilla checks reported the station unloaded, but the SDK still reported positive. This fails the prerequisite for granting credit. The wire probe and `redstone_signal` describe emitted power, not the lamp’s received power. Substituting either would change the rule.
+
 ## Marrow 0.3.7 baseline
 
 Minecraft 26.4.1, [Marrow 0.3.7](https://github.com/MarrowMC/marrow/tree/fba2848a94b8a32784a39b9974ced362a9e5dcd9), Blood 0.0.22, JDK 25, Linux ARM64, integrated server. **110 of 111** checks passed. All 14 vanilla markers arrived in order. At request 4, the only mismatch, vanilla reported the position was no longer loaded but the SDK still returned loaded, block 11626 and power 15. The live verifier exits nonzero, as it should.

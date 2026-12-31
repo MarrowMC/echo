@@ -26,11 +26,11 @@ pub fn config_schema() -> content.CfgSchema {
     let schema = content.CfgSchema.for_mod("fieldguide")
     let defaults = default_style()
     schema.add(content.CfgField.flag("page_ids", defaults.page_ids)
-        .with_label("Page IDs").with_tooltip("Show the source ID on open pages."))
+        .with_label("Page IDs").with_tooltip("Show the page ID"))
     schema.add(content.CfgField.choice("details", ["Type", "ID", "Hidden"], defaults.details)
-        .with_label("Result details").with_tooltip("What appears under each search result."))
+        .with_label("Result details").with_tooltip("Search result subtitle"))
     schema.add(content.CfgField.flag("key_hints", defaults.key_hints)
-        .with_label("Key hints").with_tooltip("Show shortcuts below the guide."))
+        .with_label("Key hints").with_tooltip("Show keyboard hints"))
     move schema
 }
 

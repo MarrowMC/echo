@@ -1,0 +1,159 @@
+namespace fieldguide
+
+priv fn writer_click(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut app: App, id: str) needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    assert shown(sim, id)
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, id)
+    assert session_frame(mut app)
+    marrow.sim_advance_frame(sim)
+    assert session_frame(mut app)
+}
+
+test "the card writer previews the same page, detail and checklist that the pack importer receives" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let app = App { desk: reading_fixture()? }
+    app.desk.reader.search("signal")
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app)
+        writer_click(sim, mut app, "write_card")
+        assert first_controls(sim, 4) == input_ids(sim) && input_ids(sim).len() == 4
+        assert !shown(sim, "card.copy")
+        fill_inputs(sim, ["yard:gear", "Gear", "Attach to a shaft.", "Oil first"])
+        assert session_frame(mut app)
+        assert glyph(sim, "card.preview") == "Gear" && glyph(sim, "card.body.0") == "Attach to a shaft."
+        assert glyph(sim, "card.tip") == "Tip: Oil first"
+        writer_click(sim, mut app, "card.items")
+        fill_inputs(sim, ["minecraft:iron_ingot", "3", ""])
+        marrow.sim_click(sim, "card.add")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && glyph(sim, "card.material.0") == "3 x Iron Ingot"
+        fill_inputs(sim, ["minecraft:iron_ingot", "7", ""])
+        marrow.sim_click(sim, "card.add")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && shown(sim, "card.error") && !shown(sim, "card.material.1")
+        fill_inputs(sim, ["mill:bolt", "", ""])
+        marrow.sim_click(sim, "card.add")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && glyph(sim, "card.material.1") == "1 x Bolt"
+        writer_click(sim, mut app, "card.done")
+        fill_inputs(sim, ["yard:gear", "Pinion", "Fit the \"small\" end.", "Oil first"])
+        marrow.sim_click(sim, "card.copy")
+        assert session_frame(mut app)
+        let json = marrow.sim_clipboard(sim)
+        let files = Map.new<str, str>()
+        files.insert("mill:pinion.json", json.clone())
+        let .Ok((index, _)) = echo.index_content([], files) else { assert false; return }
+        let .Ok(book) = echo.Reader.from_pack(index, echo.lesson_index_json([]), { file => files.lookup(file) }, "en_us") else { assert false; return }
+        let .Some(page) = book.result(0) else { assert false; return }
+        assert page.anchor.id == "mill:pinion#page" && page.title == "Pinion" && page.summary == "Fit the \"small\" end."
+        let .Ok(offers) = book.snapshot().recipes(page.anchor) else { assert false; return }
+        assert offers.len() == 1 && offers[0].materials.len() == 2 && offers[0].materials[0].quantity == 3
+        assert offers[0].key.id == "mill:pinion#recipe" && offers[0].materials[1].quantity == 1
+        fill_inputs(sim, ["yard:bad block", "Pinion", "Invalid", ""])
+        marrow.sim_click(sim, "card.copy")
+        assert session_frame(mut app) && !shown(sim, "card.copy") && marrow.sim_clipboard(sim) == json
+        writer_click(sim, mut app, "card.back")
+        assert app.view is .Reading && app.desk.reader.query() == "signal" && app.desk.reader.count() == 1
+    }
+}
+
+test "card writer keeps keyboard shortcuts local and refuses a stale export after a scope change" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let app = App { desk: reading_fixture()? }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app)
+        writer_click(sim, mut app, "write_card")
+        writer_click(sim, mut app, "card.example")
+        assert glyph(sim, "card.preview") == "Climb a wall" && shown(sim, "card.copy")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_tap_key(sim, marrow.KEY_F6)
+        handle_keys(mut app)
+        assert session_frame(mut app) && shown(sim, "card.copy") && !shown(sim, "save")
+        bind_profile(sim, "other")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "card.copy")
+        assert session_frame(mut app) && app.view is .Reading && marrow.sim_clipboard(sim).is_empty()
+    }
+}
+
+test "a newly valid card cannot turn a stale example click into a clipboard write" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app)
+        writer_click(sim, mut app, "write_card")
+        assert shown(sim, "card.example") && !shown(sim, "card.copy")
+        fill_inputs(sim, ["yard:hand_press", "", "Attach.\nPower.", ""])
+        marrow.sim_click(sim, "card.copy")
+        assert session_frame(mut app) && marrow.sim_clipboard(sim).is_empty()
+        assert glyph(sim, "card.preview") == "Hand Press" && glyph(sim, "card.body.1") == "Power."
+        writer_click(sim, mut app, "card.copy")
+        let decoded = std.json.decode<echo.BlockCard>(marrow.sim_clipboard(sim))?
+        assert decoded.page is .Some(page) && page.text == "Attach.\nPower." && page.title == "Hand Press"
+        assert decoded.detail.is_none() && decoded.materials.is_empty()
+    }
+}
+
+test "card materials accept Enter and custom names; Clear forgets only a refused row" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let app = App { desk: reading_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app)
+        writer_click(sim, mut app, "write_card")
+        writer_click(sim, mut app, "card.example")
+        writer_click(sim, mut app, "card.items")
+        let inputs = input_ids(sim)
+        let registry_id = "mill:${std.text.repeat("long_", 15)}shaft"
+        fill_inputs(sim, [registry_id.clone(), "12", "Shaft"])
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            let _ = st.submitted_inputs.insert(inputs[1].clone())
+        })
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && glyph(sim, "card.material.1") == "12 x Shaft"
+        fill_inputs(sim, [registry_id.clone(), "4294967296", "Invalid"])
+        marrow.sim_click(sim, "card.add")
+        assert session_frame(mut app)
+        marrow.sim_advance_frame(sim)
+        assert session_frame(mut app) && shown(sim, "card.error")
+        writer_click(sim, mut app, "card.clear")
+        assert !shown(sim, "card.error") && !shown(sim, "card.material.2")
+        writer_click(sim, mut app, "card.done")
+        writer_click(sim, mut app, "card.copy")
+        let card = std.json.decode<echo.BlockCard>(marrow.sim_clipboard(sim))?
+        assert card.materials.len() == 2 && card.materials[1].item == registry_id
+        assert card.materials[1].quantity == 12 && card.materials[1].name == "Shaft"
+    }
+}
+
+test "the example cannot replace an inspected block and overlong tips explain the byte limit" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let desk = reading_fixture()?
+    desk.inspected = .Some(Inspected { label: "About: Press", target: echo.Ref { id: "mill:press", kind: "minecraft:block", version: 1 } })
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        assert session_frame(mut app)
+        writer_click(sim, mut app, "write_card")
+        assert !shown(sim, "card.example")
+        fill_inputs(sim, ["mill:press", "Press", "Apply power", std.text.repeat("界", 43)])
+        assert session_frame(mut app) && !shown(sim, "card.copy")
+        assert glyph(sim, "card.problem.0").contains("128")
+    }
+}

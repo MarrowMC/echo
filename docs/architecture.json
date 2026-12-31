@@ -40,10 +40,11 @@
     {
       "title": "Search & layout",
       "layer": "Base",
-      "role": "Filter an index and fit a logical panel around reserved space. No control bindings, screen or font.",
+      "role": "Filter an index, define portable readouts and fit a panel around reserved space. No control bindings, screen or font.",
       "files": [
         "packages/echo/src/base/search.blood",
-        "packages/echo/src/base/layout.blood"
+        "packages/echo/src/base/layout.blood",
+        "packages/echo/src/base/readout.blood"
       ]
     },
     {
@@ -114,7 +115,7 @@
     {
       "title": "HUD & preferences",
       "layer": "Features",
-      "role": "Share labeled samples, resolve widget profiles, validate setting changes and check mod settings routes. A consuming mod decides storage and visibility.",
+      "role": "Share labeled samples, validate panel rows and widget profiles, validate setting changes and check mod settings routes. A consuming mod decides storage and visibility.",
       "files": [
         "packages/echo/src/features/ui/signal.blood",
         "packages/echo/src/features/ui/hud.blood",
@@ -125,11 +126,12 @@
     {
       "title": "Content loading",
       "layer": "Assembly",
-      "role": "Read bounded publisher assets and compile declarations, block cards, models and lesson indexes into one validated catalog and guide.",
+      "role": "Read bounded publisher assets and compile declarations, block cards, HUD presets, models and lesson indexes into one validated catalog and guide.",
       "files": [
         "packages/echo/src/assembly/pack.blood",
         "packages/echo/src/assembly/blueprint_pack.blood",
         "packages/echo/src/assembly/cards.blood",
+        "packages/echo/src/assembly/presets.blood",
         "packages/echo/src/assembly/lesson_pack.blood"
       ]
     },
@@ -153,6 +155,8 @@
         "examples/fieldguide/src/shared/assets.blood",
         "examples/fieldguide/src/reader/book.blood",
         "examples/fieldguide/src/client/reading.blood",
+        "examples/fieldguide/src/client/card_editor.blood",
+        "examples/fieldguide/src/reader/card_draft.blood",
         "examples/fieldguide/src/reader/layout.blood",
         "examples/fieldguide/src/reader/sections.blood",
         "examples/fieldguide/src/reader/art.blood",
@@ -184,15 +188,21 @@
       "files": [
         "examples/fieldguide/src/projects/editor.blood",
         "examples/fieldguide/src/projects/form.blood",
+        "examples/fieldguide/src/shared/materials.blood",
         "examples/fieldguide/src/shared/storage.blood"
       ]
     },
     {
       "title": "HUD & settings editors",
       "layer": "Clients",
-      "role": "Publish Marrow configuration defaults, edit local reader overrides and arrange HUD widgets.",
+      "role": "Publish Marrow configuration defaults, edit local reader overrides and compose HUD panels from available readings.",
       "files": [
         "examples/fieldguide/src/hud/dashboard.blood",
+        "examples/fieldguide/src/hud/readings.blood",
+        "examples/fieldguide/src/hud/world_readings.blood",
+        "examples/fieldguide/src/hud/panels.blood",
+        "examples/fieldguide/src/hud/panel_editor.blood",
+        "examples/fieldguide/src/hud/starters.blood",
         "examples/fieldguide/src/hud/hud_editor.blood",
         "examples/fieldguide/src/client/settings.blood",
         "examples/fieldguide/src/shared/preferences.blood"
@@ -229,6 +239,14 @@
         "examples/station/src/source.blood",
         "examples/station/src/report.blood",
         "examples/station/src/hooks.blood"
+      ]
+    },
+    {
+      "title": "Developer starter",
+      "layer": "Clients",
+      "role": "Use the linked library to create a block card, checklist and guide-compatible JSON without a running game.",
+      "files": [
+        "examples/workshop/src/main.blood"
       ]
     },
     {
@@ -293,6 +311,7 @@
       "files": [
         "tools/echo_verify/src/packs/bindings.blood",
         "tools/echo_verify/src/host/files.blood",
+        "tools/echo_verify/src/packs/starter.blood",
         "tools/echo_verify/src/packs/stages.blood",
         "tools/echo_verify/src/packs/artifacts.blood"
       ]
@@ -349,6 +368,7 @@
         "tests/reader/core/discovery_tests.blood",
         "tests/reader/core/extension_tests.blood",
         "tests/reader/interface/hud_tests.blood",
+        "tests/reader/interface/panel_tests.blood",
         "tests/reader/content/inspection_tests.blood",
         "tests/reader/interface/layout_tests.blood",
         "tests/reader/core/lookup_tests.blood",
@@ -375,11 +395,13 @@
       "files": [
         "examples/fieldguide/tests/reader/asset_tests.blood",
         "examples/fieldguide/tests/reader/blueprint_tests.blood",
+        "examples/fieldguide/tests/client/card_editor_tests.blood",
         "examples/fieldguide/tests/client/client_tests.blood",
         "examples/fieldguide/tests/client/control_tests.blood",
         "examples/fieldguide/tests/hud/dashboard_tests.blood",
         "examples/fieldguide/tests/fixture_tests.blood",
         "examples/fieldguide/tests/hud/hud_editor_tests.blood",
+        "examples/fieldguide/tests/hud/panel_tests.blood",
         "examples/fieldguide/tests/reader/input_tests.blood",
         "examples/fieldguide/tests/reader/inspection_tests.blood",
         "examples/fieldguide/tests/projects/planner_tests.blood",
@@ -399,6 +421,7 @@
         "examples/inspector/tests/fixture_tests.blood",
         "examples/inspector/tests/report_tests.blood",
         "examples/inspector/tests/settings_tests.blood",
+        "examples/workshop/tests/first_tests.blood",
         "examples/research/tests/voyage_tests.blood",
         "examples/station/tests/source_tests.blood",
         "tests/wayfinder/tests/schematic_tests.blood",
@@ -456,6 +479,7 @@
         "examples/content/voyage/guide/channel.json",
         "examples/research/voyage.json",
         "examples/starter/woodshop/logs.json",
+        "examples/starter/woodshop/site.json",
         "examples/subjects.json"
       ]
     },
@@ -500,6 +524,7 @@
         "examples/inspector/package.blood",
         "tests/reader/package.blood",
         "examples/research/package.blood",
+        "examples/workshop/package.blood",
         "examples/station/marrow.blood",
         "examples/station/package.blood",
         "packages/echo/marrow.blood",
@@ -524,6 +549,18 @@
         "ROADMAP.md",
         "docs/architecture.json",
         "docs/field-guide.md",
+        "docs/hud.md",
+        "examples/workshop/README.md",
+        "docs/screenshots/library.png",
+        "docs/screenshots/powered.png",
+        "docs/screenshots/sections.png",
+        "docs/screenshots/panel-readings.png",
+        "docs/screenshots/panel-editor.png",
+        "docs/screenshots/card-preview.png",
+        "docs/screenshots/hud-starters.png",
+        "docs/screenshots/hud-presets.png",
+        "docs/screenshots/hud-together.png",
+        "docs/screenshots/preset-share.png",
         "docs/library.md",
         "docs/perf-ledger.md",
         "docs/server-observations.md",
@@ -624,6 +661,31 @@
       "source": "workspace.blood",
       "target": "examples/research/package.blood",
       "reason": "workspace member"
+    },
+    {
+      "source": "workspace.blood",
+      "target": "examples/workshop/package.blood",
+      "reason": "workspace member"
+    },
+    {
+      "source": "examples/workshop/package.blood",
+      "target": "packages/echo/package.blood",
+      "reason": "depends on the public Echo package"
+    },
+    {
+      "source": "examples/workshop/package.blood",
+      "target": "examples/workshop/src/main.blood",
+      "reason": "export a validated card"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/starter.blood",
+      "target": "examples/workshop/README.md",
+      "reason": "include the first-run instructions in a new workspace"
+    },
+    {
+      "source": "tools/echo_verify/src/packs/starter.blood",
+      "target": "examples/workshop/package.blood",
+      "reason": "copy the same consumer the workspace tests"
     },
     {
       "source": "examples/research/package.blood",
@@ -841,6 +903,16 @@
       "reason": "uses the block-card format"
     },
     {
+      "source": "tools/echo_verify/src/packs/stages.blood",
+      "target": "examples/starter/woodshop/site.json",
+      "reason": "stages the Site check preset with inspection"
+    },
+    {
+      "source": "examples/starter/woodshop/site.json",
+      "target": "packages/echo/src/assembly/presets.blood",
+      "reason": "uses the same format that the panel editor exports"
+    },
+    {
       "source": "tools/echo_verify/src/cli/verify.blood",
       "target": "tests/harbor.json",
       "reason": "reads the default inspector scenario"
@@ -986,6 +1058,61 @@
       "reason": "links to the implementation boundaries"
     },
     {
+      "source": "README.md",
+      "target": "docs/hud.md",
+      "reason": "explains the player panel editor and its reference design"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/panel-readings.png",
+      "reason": "shows the current provider palette"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/panel-editor.png",
+      "reason": "shows the ordered draft before applying it"
+    },
+    {
+      "source": "docs/field-guide.md",
+      "target": "docs/screenshots/card-preview.png",
+      "reason": "shows a card and its compiled preview"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/hud-starters.png",
+      "reason": "shows the first page of built-in and publisher presets"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/hud-presets.png",
+      "reason": "shows the two editable layout starting points and their positions"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/hud-together.png",
+      "reason": "shows both layouts active on the same client"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/preset-share.png",
+      "reason": "shows what players share and how to save it"
+    },
+    {
+      "source": "README.md",
+      "target": "docs/screenshots/library.png",
+      "reason": "shows the in-game index and selected lesson"
+    },
+    {
+      "source": "README.md",
+      "target": "docs/screenshots/powered.png",
+      "reason": "shows the interactive build and materials legend"
+    },
+    {
+      "source": "docs/field-guide.md",
+      "target": "docs/screenshots/sections.png",
+      "reason": "shows the build next to its translated caption in the scrolling journal"
+    },
+    {
       "source": "ARCHITECTURE.md",
       "target": "docs/architecture.json",
       "reason": "explains the ownership map"
@@ -1084,6 +1211,11 @@
           "title": "Author one card",
           "file": "examples/starter/woodshop/logs.json",
           "detail": "A publisher names a block, an article and a property."
+        },
+        {
+          "title": "Preview a draft",
+          "file": "examples/fieldguide/src/reader/card_draft.blood",
+          "detail": "Run one draft through the importer before offering those bytes for export."
         },
         {
           "title": "Validate it",
@@ -1226,6 +1358,21 @@
           "detail": "A named signal is independent of the widget reading it."
         },
         {
+          "title": "Offer a preset",
+          "file": "packages/echo/src/assembly/presets.blood",
+          "detail": "A publisher can suggest readings and scale but cannot choose a player position."
+        },
+        {
+          "title": "Filter by source",
+          "file": "examples/fieldguide/src/hud/starters.blood",
+          "detail": "Offer a panel only if every exact source and requested gauge is supported."
+        },
+        {
+          "title": "Compose the panel",
+          "file": "examples/fieldguide/src/hud/panel_editor.blood",
+          "detail": "Choose exact readings and conditions in the same draft as the widget overrides."
+        },
+        {
           "title": "Resolve visibility",
           "file": "packages/echo/src/features/ui/hud.blood",
           "detail": "Player choices overlay defaults, even if a provider disappears."
@@ -1238,7 +1385,12 @@
         {
           "title": "Present readings",
           "file": "examples/fieldguide/src/hud/dashboard.blood",
-          "detail": "Share one sample across HUD and editor."
+          "detail": "Sample each requested source once and share it with the editor and visible rows."
+        },
+        {
+          "title": "Draw visible rows",
+          "file": "examples/fieldguide/src/hud/panels.blood",
+          "detail": "Omit absent and filtered readings, then reserve only the space still needed."
         },
         {
           "title": "Edit a setting",

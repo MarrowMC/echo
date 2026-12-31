@@ -153,3 +153,12 @@ priv fn first_controls(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, co
         move ids
     })
 }
+
+priv fn fill_inputs(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, values: [str]) {
+    let ids = input_ids(sim)
+    assert ids.len() == values.len()
+    marrow.sim_advance_frame(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        for i in 0..ids.len() { st.input_values.insert(ids[i].clone(), values[i].clone()) }
+    })
+}

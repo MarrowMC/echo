@@ -17,6 +17,7 @@ priv struct SettingsEditor {
 priv enum View {
     Reading
     Mods { browser: ModBrowser }
+    Writing { writer: CardWriter }
     OpenSettings { scope: SaveScope }
     Settings { editor: SettingsEditor }
     Layout
@@ -45,6 +46,7 @@ priv struct App {
 priv fn retire_stale(mut app: App) -> bool needs { marrow.Core, marrow.Ui } {
     let stale = match app.view {
         .Mods(b) => b.scope != current_scope(),
+        .Writing(w) => w.scope != current_scope(),
         .Editing(e) => e.journal.scope != current_scope(),
         .Settings(e) => e.scope != current_scope(),
         .Opening(scope) => scope != current_scope(),

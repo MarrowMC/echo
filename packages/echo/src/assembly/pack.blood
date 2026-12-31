@@ -49,7 +49,7 @@ pub fn Catalog.load(index: str, read: str -> Option<str>) -> Result<Catalog, Iss
     let (catalog, cards) = read_sources(spec, read)?
     for source in cards {
         if !catalog.entries.contains(source.card.block) {
-            return .Err(invalid_card(source.name, "Unlisted block ${source.card.block}; rebuild the catalog index"))
+            return .Err(invalid_document(source.name, "Unlisted block ${source.card.block}; rebuild the catalog index"))
         }
         register_card(mut catalog, source)?
     }
@@ -74,8 +74,31 @@ pub fn index_content(subjects: Vec<Ref>, assets: Map<str, str>) -> Result<(str, 
     .Ok((move index, move catalog))
 }
 
+priv fn is_document(raw: str) -> bool {
+    for c in raw.chars() {
+        if c > 32 { return c == '{' }
+    }
+    false
+}
+
+priv fn is_preset(doc: std.json.Cursor) -> bool fails { std.json.Bad } {
+    if doc.opt_field("block")?.is_some() { return false }
+    doc.opt_field("lines")?.is_some() || doc.opt_field("name")?.is_some()
+}
+
+// Standalone documents get their identity from the publisher and filename.
+priv fn document_id(name: str) -> Result<str, Issue> {
+    let .Ok(colon) = try name.find(":") else { return .Err(.Invalid(name.clone())) }
+    if !name.ends_with(".json") || !segment(name[0..colon]) || !segment(name[colon + 1..name.len() - 5]) {
+        return .Err(invalid_document(name, "Use publisher:name.json for a block card or HUD preset"))
+    }
+    let id: str = name[0..name.len() - 5]
+    .Ok(id.clone())
+}
+
 // Resolve explicit declarations first, regardless of source order. Each asset
-// is read just once; cards are small owned definitions, not a second file list.
+// is read once. Defer standalone documents so a conflict always identifies
+// the same file, even when the runtime index lists it before a declaration.
 priv fn read_sources(spec: Index, read: str -> Option<str>) -> Result<(Catalog, Vec<CardSource>), Issue> from { read } {
     if spec.sources.len() > SOURCE_LIMIT { return .Err(.TooLarge("index")) }
     let c = Catalog.new()
@@ -84,13 +107,19 @@ priv fn read_sources(spec: Index, read: str -> Option<str>) -> Result<(Catalog, 
     }
     let seen = Set.new<str>()
     let cards = Vec.new<CardSource>()
+    let presets = Vec.new<(str, str, HudPreset)>()
     for name in spec.sources {
         if !seen.insert(name.clone()) { return .Err(.Duplicate(name.clone())) }
         if !qualified(name, false) { return .Err(.Invalid(name.clone())) }
         let .Some(raw) = read(name) else { return .Err(.Unreadable(name.clone())) }
         if raw.len() > ASSET_LIMIT { return .Err(.TooLarge(name.clone())) }
-        if is_card(raw) {
-            cards.push(read_card(name, raw)?)
+        if is_document(raw) {
+            let id = document_id(name)?
+            let doc = std.json.Cursor.new(raw)
+            let .Ok(preset) = try is_preset(doc) else { return .Err(.Malformed(name.clone())) }
+            if preset {
+                presets.push((name.clone(), move id, read_preset(name, raw)?))
+            } else { cards.push(read_card(name, move id, raw)?) }
             continue
         }
         // A bounded child cursor keeps large geometry out of the general
@@ -144,6 +173,9 @@ priv fn read_sources(spec: Index, read: str -> Option<str>) -> Result<(Catalog, 
             i += 1
         }
         if !entries.at_end() { return .Err(.Malformed(name.clone())) }
+    }
+    for (name, id, preset) in move presets {
+        c.add_hud_preset(id, move preset).map_err { move issue => document_issue(name, move issue) }?
     }
     .Ok((move c, move cards))
 }

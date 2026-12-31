@@ -504,6 +504,31 @@ test "the guide stays closed when another screen has focus, then releases resour
     }
 }
 
+test "the library toolbar retains separate targets for every supported width" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let desk = reading_fixture()?
+    desk.book.locales.push("es_es")
+    provide { marrow.SimHost(sim) } {
+        for w in 280u64..397u64 {
+            let frame = marrow.rect(6.0f32, 5.0f32, w.to_f32(), 218.0f32)
+            assert header(desk, frame) is .Idle
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                let edge = frame.x + 12.0f32
+                for id in ["projects", "hud_layout", "mods", "settings", "language", "close"] {
+                    let target = for node in st.tree {
+                        if node.id == id { break node.bounds }
+                    } else { assert false; return }
+                    assert target.x >= edge && target.w >= 20.0f32 && target.h >= 20.0f32
+                    edge = target.x + target.w
+                }
+                assert edge <= frame.x + frame.w
+            })
+            marrow.sim_advance_frame(sim)
+        }
+    }
+}
+
 test "a title or summary never reaches the button row when a viewport is narrow" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

@@ -20,7 +20,7 @@ priv fn sections_fixture(captions: [str] = []) -> Desk fails { std.Malformed } {
         echo.Section { id: "gear", kind: .Embed, subject: .Some(demo("gear", "demo:recipe")) },
         echo.Section { id: "care", kind: .Note, subject: .Some(demo("map")) },
     ]
-    for section in page.sections { page.editions[0].texts.insert(section.id.clone(), "Read ${section.id}") }
+    for section in page.sections { page.editions[0].section_texts.insert(section.id.clone(), "Read ${section.id}") }
     for i in 0..captions.len() {
         page.frames.push(echo.Frame { id: "f$i", visual: "lamp:on", duration_ms: 50 })
         page.editions[0].captions.insert("f$i", captions[i].clone())
@@ -194,4 +194,137 @@ test "a section names the page behind its subject, never the page being read" {
     assert destination(single, demo("map"), lamp) is .Some("demo:signal")
     assert destination(single, demo("signal"), lamp).is_none()
     assert destination(single, demo("signal"), demo("gone")).is_none()
+}
+
+test "journal headings stand apart from body text and figure captions sit beside their own build" {
+    for (w, h) in [(292i32, 228i32), (640, 360)] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        resize(sim, w, h)
+        let app = App { desk: sections_fixture()? }
+        provide { marrow.SimHost(sim) } {
+            assert world_frame(mut app)
+            let .Some(panel) = bounds(w.to_f32(), h.to_f32()) else { assert false; return }
+            let left = panel.x + PAGE_MARGIN
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                let .Some(heading) = st.glyphs.find { run => run.id == "section.0.0" } else { assert false; return }
+                assert (heading.flags & marrow.GLYPH_FLAG_BOLD) != 0 && heading.x == left
+                let .Some(body) = st.glyphs.find { run => run.id == "section.1.0" } else { assert false; return }
+                assert (body.flags & marrow.GLYPH_FLAG_BOLD) == 0 && body.y >= heading.y + 12.0f32
+            })
+            tap_app(sim, mut app, marrow.KEY_PAGE_DOWN)
+            assert glyph(sim, "section.5.0") == "Read kiln" && glyph(sim, "section.6.0") == "Read gear"
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                for run in st.glyphs {
+                    if run.id == "section.5.0" { assert run.x > left + 72.0f32 }
+                    if run.id == "section.6.0" { assert run.x == left }
+                }
+            })
+        }
+    }
+}
+
+test "a clipped link cannot capture a click outside the reading area" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    resize(sim, 292, 228)
+    let app = App { desk: sections_fixture()? }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        let top = app.desk.body.lead + app.desk.body.passages[4].y
+        app.desk.body.seek = .Some(top + 14.0f32)
+        click_app(sim, mut app, "")
+        assert app.desk.body.offset == top + 14.0f32
+        click_app(sim, mut app, "section.4.link")
+        assert app.desk.reader.current() is .Some(page) && page.anchor == demo("map")
+        assert !shown(sim, "section.4.link")
+        app.desk.body.seek = .Some(top)
+        click_app(sim, mut app, "")
+        assert shown(sim, "section.4.link")
+        click_app(sim, mut app, "section.4.link")
+        assert app.desk.reader.current() is .Some(next) && next.anchor == demo("signal")
+    }
+}
+
+test "long page sections submit only whole lines inside the journal and still reach the last word" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    resize(sim, 292, 228)
+    let catalog = echo.Catalog.new()
+    let lesson = article(demo("logs"))
+    assert catalog.add(lesson.anchor, .None).is_ok()
+    lesson.sections.push(echo.Section { id: "log" })
+    lesson.editions[0].section_texts.insert("log", "${std.text.repeat("Keep the light on.\n", 256)}Landfall")
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [move lesson], "en_us") else { assert false; return }
+    assert reader.enter(0)
+    let desk = reading_fixture()?
+    desk.reader = move reader
+    provide { marrow.SimHost(sim) } {
+        for offset in [0.0f32, 31.0f32, 10000.0f32] {
+            marrow.sim_advance_frame(sim)
+            desk.body.seek = .Some(offset)
+            let _ = render(mut desk)
+            let .Some(window) = bounds(292.0f32, 228.0f32) else { assert false; return }
+            let top = page_body(window).y + 20.0f32
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                let count = 0u64
+                for run in st.glyphs {
+                    if !run.id.starts_with("section.0.") { continue }
+                    assert run.y >= top && run.y + 9.0f32 <= top + desk.body.view
+                    count += 1
+                }
+                assert count > 0 && count <= 11
+            })
+        }
+        assert glyph(sim, "section.0.256") == "Landfall"
+    }
+}
+
+test "a static section page keeps its cover in the scrollable body and a demonstration takes precedence" {
+    for animated in [false, true] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "pier")
+        resize(sim, 292, 228)
+        let captions: Vec<str> = if animated { ["Stack"] } else { [] }
+        let app = App { desk: sections_fixture(captions.view_of())? }
+        let covers = Map.new<str, u64>()
+        covers.insert("demo:map", 1)
+        app.desk.art.covers = .Some(move covers)
+        provide { marrow.SimHost(sim) } {
+            assert world_frame(mut app)
+            let summary = glyph_y(sim, "article.0")
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                if animated { assert st.sprite_draws.is_empty(); return }
+                assert st.sprite_draws.len() == 1
+                let strip = st.sprite_draws[0]
+                assert strip.src.y == 80.0f32 && strip.dst.w == 256.0f32
+                assert summary > strip.dst.y + strip.dst.h
+            })
+            if animated { assert glyph(sim, "caption.0") == "Stack" }
+            else { assert glyph(sim, "article.0") == "An article" }
+            tap_app(sim, mut app, marrow.KEY_PAGE_DOWN)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { assert st.sprite_draws.is_empty() })
+            assert shown(sim, "section.1.0")
+        }
+    }
+}
+
+test "a heading at the foot of a page waits for its first line and Page Down keeps both visible" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let app = App { desk: sections_fixture(["First line\nSecond line"])? }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        assert glyph(sim, "caption.1") == "Second line"
+        assert !shown(sim, "section.0.0") && !shown(sim, "section.1.0")
+        tap_app(sim, mut app, marrow.KEY_PAGE_DOWN)
+        assert glyph(sim, "section.0.0") == "Read start" && glyph(sim, "section.1.0") == "Read why"
+        tap_app(sim, mut app, marrow.KEY_PAGE_UP)
+        assert glyph(sim, "caption.0") == "First line" && app.desk.body.offset == 0.0f32
+    }
 }

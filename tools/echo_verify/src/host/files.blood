@@ -162,15 +162,21 @@ priv fn copy_children(source: str, target: str, omit: Option<str>) -> Result<(),
     .Ok(())
 }
 
-priv fn copy_sources(source: str, target: str, omit: Option<str> = .None) -> Result<(), str> needs { std.sys.Fs } {
-    if kind(source)? != .Directory { return .Err("Expected an unlinked source directory: $source") }
-    if inside_tree(absolute(target)?, absolute(source)?) { return .Err("Cannot stage $target inside its source $source") }
+// Only clean up a directory this call successfully reserved. A failure to
+// reserve it must not run the producer or touch someone else's files.
+priv fn populate_new(target: str, populate: () -> Result<(), str>) -> Result<(), str> from { populate } needs { std.sys.Fs } {
     fresh_dir(target)?
-    if copy_children(source, target, omit) is .Err(problem) {
+    if populate() is .Err(problem) {
         if (try std.sys.Fs.remove_tree(target)) is .Err(_) { return .Err("$problem; cannot clean up $target") }
         return .Err(problem)
     }
     .Ok(())
+}
+
+priv fn copy_sources(source: str, target: str, omit: Option<str> = .None) -> Result<(), str> needs { std.sys.Fs } {
+    if kind(source)? != .Directory { return .Err("Expected an unlinked source directory: $source") }
+    if inside_tree(absolute(target)?, absolute(source)?) { return .Err("Cannot stage $target inside its source $source") }
+    populate_new(target, { => copy_children(source, target, omit) })
 }
 
 priv fn checked_content(source: str, work: str) -> Result<str, str> needs { std.sys.Fs } {
@@ -184,7 +190,7 @@ priv fn checked_content(source: str, work: str) -> Result<str, str> needs { std.
         let .Ok(parent) = try std.path.parent_in(flavor, resolved) else { return .Err("Expected a publisher: $source") }
         parent
     } else {
-        return .Err("Expected a content folder or publisher/card.json: $source")
+        return .Err("Expected a content folder or publisher/file.json: $source")
     }
     if inside_tree(absolute(work)?, boundary) { return .Err("Choose an output directory outside your content") }
     .Ok(resolved)

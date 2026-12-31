@@ -106,8 +106,12 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] Share a [typed reading](packages/echo/src/features/ui/signal.blood) across displays in a frame. Show frame intervals, a timer, optional block details and a saved checklist tally in the example.
 - [x] [Edit a HUD](docs/field-guide.md#player-hud) by mouse or keyboard. Show, hide, move, scale, reset, apply or cancel a widget. Keep overrides for temporarily absent publishers.
 - [x] Keep passive widgets out of gameplay input and hide them behind vanilla screens or a hidden HUD. Leave focus and input ownership to the active editor.
-- [ ] Let players build their own information panels from published values, labels, units and conditions rather than choosing only the example’s meters.
-- [ ] Let mods and packs supply reusable widgets, themes and layout presets. Test competing widgets, unavailable readings and returning publishers without erasing player overrides.
+- [x] [Compose information panels](docs/hud.md) from exact readings, custom captions, gauges and visibility conditions. Share a save with independent widgets.
+- [ ] Add editable text expressions and item/effect rows, including an explicit missing-data policy and limits on expression work.
+- [x] **Local:** [Choose In-Game Info or Block info](docs/hud.md#choose-a-layout), customize either draft and use both together without overwriting a saved panel.
+- [x] Start a player panel from [a capability-aware preset](docs/hud.md#start-from-a-preset) and customize it using the same draft.
+- [x] **Local:** [Share one panel](docs/hud.md#share-a-panel) as JSON. Publish presets from Blood or pack files, choose between publishers and keep the player’s copy independent.
+- [ ] Let mods and packs supply reusable widgets, themes and multi-panel layouts. Test competing widgets and returning publishers without erasing player overrides.
 
 ### Settings and controls
 
@@ -134,6 +138,8 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 ### Content and pack tools
 
 - [x] Start with [one JSON card](examples/starter/woodshop/logs.json) for an article, a block detail or both. Infer the block when appropriate and keep its identity separate from the generated parts.
+- [x] [Write a block card in game](docs/field-guide.md#write-a-card-in-game), preview it as you type, add materials and copy validated JSON. Reopen the recipe as a project.
+- [x] [Start a standalone Blood project](README.md#use-the-library) from the tested workshop without the game or SDK.
 - [x] [Preview a sample offline](tools/echo_index) and validate through the same reader and block rules used in game. Report errors in the author’s field names.
 - [x] Build a card or publisher folder without the sample atlas or shortcuts. Add [Keeper](tests/addons/keeper) articles, tips and a recipe without editing the original guide.
 - [x] [Preview several block states](https://github.com/MarrowMC/echo/pull/8) in argument order with one catalog load. Stop on bad input without losing earlier output.

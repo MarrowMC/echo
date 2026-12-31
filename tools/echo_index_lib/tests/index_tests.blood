@@ -323,7 +323,7 @@ test "preview prints named sections and warns about a subject that nothing in th
             {"id":"noise","kind":"Note"}
          ],
          "editions":[{"locale":"en_us","title":"Press","summary":"Flatten metal","keywords":[],"captions":{},
-            "texts":{"use":"First plate","why":"Plates come first.","power":"Add power.","part":"One press",
+            "section_texts":{"use":"First plate","why":"Plates come first.","power":"Add power.","part":"One press",
                 "start":"Pull the lever.","recipe":"Two gears drive it.","noise":"It is loud."}}]}
         """
         let file = "pack/mill/guide/press.json"
@@ -367,5 +367,37 @@ test "the published harbor blueprint and the project use the same authored lamp 
         assert offer.materials.len() == 3 && offer.materials[2].quantity == 13
         assert offer.materials[2].item is .Some(block) && block.id == "minecraft:stone_bricks"
         assert reader.next() && reader.blueprint().is_none()
+    }
+}
+
+test "one card and folder previews show the same compiled checklist as the sampled page" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("starter/maker")?
+        std.sys.Fs.write_atomic("starter/maker/gear.json", """
+        {"block":"mill:gear","page":{"title":"Gears","text":"Fit them"},
+         "materials":[{"item":"mill:plate","quantity":4}]}
+        """)?
+        let page = "Gears  [maker:gear#page]\nFit them\nRecipe: Gears  [maker:gear#recipe]\n  4 x Plate\n"
+        for root in ["starter", "starter/maker/gear.json"] {
+            assert preview(root, []) is .Ok(text) && text == page
+            assert preview(root, ["mill:gear"]) is .Ok(sample) && sample == "Sample: mill:gear\n$page"
+        }
+    }
+}
+
+test "preview a HUD preset by file or publisher tree without assuming live readouts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("pack/dock")?
+        let path = "pack/dock/watch.json"
+        std.sys.Fs.write_atomic(path, """
+        {"name":"Shift","scale":125,"lines":[
+          {"source":{"id":"mill:steam","kind":"plant:ratio","version":3},"caption":"Boiler","style":"Gauge","condition":"BelowHalf"},
+          {"source":{"id":"fieldguide:clock","kind":"fieldguide:readout","version":1}}]}
+        """)?
+        let expected = "HUD preset: Shift (dock:watch#panel, 125%)\n  mill:steam (plant:ratio@3) style=\"Gauge\" condition=\"BelowHalf\": Boiler\n  fieldguide:clock (fieldguide:readout@1) style=\"Pair\" condition=\"Always\"\n"
+        for selection in [path, "pack"] {
+            let .Ok(text) = preview(selection, []) else { assert false; return }
+            assert text == expected
+        }
     }
 }

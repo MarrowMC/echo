@@ -102,7 +102,7 @@ priv fn dismiss(mut client: Client) needs { marrow.Ui } {
 // Defer returning to the reader until the next draw, as for the HUD editor.
 // A single Escape may also be visible on the client tick.
 priv fn escape_screen(mut client: Client) needs { marrow.Ui } {
-    if client.screen is .Guide(active) && (active.view is .OpenSettings(_) || active.view is .Settings(_) || active.view is .Mods(_)) {
+    if client.screen is .Guide(active) && (active.view is .OpenSettings(_) || active.view is .Settings(_) || active.view is .Mods(_) || active.view is .Writing(_)) {
         if std.mem.replace(mut client.screen, Screen.Closed) is .Guide(app) {
             app.view = .Reading
             client.return_to = .Some(move app)

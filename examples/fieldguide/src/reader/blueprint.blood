@@ -129,7 +129,7 @@ priv fn paint_plan(page: Drawing, x: f32, y: f32, w: f32, h: f32) needs { marrow
     marrow.Ui.pop_clip()
 }
 
-priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w: f32, can_check: bool = false) -> Action needs { marrow.Ui } {
+priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w: f32, can_check: bool = false, clip_top: f32 = 0.0f32) -> Action needs { marrow.Ui } {
     let action: Action = .Idle
     let layers = model.layers()
     let first = 0u64
@@ -150,11 +150,12 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
     let page = drawing(model, pose, first + start, total - start, canvas, height)
     let shown = page.shown
     let paged = start != 0 || shown < total
-    bevel(x, y, w, 82.0f32, CLOTH, EDGE, RULE)
+    fill(x, y, w, 82.0f32, CLOTH)
     paint_plan(page, x + 3.0f32, y + 3.0f32, canvas, height)
     // Never truncate a numeric denominator into a different, plausible total.
-    let check_width = if can_check { 42.0f32 } else { 0.0f32 }
-    if can_check {
+    let show_check = can_check && y + height + 4.0f32 >= clip_top
+    let check_width = if show_check { 42.0f32 } else { 0.0f32 }
+    if show_check {
         let box = marrow.rect(x + 4.0f32, y + height + 4.0f32, 38.0f32, 13.0f32)
         let event = marrow.Ui.sense("blueprint.check", .Button, "Check", box)
         fill(box.x, box.y, box.w, box.h, if event.hovered { 0x367D74FFu32 } else { 0x24554FFFu32 })
@@ -167,7 +168,6 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
     if width(count) > canvas - check_width { count = "$shown shown" }
     let count_x = x + 3.0f32 + check_width + std.num.max(0.0f32, std.f32.floor((canvas - check_width - width(count)) / 2.0f32))
     clipped("blueprint.count", count, count_x, y + height + 6.0f32, rx - count_x - 4.0f32, SILVER)
-    fill(rx - 4.0f32, y + 4.0f32, 1.0f32, height + 11.0f32, 0x395360FFu32)
     let title_w = rail
     if paged {
         let offset = "#${start + 1}"
@@ -177,7 +177,7 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
             label("blueprint.offset", offset, rx + rail - size, y + 4.0f32, SILVER)
         }
     }
-    clipped("blueprint.name", model.name(), rx, y + 4.0f32, title_w, BRASS)
+    clipped("blueprint.name", model.name(), rx, y + 4.0f32, title_w, CHALK)
     clipped("blueprint.view", "$scope / ${pose.turns * 90}", rx, y + 16.0f32, rail, SILVER)
     let colors = page.colors
     let legend = if pose.legend < colors { pose.legend } else { 0u64 }
@@ -196,12 +196,13 @@ priv fn draw_blueprint(model: echo.Blueprint, pose: PlanView, x: f32, y: f32, w:
         clipped("blueprint.part.$row", if part.name.is_empty() { part.state } else { part.name }, rx + 10.0f32, ty, end - 13.0f32, CHALK)
         label("blueprint.quantity.$row", amount, rx + end, ty, SILVER)
     }
-    if colors > 3 && button("blueprint.legend", "+", rx + rail - 17.0f32, y + 31.0f32, 17.0f32, false) {
+    if colors > 3 && y + 31.0f32 >= clip_top && button("blueprint.legend", "+", rx + rail - 17.0f32, y + 31.0f32, 17.0f32, false) {
         let legend = if legend + 3 < colors { legend + 3 } else { 0u64 }
         action = .Inspect(PlanView { legend, ..pose })
     }
     let bx = if compact { x + 4.0f32 } else { rx }
     let by = y + 58.0f32
+    if by < clip_top { return move action }
     let room_px = x + w - 4.0f32 - bx - if paged { 21.0f32 } else { 0.0f32 }
     let half = std.f32.floor((room_px - 3.0f32) / 2.0f32)
     if button("blueprint.rotate", "Rotate", bx, by, half, false) {

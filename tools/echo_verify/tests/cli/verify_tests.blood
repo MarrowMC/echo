@@ -120,3 +120,62 @@ test "versions lists only verified pack components after the optional world chec
         assert calls.filter { call => call.args[0] == "inspect" }.len() == 2
     }
 }
+
+test "guide handoff uses the pinned release and only offers the capabilities actually built" {
+    let policy = std.json.decode<Policy>(PIN_POLICY)?
+    for saved in [false, true] {
+        for inspection in [false, true] {
+            let note = guide_handoff(policy.latest, guide_binding(saved, inspection))
+            assert note.contains("Marrow ${policy.latest.marrow}")
+            assert note.contains("marrow install --prism ${policy.latest.mc} --create --name EchoGuide --pack guide.clot")
+            assert note.contains("WorldRead") == inspection && note.contains("Save:") == saved
+            assert note.contains("H > Panels") && note.contains("G > Write")
+            assert note.contains("H > Presets") && note.contains("In-Game Info")
+            assert note.contains("WAILA") == inspection
+            assert note.contains("Share > Copy JSON") && note.contains("captions")
+            assert !note.contains("--force") && !note.contains("--build-pack")
+        }
+    }
+}
+
+test "starter creates a standalone consumer without an SDK and refuses existing projects" {
+    let tools = std.sync.Shared.new_mutex<PackTools>(PackTools {})
+    defer std.sync.Shared.release_mutex(move tools)
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, PackProcess(tools) } {
+        let out = std.r#test.TempDir.with_prefix("echo-starter")?
+        defer std.r#test.TempDir.close_quiet(move out)
+        let root = std.path.join(out.path(), "My mod")
+        assert dispatch(["starter", "--out", root.clone()]).is_ok()
+        let workspace = std.sys.Fs.read_text("$root/workspace.blood")?
+        let manifest = std.sys.Fs.read_text("$root/examples/workshop/package.blood")?
+        let policy = std.json.decode<Policy>(std.sys.Fs.read_text("versions.json")?)?
+        assert workspace.contains(policy.latest.blood) && workspace.contains("packages/echo") && workspace.contains("examples/workshop")
+        assert manifest.contains("name: \"echo\"") && !std.sys.Fs.exists("$root/tools")?
+        for path in ["packages/echo/LICENSE", "packages/echo/src/assembly/cards.blood", "examples/workshop/src/main.blood", "examples/workshop/tests/first_tests.blood"] {
+            assert std.sys.Fs.read_text("$root/$path")? == std.sys.Fs.read_text(path)?
+        }
+        std.sys.Fs.write_atomic("$root/examples/workshop/src/main.blood", "my work")?
+        assert dispatch(["starter", "--out", root.clone()]) is .Err(_)
+        assert std.sys.Fs.read_text("$root/examples/workshop/src/main.blood")? == "my work"
+        assert dispatch(["starter", "--out", "packages/echo/nested"]) is .Err(_)
+        assert !std.sys.Fs.exists("packages/echo/nested")?
+        assert pack_commands(tools).is_empty()
+    }
+}
+
+test "a failed starter can be retried without cleaning or editing the user's workspace" {
+    provide { std.sys.MemFs } {
+        let policy = std.json.decode<Policy>(PIN_POLICY)?
+        for path in ["packages/echo", "examples/workshop"] {
+            std.sys.Fs.make_dir_all("/repo/$path")?
+            std.sys.Fs.write_atomic("/repo/$path/package.blood", "Package {}")?
+        }
+        std.sys.Fs.write_atomic("/repo/packages/echo/LICENSE", "license")?
+        assert starter_workspace("/repo", "/out", policy.latest).is_err()
+        assert !std.sys.Fs.exists("/out")?
+        std.sys.Fs.write_atomic("/repo/examples/workshop/README.md", "read me")?
+        assert starter_workspace("/repo", "/out", policy.latest).is_ok()
+        assert starter_workspace("/repo", "/out", policy.latest).is_err()
+        assert std.sys.Fs.read_text("/out/README.md")? == "read me"
+    }
+}

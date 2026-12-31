@@ -49,7 +49,7 @@ priv fn validate(plan: Plan) -> Result<(), ProjectError> {
     for row in plan.materials {
         if !valid_material(row) { return .Err(.InvalidMaterial) }
     }
-    if plan.recipe is .Some(recipe) && !valid_recipe(recipe, true) {
+    if plan.recipe is .Some(recipe) && recipe_problem(recipe, true).is_some() {
         return .Err(.InvalidRecipe)
     }
     .Ok(())

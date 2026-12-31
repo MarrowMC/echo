@@ -17,6 +17,8 @@ Version 0.3.0 consolidates the catalog, guide and projects into one [Blood packa
 
 ## Use the library
 
+The [standalone workshop](../examples/workshop/README.md) demonstrates publishing a page, an inspection tip, a recipe and a signal without loading the game. Generate an editable copy with the [starter command](../README.md#use-the-library).
+
 With the [pinned toolchain](../README.md#versions-and-upgrades), run from the repository root:
 
 ```sh
@@ -128,7 +130,7 @@ blood run echo_index.main -- examples/subjects.json examples/content catalog.jso
 
 Choose distinct output files outside the content directory. Neither output can replace the subjects file.
 
-The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. A source is either a [single block card](#block-cards) or an [array of typed declarations](../examples/content) with a `key` and a `target` (or `null` for a root). In an array, write `"target": null` explicitly for a root. An omitted or misspelled target now fails the import rather than creating an unrelated root. A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
+The [Blood importer](../tools/echo_index) starts with the [external subjects](../examples/subjects.json) and discovers `<publisher>/<file>.json` under the selected content directory. By default it skips hidden entries, symlinks and nested subdirectories. Add [`--guide lessons.json`](field-guide.md#build-the-indexes) to also discover `<publisher>/guide/<file>.json` and validate it against the same catalog. A source is a [block card](#block-cards), a [HUD preset](#publish-a-panel-preset) or an [array of typed declarations](../examples/content) with a `key` and a `target` (or `null` for a root). In an array, write `"target": null` explicitly for a root. An omitted or misspelled target now fails the import rather than creating an unrelated root. A source may refer to another namespace but must only declare its own. This checks naming, not publisher authentication.
 
 The format-1 index lists subject definitions and asset keys in canonical order. Bundle the referenced assets alongside it. The pack verifier stages the exact bytes used to build both indexes. It never reopens your drafts to copy them after a client check. Only deliberate test variants change the source list, and they must still fit the byte limit. `echo.Catalog.load(index, read)` uses the caller’s text reader. No runtime directory scan is needed. The preview accepts up to 64 source files, at most 64 KiB each and 64 KiB for the index.
 
@@ -149,7 +151,8 @@ let catalog = echo.Catalog.new()
 let card = echo.BlockCard {
     block: "minecraft:oak_log",
     page: .Some(echo.Article { title: "Roof beams", text: "Place a log against a side." }),
-    detail: .Some(echo.BlockDetail { label: "Grain", property: .Some("axis") })
+    detail: .Some(echo.BlockDetail { label: "Grain", property: .Some("axis") }),
+    materials: [echo.CardItem { item: "minecraft:oak_log", quantity: 4 }]
 }
 assert catalog.add_block_card("workshop:logs", card).is_ok()
 let .Ok(guide) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
@@ -161,6 +164,8 @@ assert guide.current() is .Some(page) && page.title == "Roof beams"
 - `page` requires `title` and `text`. `locale` defaults to `en_us`; `keywords` and [optional `links`](#link-pages) default to empty lists. `detail` is an ordinary [inspection definition](#add-block-information). Supply at least one. Invalid data or a collision rejects the whole edit.
 - Direct Blood articles and decoded JSON pages share one `ASSET_LIMIT` (64 KiB) budget for the UTF-8 bytes of title, text, locale, keywords and link IDs and kinds, plus one separator byte per keyword. Only `page.text` accepts line breaks (LF or CRLF). Other controls and Unicode line or paragraph separators are rejected. JSON source files must also fit the separate 64 KiB file limit.
 - `workshop/logs.json` gives the page ID `workshop:logs#page` (`echo:article` v1) and the line ID `workshop:logs#detail` (`echo:block_detail` v1). The base name is free for the block itself. Adding the other part later does not rename either. Multiple authors on one subject remain separate choices.
+- A nonempty `materials` list needs a page and publishes one normal `build:recipe` v1 at `workshop:logs#recipe`. The recipe takes the page title, or “Materials” when the title exceeds the checklist name limit. Use up to 32 distinct item IDs. `quantity` defaults to one. Supply `name` for custom labels or long IDs. This is a planning offer, not a crafting recipe or a check that the item is installed.
+- For a non-block page, call `catalog.add_article(key, .Some(target), article)` or use `.None` for a root. Your exact key owns the page. Targets may arrive later but must resolve before `Reader.new`. Use `add_recipe(key, recipe)` to attach multiple alternatives. [Runnable example](../examples/workshop/tests/first_tests.blood).
 - Check `reader.can_follow(block.subject())` before offering a link. This does not change the search, history or selection. A line without a matching page does not imply a guide link.
 - The pack builder calls `echo.index_content(subjects, assets)` to produce the canonical index and validated catalog together. It records new external block names in the index, not in the author’s namespace. It refuses to repair an unrelated dangling reference implicitly; list that shared block explicitly in the subjects file. This describes a block, not evidence it is installed.
 - `Catalog.load` accepts only blocks already approved by the index or an exact declaration. A changed asset cannot invent a root at runtime. `Reader.new` and `Reader.from_pack` combine the inline pages with regular lessons. Existing declaration arrays and guide sidecars keep their original meaning.
@@ -193,7 +198,7 @@ A lesson can carry its explanation in **named sections**. A section says what a 
   ],
   "editions":[{
     "locale":"en_us","title":"Garden gate","summary":"Build an arch to walk through.","keywords":["arch"],"captions":{},
-    "texts":{
+    "section_texts":{
       "raise":"Raise the arch",
       "posts":"Place one stone brick on each side of a one-block gap.",
       "beam":"Lay {beam} stone bricks across the top.",
@@ -204,7 +209,9 @@ A lesson can carry its explanation in **named sections**. A section says what a 
 }
 ```
 
-`sections` is shared by all translations and fixes the reading order. Each edition supplies one nonblank text per section ID in `texts`, in any order. Search covers these texts. A lesson may have both frames and sections. The [signal lesson](../examples/content/harbor/guide/signal.json) uses all six kinds in two languages.
+`sections` is shared by all translations and fixes the reading order. Each edition maps section IDs to nonblank text in `section_texts`. The order of those keys does not matter. Search includes the translated text. A lesson may have both frames and sections. The [signal lesson](../examples/content/harbor/guide/signal.json) uses all six kinds in two languages.
+
+**Upgrading from the preview:** Rename `Edition.texts` to `Edition.section_texts` in Blood. Existing JSON files can still use `"texts"`. The decoder rejects an edition with both keys, and the encoder writes only `"section_texts"`. The reader still exposes `page.section_text(i)`.
 
 | Kind | Meaning |
 | --- | --- |
@@ -372,6 +379,8 @@ assert rows == 1
 - **On target change:** resolve the complete registry name with Marrow and parse it with `BlockState.parse`. Use `subject()` for the guide and `property(name)` for raw readings. A numeric state ID is a local cache key, never a bookmark. The [client](../examples/fieldguide/src/shared/inspection.blood) rechecks the aimed cell and drops the card on a miss or unknown state.
 - **Other kinds of information:** `snapshot.inspectors<T, I, D, V>()` uses the same [extension contract](#define-an-extension) as `bind`. Instead of choosing one winner, `visit(subject, current_input, emit)` evaluates all exact providers in public-ID order, stopping at `.Stop`. See the [two independent kiln providers](../tests/reader/content/inspection_tests.blood). A machine display should pass a fresh sample when its readings change, even if the block stays the same. The sample guide reads block states only. Data does not install code, grant permissions or expose another mod’s private state.
 
+For a sampled block, `details.explain(block, shown, missing)` visits just that subject’s rules in ID order. The missing callback gets the source and property name, so a preview can distinguish an absent property from an unmapped value without scanning unrelated rules. Either callback can stop the walk.
+
 For authoring tools, `inspectors.visit_definitions(target, emit)` visits each validated provider’s key and borrowed definition in the same order without asking for a measurement. The [external kiln consumer](../tests/reader/content/inspection_tests.blood) exercises this path. For an owned block result use `snapshot.bind<echo.BlockDetail, echo.BlockState, Option<str>, Option<echo.BlockLine>>`, then evaluate and present it. For rendering, prefer `details.visit`: it borrows the label and value, including long strings and translations, only for the callback.
 
 ## Place a panel
@@ -421,6 +430,50 @@ assert widget.place(400.0f32, 240.0f32, size) is .Some(r) && r.x == 300.0f32
 - **Player:** a [HUD profile](../packages/echo/src/features/ui/hud.blood) holds up to 64 overrides and 64 KiB encoded. The lookup matches ID, kind and version. A missing key uses the current publisher default. `reset(key)` removes only that override. Do not rebuild the profile from available publishers: their absent peers may return.
 - **Host:** pass `.None` only for a confirmed missing document. Keep the active profile while editing a clone. Adopt the draft only after the save callback accepts the complete replacement. The owner label detects a mismatch; it does not authenticate the user. Keep world and profile selection outside the library.
 - **Placement:** widgets default to hidden, top left and 100%. Scale applies to the preferred size and readability floor, not insets. Supply earlier rectangles as the final argument to `Widget.place` to avoid overlap. A widget shifts vertically within its column, or returns `.None` if hidden, outside 75–200%, or unable to fit. The host scales the contents and chooses priority. See the [dashboard](../examples/fieldguide/src/hud/dashboard.blood) and [edge cases](../tests/reader/interface/hud_tests.blood).
+
+## Compose a HUD
+
+For a linked signal, call `panel.include(signal)` or `panel.include(signal, .Gauge, .BelowHalf, "Boiler")`. This copies the exact contract, not the measurement, and rejects invalid captions and full panels before editing. The [built-in presets](../examples/fieldguide/src/hud/starters.blood) and the player’s **+ Reading** button use this same method.
+
+A [player panel](hud.md) belongs to the same profile as the individual widgets. The profile records intent, not screen pixels or sampled values. Any linked Blood consumer can publish its own units and select its own renderer. For example, a pressure warning does not have to know anything about Minecraft:
+
+```blood
+let power = echo.Ref { id: "mill:steam", kind: "mill:pressure", version: 1 }
+let .Ok(profile) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+let line = echo.HudLine { source: power, caption: "Boiler", style: .Gauge, condition: .BelowHalf }
+let panel = echo.HudPanel {
+    widget: echo.Widget { horizontal: .End, visible: true },
+    lines: [line.clone()]
+}
+assert profile.set_panel(move panel).is_ok()
+assert line.matches(.Some(echo.HudLevel { value: 35, total: 100 }))
+assert !line.matches(.Some(echo.HudLevel { value: 50, total: 100 }))
+```
+
+1. **Resolve on edit or catalog change.** Iterate `profile.panels()` and bind each visible line to a source matching its complete `Ref`. Keep unresolved lines in the profile. The [example binder](../examples/fieldguide/src/hud/panels.blood) prepares local indexes and widget IDs once. This is not automatic discovery of unlinked mods.
+2. **Sample on demand.** Union the needs of standalone widgets and panels. Sample each [signal](#share-a-live-value) once. Skip a missing current-frame value before calling `line.matches(level)`. A present text reading can have no level. Only `.Always` matches without a positive capacity. [World readings](../examples/fieldguide/src/hud/world_readings.blood) are an optional adapter, not a permission of the library.
+3. **Measure and paint.** Count only the matching rows. Give the resulting size and occupied bounds to `panel.widget.place`. Interpret `.Pair`, `.Value` and `.Gauge` in your presentation layer. A gauge should retain its numeric text. Do not infer a capacity from that text.
+4. **Save once.** A panel holds 1–8 rows; a caption is at most 48 UTF-8 bytes on one line. One panel per anchor, nine total. `move_panel` takes two (horizontal, vertical) pairs and refuses an occupied destination. Removing a panel does not remove independent widget overrides. Widget-only profiles retain format 1; the first custom panel uses format 2 so an older writer cannot discard it. The same owner check and 64 KiB total limit apply. [Round-trip and boundary tests](../tests/reader/interface/panel_tests.blood) cover the public contract.
+
+## Publish a panel preset
+
+Pass a panel built from linked signals to `panel.preset("Boiler watch")`. The result contains its name, scale and rows. Encode it with `std.json.encode(preset)` to share [a publisher file](hud.md#share-a-panel), or register it directly:
+
+```blood
+let source = echo.Ref { id: "mill:steam", kind: "mill:pressure", version: 1 }
+let row = echo.HudLine { source, style: .Gauge, condition: .BelowHalf }
+let preset = echo.HudPreset { name: "Boiler watch", lines: [move row], scale: 125 }
+let catalog = echo.Catalog.new()
+assert catalog.add_hud_preset("mill:watch", move preset).is_ok()
+let snapshot = echo.Catalog.publish(move catalog)
+let offers = snapshot.hud_presets()
+assert offers.len() == 1 && offers[0].key.id == "mill:watch#panel"
+let .Ok(draft) = echo.HudProfile.open("pilot", .None) else { assert false; return }
+assert draft.start_panel(offers[0].preset, .Start, .Center).is_ok()
+assert draft.start_panel(offers[0].preset, .Start, .Center) is .Err(.Duplicate)
+```
+
+The [catalog](../packages/echo/src/assembly/presets.blood) publishes a root of kind `echo:hud_preset`, version 1. It does not register the referenced signals. The sorted slice borrows from the snapshot. Match each row against your own providers before offering the preset. The player chooses the anchor, even if another author used the same display name. Use `start_panel` for an empty position and `set_panel` for deliberate replacement. Save the edited profile as usual.
 
 ## List mods and open settings
 

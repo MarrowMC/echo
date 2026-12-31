@@ -1,0 +1,147 @@
+namespace fieldguide
+
+// A reading keeps its numeric meaning until display. Equal samples advance
+// Signal's frame without formatting the same string again.
+@derive(Copy, Eq)
+priv enum Measurement {
+    Millis { ms: u64 }
+    Seconds { elapsed: u64 }
+    Materials { ready: u64, total: u64 }
+    Block { state: u32 }
+    Time { minute: i64 }
+    Number { value: i64 }
+    Ratio { level: echo.HudLevel }
+    Position { x: i32, y: i32, z: i32 }
+    Chunk { x: i32, z: i32 }
+    Weather { rain: bool, thunder: bool }
+}
+
+@derive(Copy)
+priv struct FrameClock { previous: Option<u64> = .None }
+
+// Client ticks can repeat across HUD passes. Measure intervals on the host's
+// monotonic clock and leave the first pass after a pause unmeasured.
+priv fn interval(mut clock: FrameClock, now: u64) -> Option<Measurement> {
+    let .Some(last) = std.mem.replace(mut clock.previous, .Some(now)) else { return .None }
+    if now <= last || now - last > 1000000000 { return .None }
+    .Some(.Millis((now - last + 500000) / 1000000))
+}
+
+// Count observed HUD frames in a full window rather than taking the reciprocal
+// of a rounded frame interval. Long gaps and clock regressions start a new one.
+@derive(Copy)
+priv struct FrameRate {
+    start: Option<u64> = .None
+    frames: u64 = 0
+    last: Option<Measurement> = .None
+}
+
+priv fn fps_sample(mut rate: FrameRate, now: u64) -> Option<Measurement> {
+    let .Some(start) = rate.start else { rate.start = .Some(now); return .None }
+    if now < start || now - start > 2000000000 {
+        rate = FrameRate { start: .Some(now) }
+        return .None
+    }
+    rate.frames += 1
+    let elapsed = now - start
+    if elapsed >= 1000000000 {
+        rate.last = .Some(.Number(((rate.frames * 1000000000 + elapsed / 2) / elapsed).to_i64()))
+        rate.frames = 0
+        rate.start = .Some(now)
+    }
+    rate.last
+}
+
+@derive(Copy, Eq)
+priv enum Source {
+    FrameTime, Timer, Materials, Block, Clock, FPS,
+    Position, Chunk, Health, Food, Armor, Air, Dimension, Time, Day, Weather
+}
+
+priv struct Meter {
+    source: Source
+    id: str
+    signal: echo.Signal<Measurement>
+    widget: echo.Widget = echo.Widget {}
+    fallback: echo.Widget
+    shown: Option<Measurement> = .None
+    text: str
+    label_id: str
+    label: str
+    value_id: str
+    in_panel: bool = false
+}
+
+priv fn no_sample(source: Source) -> str {
+    match source { .FPS => "Measuring", .Block => "Aim at a block", _ => "Unavailable" }
+}
+
+priv fn meter(source: Source) -> Result<Meter, str> {
+    let (id, label, unit, fallback) = match source {
+        .FrameTime => ("interval", "Frame time", "ms", echo.Widget {}),
+        .Timer => ("timer", "Timer", "s", echo.Widget { horizontal: .End }),
+        .Materials => ("materials", "Materials", "ready", echo.Widget { vertical: .End }),
+        .Block => ("inspection", "Block info", "", echo.Widget {}),
+        .Clock => ("clock", "Local time", "", echo.Widget {}),
+        .FPS => ("fps", "FPS", "", echo.Widget {}),
+        .Position => ("position", "XYZ", "", echo.Widget {}),
+        .Chunk => ("chunk", "Chunk", "", echo.Widget {}),
+        .Health => ("health", "Health", "HP", echo.Widget {}),
+        .Food => ("food", "Hunger", "", echo.Widget {}),
+        .Armor => ("armor", "Armor", "", echo.Widget {}),
+        .Air => ("air", "Air", "ticks", echo.Widget {}),
+        .Dimension => ("dimension", "Dimension", "", echo.Widget {}),
+        .Time => ("time", "World time", "", echo.Widget {}),
+        .Day => ("day", "Day", "", echo.Widget {}),
+        .Weather => ("weather", "Weather", "", echo.Widget {}),
+    }
+    let key = echo.Ref { id: "fieldguide:$id", kind: "fieldguide:readout", version: 1 }
+    let .Some(signal) = echo.Signal.new<Measurement>(key, label, unit) else { return .Err("Invalid HUD signal.") }
+    // The SDK accepts owned labels, not views into the signal. Bind them once.
+    .Ok(Meter {
+        source, id: id.clone(), fallback, text: no_sample(source), label: move label, label_id: "hud.$id.title",
+        value_id: "hud.$id", signal: move signal
+    })
+}
+
+priv fn two_digits(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn local_clock(seconds: i64, offset: i32) -> Measurement {
+    let in_day = (seconds % 86400 + 86400) % 86400
+    .Time((in_day / 60 + offset.to_i64() + 1440) % 1440)
+}
+
+priv fn supports_level(source: Source) -> bool {
+    source is .Health || source is .Food || source is .Air || source is .Materials
+}
+
+priv fn reading_level(meter: Meter) -> Option<echo.HudLevel> {
+    let .Some(value) = meter.shown else { return .None }
+    match value {
+        .Ratio(level) => .Some(level),
+        .Materials { ready, total } => .Some(echo.HudLevel { value: ready, total }),
+        _ => .None,
+    }
+}
+
+priv fn update_meter(mut meter: Meter, frame: u64, next: Option<Measurement>, block_name: str = "") {
+    if !meter.signal.sample(frame, { => next }) { return }
+    if meter.shown == next { return }
+    meter.shown = next
+    let .Some(value) = meter.signal.read(frame) else {
+        meter.text = no_sample(meter.source)
+        return
+    }
+    meter.text = match value {
+        .Block(_) => block_name.clone(),
+        .Millis(ms) => "$ms ${meter.signal.unit()}",
+        .Seconds(time) => "${time / 60}:${two_digits((time % 60).to_i64())}",
+        .Materials { ready, total } => "$ready / $total ${meter.signal.unit()}",
+        .Time(minute) => "${two_digits(minute / 60)}:${two_digits(minute % 60)}",
+        .Number(n) => "$n",
+        .Ratio(level) => "${level.value} / ${level.total}",
+        .Position { x, y, z } => "$x  $y  $z",
+        .Chunk { x, z } => "$x  $z",
+        .Weather { rain, thunder } => if thunder { "Thunder" } else if rain { "Rain" } else { "Clear" },
+    }
+}

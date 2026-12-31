@@ -1,18 +1,27 @@
 namespace fieldguide
 
-// Paper and printing inks. The binding, diagrams and HUD use light type on cloth.
-priv const PAPER: u32 = 0xFFF1D3FF
-priv const LEAF: u32 = 0xF4E1BCFF
-priv const RULE: u32 = 0xCDB58EFF
-priv const INK: u32 = 0x282C2DFF
-priv const MUTED: u32 = 0x665740FF
-priv const RUST: u32 = 0x92391FFF
-priv const TEAL: u32 = 0x14564FFF
-priv const CLOTH: u32 = 0x183940FF
+// One paper stock and one ink. Reserve color for the illustrations and warnings.
+priv const PAPER: u32 = 0xF8F3E7FF
+priv const LEAF: u32 = 0xEDE7D9FF
+priv const RULE: u32 = 0xD3CBB9FF
+priv const INK: u32 = 0x292926FF
+priv const MUTED: u32 = 0x5E584EFF
+priv const RUST: u32 = 0x933B24FF
+priv const TEAL: u32 = 0x285953FF
+priv const CLOTH: u32 = 0x283238FF
 priv const BRASS: u32 = 0xFFD48AFF
-priv const CHALK: u32 = 0xFFFAEAFF
-priv const SILVER: u32 = 0xC3DAD4FF
-priv const EDGE: u32 = 0x112227FF
+priv const CHALK: u32 = 0xFFFCF2FF
+priv const SILVER: u32 = 0xD6D5CEFF
+priv const EDGE: u32 = 0x302E29FF
+priv const PAGE_MARGIN: f32 = 12.0
+priv const ROW_INSET: f32 = 4.0
+priv const HEADER_Y: f32 = 8.0
+priv const FOOTER: f32 = 32.0
+priv const WIDE_PAGE: f32 = 364.0
+
+priv fn page_body(r: marrow.Rect) -> marrow.Rect {
+    marrow.rect(r.x + PAGE_MARGIN, r.y + 40.0f32, r.w - 2.0f32 * PAGE_MARGIN, r.h - 40.0f32 - PAGE_MARGIN)
+}
 
 // A tick sees the physical Enter edge. A draw can see the same submission
 // first, or blur the field before the host delivers the pending text.
@@ -39,12 +48,28 @@ priv fn fill(x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.Ui } {
     })
 }
 
-priv fn bevel(x: f32, y: f32, w: f32, h: f32, face: u32, upper: u32, lower: u32) needs { marrow.Ui } {
-    fill(x, y, w, h, face)
-    fill(x, y, w, 1.0f32, upper)
-    fill(x, y, 1.0f32, h, upper)
-    fill(x, y + h - 1.0f32, w, 1.0f32, lower)
-    fill(x + w - 1.0f32, y, 1.0f32, h, lower)
+priv fn framed(r: marrow.Rect, paper: u32, outline: u32) needs { marrow.Ui } {
+    fill(r.x, r.y, r.w, r.h, outline)
+    fill(r.x + 1.0f32, r.y + 1.0f32, r.w - 2.0f32, r.h - 2.0f32, paper)
+}
+
+@derive(Copy)
+priv struct Readout { x: f32, y: f32, scale: f32 }
+
+priv fn readout_line(at: Readout, row: u64, id: str, text: str) needs { marrow.Ui } {
+    let top = if row == 0 { 6.0f32 } else { 18.0f32 + (row - 1).to_f32() * 13.0f32 }
+    let color = if row == 1 { SILVER } else { CHALK }
+    marrow.Ui.glyph_run(id, text, at.x, at.y + top * at.scale, 0, at.scale, color, marrow.GLYPH_FLAG_SHADOW)
+}
+
+// One backing and clip per visible readout. The last three pixels are the gap
+// reserved by collision placement, not part of the painted area.
+priv fn readout(r: echo.Bounds, scale: f32, draw: Readout -> ()) from { draw } needs { marrow.Ui } {
+    let h = r.h - 3.0f32 * scale
+    fill(r.x, r.y, r.w, h, 0x161618D9u32)
+    marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, h))
+    draw(Readout { x: r.x + 8.0f32 * scale, y: r.y, scale })
+    marrow.Ui.pop_clip()
 }
 
 priv fn label(id: str, text: str, x: f32, y: f32, color: u32) needs { marrow.Ui } {
@@ -57,8 +82,8 @@ priv fn clipped(id: str, text: str, x: f32, y: f32, w: f32, color: u32) needs { 
     marrow.Ui.pop_clip()
 }
 
-priv fn width(text: str) -> f32 needs { marrow.Ui } {
-    marrow.Ui.measure_text(text, 0, 1.0f32, 0)
+priv fn width(text: str, flags: u8 = 0) -> f32 needs { marrow.Ui } {
+    marrow.Ui.measure_text(text, 0, 1.0f32, flags)
 }
 
 priv fn centered(id: str, text: str, x: f32, y: f32, w: f32, color: u32) needs { marrow.Ui } {
@@ -77,70 +102,64 @@ priv fn headline(id: str, text: str, x: f32, y: f32, w: f32) needs { marrow.Ui }
     let size = width(text)
     let scale = if size * 2.0f32 <= w { 2.0f32 } else if size * 1.5f32 <= w { 1.5f32 } else { 1.0f32 }
     marrow.Ui.push_clip(marrow.rect(x, y, w, 19.0f32))
-    marrow.Ui.glyph_run(id, text, x, y + 8.0f32 - 4.0f32 * scale, 0, scale, CLOTH, 0)
+    marrow.Ui.glyph_run(id, text, x, y + 8.0f32 - 4.0f32 * scale, 0, scale, INK, 0)
     marrow.Ui.pop_clip()
 }
 
 priv fn list_row(r: marrow.Rect, selected: bool, hovered: bool = false) needs { marrow.Ui } {
-    if selected || hovered {
-        fill(r.x, r.y, r.w, r.h, if hovered { 0xF8CD88FFu32 } else { 0xF1D49DFFu32 })
-    }
-    if selected {
-        let mid = r.y + std.f32.floor(r.h / 2.0f32)
-        for i in 0u64..4u64 {
-            let n = i.to_f32()
-            fill(r.x + n, mid - 3.0f32 + n, 1.0f32, 7.0f32 - 2.0f32 * n, RUST)
-        }
-    }
-    fill(r.x, r.y + r.h - 1.0f32, r.w, 1.0f32, RULE)
+    if !selected && !hovered { return }
+    let paper = if !selected { LEAF } else if hovered { 0xD7D0C0FFu32 } else { 0xDFD8C9FFu32 }
+    fill(r.x, r.y, r.w, r.h, paper)
 }
 
 // Keep Marrow's editing, selection, focus and input semantics. Only the well
 // is ours; the lens stays visible when the focused field hides its placeholder.
 priv fn write_field(id: str, text: str, hint: str, limit: u32, r: marrow.Rect, flags: u8, search: bool = false) -> marrow.InputResult needs { marrow.Ui } {
-    let left = if search { 17.0f32 } else { 4.0f32 }
+    let left = if search { 16.0f32 } else { 4.0f32 }
     fill(r.x, r.y, r.w, r.h, CLOTH)
     if search {
         let x = r.x + 4.0f32
         let y = r.y + 4.0f32
-        fill(x + 1.0f32, y, 5.0f32, 7.0f32, BRASS)
-        fill(x, y + 1.0f32, 7.0f32, 5.0f32, BRASS)
+        fill(x + 1.0f32, y, 5.0f32, 7.0f32, SILVER)
+        fill(x, y + 1.0f32, 7.0f32, 5.0f32, SILVER)
         fill(x + 1.0f32, y + 1.0f32, 5.0f32, 5.0f32, CLOTH)
-        for i in 5u64..9u64 { fill(x + i.to_f32(), y + i.to_f32(), 2.0f32, 2.0f32, BRASS) }
+        for i in 5u64..9u64 { fill(x + i.to_f32(), y + i.to_f32(), 2.0f32, 2.0f32, SILVER) }
     }
-    let field = marrow.rect(r.x + left, r.y, r.w - left - 3.0f32, r.h)
+    let inset = if (flags & marrow.EDIT_FLAG_MULTILINE) != 0 { 3.0f32 } else { 0.0f32 }
+    let field = marrow.rect(r.x + left, r.y + inset, r.w - left - 4.0f32, r.h - 2.0f32 * inset)
     let input = marrow.Ui.text_edit(id, text, hint, limit, field, flags | marrow.EDIT_FLAG_BORDERLESS)
-    fill(r.x, r.y + r.h - 1.0f32, r.w, 1.0f32, if input.focused { BRASS } else { RULE })
+    if input.focused { fill(r.x, r.y + r.h - 1.0f32, r.w, 1.0f32, SILVER) }
     move input
+}
+
+priv fn search_field(id: str, text: str, hint: str, area: marrow.Rect) -> marrow.InputResult needs { marrow.Ui } {
+    let field = marrow.rect(area.x, area.y, area.w - 24.0f32, 20.0f32)
+    write_field(id, text, hint, 80, field, marrow.EDIT_FLAG_NO_HISTORY, true)
+}
+
+priv fn control_text(id: str, text: str, r: marrow.Rect, color: u32) needs { marrow.Ui } {
+    marrow.Ui.push_clip(r)
+    centered("${id}.text", text, r.x, r.y + 6.0f32, r.w, color)
+    marrow.Ui.pop_clip()
 }
 
 priv fn tab(id: str, text: str, x: f32, y: f32, w: f32) -> bool needs { marrow.Ui } {
     let r = marrow.rect(x, y, w, 20.0f32)
     let event = marrow.Ui.sense(id, .Button, text, r)
-    if event.hovered {
-        fill(x, y, w, r.h, 0x315960FFu32)
-        fill(x, y + r.h - 2.0f32, w, 2.0f32, BRASS)
-    }
-    marrow.Ui.push_clip(r)
-    centered("${id}.text", text, x, y + 6.0f32, w, if event.hovered { BRASS } else { CHALK })
-    marrow.Ui.pop_clip()
+    if event.hovered { fill(x, y, r.w, r.h, RULE) }
+    control_text(id, text, r, INK)
     event.clicked
 }
 
 priv fn button(id: str, text: str, x: f32, y: f32, w: f32, primary: bool) -> bool needs { marrow.Ui } {
     let r = marrow.rect(x, y, w, 20.0f32)
     let event = marrow.Ui.sense(id, .Button, text, r)
-    let face = if primary { 0x22665BFFu32 } else { 0xF3DEB5FFu32 }
-    let shade = if primary { 0x153D3EFFu32 } else { 0xAD8F67FFu32 }
-    let light = if primary { 0x509081FFu32 } else { CHALK }
-    if event.hovered { face = if primary { TEAL } else { 0xFFEDBBFFu32 } }
-    let edge = if event.hovered { RUST } else if primary { CLOTH } else { 0x8A7253FFu32 }
-    fill(x, y - 1.0f32, w, 22.0f32, edge)
-    fill(x - 1.0f32, y, w + 2.0f32, 20.0f32, edge)
-    bevel(x, y, w, r.h, face, light, shade)
-    marrow.Ui.push_clip(r)
-    centered("${id}.text", text, x, y + 6.0f32, w, if primary { CHALK } else { INK })
-    marrow.Ui.pop_clip()
+    if primary {
+        fill(x, y, w, r.h, if event.hovered { TEAL } else { INK })
+    } else {
+        framed(r, if event.hovered { PAPER } else { LEAF }, if event.hovered { INK } else { 0xA49C8BFFu32 })
+    }
+    control_text(id, text, r, if primary { CHALK } else { INK })
     event.clicked
 }
 
@@ -152,7 +171,7 @@ priv struct Paragraph {
     rows: Vec<str> = []
 }
 
-priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32) needs { marrow.Ui } {
+priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32, flags: u8 = 0) needs { marrow.Ui } {
     if paragraph.text != text { paragraph.text = text.to_owned() }
     paragraph.width_px = w
     paragraph.rows.clear()
@@ -173,7 +192,7 @@ priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32) needs { marrow.Ui
             let advance = 0.0f32
             if byte < 128 {
                 let slot = byte.to_u64()
-                if ascii[slot] < 0.0f32 { ascii[slot] = width(text[at..at + 1]) }
+                if ascii[slot] < 0.0f32 { ascii[slot] = width(text[at..at + 1], flags) }
                 advance = ascii[slot]
             } else {
                 let ch = std.text.decode_char(text, at)
@@ -182,7 +201,7 @@ priv fn wrap(mut paragraph: Paragraph, text: view str, w: f32) needs { marrow.Ui
                 let slot = key.to_u64() % 128
                 if keys[slot] != key {
                     keys[slot] = key
-                    widths[slot] = width(text[at..at + len])
+                    widths[slot] = width(text[at..at + len], flags)
                 }
                 advance = widths[slot]
             }
@@ -227,23 +246,6 @@ priv fn lines(mut paragraph: Paragraph, id: str, text: view str, x: f32, y: f32,
     marrow.Ui.pop_clip()
 }
 
-// A split-tail cloth bookmark and an open folio, on a one-pixel grid.
-priv fn book_icon(x: f32, y: f32) needs { marrow.Ui } {
-    fill(x, y, 22.0f32, 25.0f32, 0x842D24FFu32)
-    fill(x + 1.0f32, y, 19.0f32, 24.0f32, 0xBD4932FFu32)
-    fill(x + 2.0f32, y, 1.0f32, 24.0f32, 0xDC6943FFu32)
-    for i in 0u64..5u64 {
-        let cut = i.to_f32() * 2.0f32
-        fill(x + 1.0f32, y + 24.0f32 + i.to_f32(), 10.0f32 - cut, 1.0f32, 0xBD4932FFu32)
-        fill(x + 11.0f32 + cut, y + 24.0f32 + i.to_f32(), 9.0f32 - cut, 1.0f32, 0xBD4932FFu32)
-    }
-    fill(x + 4.0f32, y + 10.0f32, 13.0f32, 9.0f32, BRASS)
-    fill(x + 5.0f32, y + 8.0f32, 5.0f32, 9.0f32, CHALK)
-    fill(x + 11.0f32, y + 8.0f32, 5.0f32, 9.0f32, PAPER)
-    fill(x + 10.0f32, y + 10.0f32, 1.0f32, 9.0f32, 0xCC8346FFu32)
-    fill(x + 13.0f32, y + 8.0f32, 1.0f32, 5.0f32, RUST)
-}
-
 priv fn bounds(sw: f32, sh: f32) -> Option<marrow.Rect> {
     let frame = echo.Panel {
         width: 396.0f32, height: 248.0f32, min_width: 280.0f32, min_height: 218.0f32,
@@ -274,25 +276,22 @@ priv fn small_window() -> bool needs { marrow.Ui } {
 // first, but register its close button after the screen's text inputs.
 priv fn paint_window(r: marrow.Rect, heading: str, sw: f32, sh: f32) needs { marrow.Ui } {
     let (x, y, w, h) = (r.x, r.y, r.w, r.h)
-    fill(0.0f32, 0.0f32, sw, sh, 0x101823A6u32)
-    fill(x + 2.0f32, y + 4.0f32, w, h, 0x10151CADu32)
-    fill(x + 2.0f32, y, w - 4.0f32, h, EDGE)
-    fill(x, y + 2.0f32, w, h - 4.0f32, EDGE)
-    bevel(x + 2.0f32, y + 2.0f32, w - 4.0f32, h - 4.0f32, CLOTH, 0x44676BFFu32, 0x102D34FFu32)
-    // Two exposed page edges keep the paper distinct from the cover at GUI scale 1.
-    fill(x + 5.0f32, y + 31.0f32, w - 10.0f32, h - 36.0f32, 0xBA9163FFu32)
-    fill(x + 6.0f32, y + 32.0f32, w - 12.0f32, h - 38.0f32, LEAF)
-    fill(x + 6.0f32, y + h - 8.0f32, w - 12.0f32, 1.0f32, RULE)
-    fill(x + 6.0f32, y + 33.0f32, w - 12.0f32, h - 41.0f32, PAPER)
-    book_icon(x + 10.0f32, y)
-    label("brand", "ECHO", x + 37.0f32, y + 13.0f32, BRASS)
-    fill(x + 68.0f32, y + 10.0f32, 1.0f32, 14.0f32, 0x56736FFFu32)
-    label("title", heading, x + 77.0f32, y + 13.0f32, CHALK)
-    fill(x + 77.0f32, y + 29.0f32, width(heading), 2.0f32, BRASS)
+    fill(0.0f32, 0.0f32, sw, sh, 0x121317A6u32)
+    fill(x + 2.0f32, y + 4.0f32, w, h, 0x15130E9Eu32)
+    framed(r, PAPER, EDGE)
+    fill(x + 1.0f32, y + h - 3.0f32, w - 2.0f32, 2.0f32, RULE)
+    let left = x + PAGE_MARGIN
+    let baseline = y + HEADER_Y + 6.0f32
+    if w >= WIDE_PAGE {
+        marrow.Ui.glyph_run("brand", "Echo", left, baseline, 0, 1.0f32, INK, marrow.GLYPH_FLAG_BOLD)
+        left += 36.0f32
+    }
+    label("title", heading, left, baseline, INK)
+    fill(x + PAGE_MARGIN, y + 32.0f32, w - PAGE_MARGIN * 2.0f32, 1.0f32, RULE)
 }
 
 priv fn close_button(r: marrow.Rect) -> bool needs { marrow.Ui } {
-    tab("close", "X", r.x + r.w - 28.0f32, r.y + 7.0f32, 20.0f32)
+    tab("close", "X", r.x + r.w - PAGE_MARGIN - 20.0f32, r.y + HEADER_Y, 20.0f32)
 }
 
 priv fn window(r: marrow.Rect, heading: str, sw: f32, sh: f32) -> bool needs { marrow.Ui } {

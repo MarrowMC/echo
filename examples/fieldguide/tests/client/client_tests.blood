@@ -1,5 +1,39 @@
 namespace fieldguide
 
+// Count the drawing work, not time spent inside the simulator. Exercise actual
+// screens so omitting a control cannot masquerade as cheaper decoration.
+priv fn check_chrome(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, required: [str]) {
+    for id in required { assert shown(sim, id) }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert !st.surfaces.is_empty() && st.surfaces.len() <= 40
+    })
+    marrow.sim_advance_frame(sim)
+}
+
+test "the journal keeps its populated controls within the plain frame drawing budget" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "quay")
+    mod_fixture(sim)
+    let desk = reading_fixture()?
+    desk.book.locales.push("es_es")
+    let board = test_dashboard(true)?
+    provide { marrow.SimHost(sim) } {
+        assert render(mut desk) is .Idle
+        check_chrome(sim, ["search", "result.1", "shortcut.0", "preview", "open", "hud_layout", "language"])
+        let app = App { desk: move desk }
+        open_settings(mut app)
+        assert session_frame(mut app)
+        check_chrome(sim, ["settings.search", "option.page_ids", "option.details", "reset.key_hints", "settings.apply"])
+        open_mods(mut app)
+        assert session_frame(mut app)
+        check_chrome(sim, ["mods.search", "mods.refresh", "mods.config.fieldguide", "mods.config.harbor", "mods.next"])
+        let editor = HudEditor { draft: board.profile.clone() }
+        assert edit_hud(mut editor, board) is .Stay
+        check_chrome(sim, ["widget.2", "anchor.0", "anchor.4", "anchor.8", "hud_toggle", "hud_apply"])
+    }
+}
+
 test "a passive HUD never consumes gameplay input and survives the guide closing" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

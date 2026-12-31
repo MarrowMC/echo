@@ -293,7 +293,7 @@ priv fn audit_docs(root: str, policy: Policy) -> Result<(), str> needs { std.sys
     let examples = documented_examples(root, policy)?
     let commands = Set.new<str>()
     for example in examples { commands.insert(example.command.clone()) }
-    for command in ["check", "pack", "guide", "station", "versions", "exports", "audit", "atlas"] {
+    for command in ["check", "pack", "guide", "station", "versions", "exports", "audit", "atlas", "starter"] {
         if !commands.contains(command) { return .Err("documentation: missing example for blood run echo_verify.main -- $command") }
     }
     .Ok(())

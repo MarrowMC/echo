@@ -1,0 +1,6 @@
+Package {
+    name: "workshop"
+    entry: "workshop.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "echo", caps: [] }]
+}

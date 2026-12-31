@@ -46,14 +46,6 @@ priv fn prepare_lens(snapshot: echo.Snapshot) -> Result<Lens, str> {
     }
 }
 
-priv fn load_lens(mut data: Vec<u8>) -> Result<Lens, str> needs { marrow.Assets } {
-    let index = read_catalog_index(mut data)?
-    match echo.Catalog.load(index, { name => read_asset(name, mut data) }) {
-        .Ok(catalog) => prepare_lens(echo.Catalog.publish(move catalog)),
-        .Err(issue) => .Err(issue.describe()),
-    }
-}
-
 // A missing section is distinct from an observed air block.
 priv fn state_at(dim: i32, pos: echo.BlockPos) -> Option<u32> needs { marrow.WorldRead } {
     let out: [u32; 1] = [marrow.BLOCK_UNLOADED]
@@ -69,12 +61,11 @@ priv fn observe_block(dim: i32, pos: echo.BlockPos) -> echo.BlockSample needs { 
     .Loaded(move block)
 }
 
-priv fn aimed_site() -> Option<InspectionSite> needs { marrow.WorldRead } {
-    let id = marrow.LOCAL_PLAYER_ID
-    let hit = marrow.WorldRead.player_vitals(id)?
+priv fn aimed_site(player: Option<marrow.PlayerVitals>, dimension: Option<i32>) -> Option<InspectionSite> {
+    let hit = player?
     if hit.target_kind != marrow.TARGET_BLOCK { return .None }
     let pos = echo.BlockPos { x: hit.target_bx, y: hit.target_by, z: hit.target_bz }
-    .Some(InspectionSite { dim: marrow.WorldRead.player_dim(id), pos })
+    .Some(InspectionSite { dim: dimension?, pos })
 }
 
 priv fn registry_state(state: u32) -> Option<echo.BlockState> needs { marrow.WorldRead } {
@@ -92,27 +83,9 @@ priv fn registry_state(state: u32) -> Option<echo.BlockState> needs { marrow.Wor
     echo.BlockState.parse(name)
 }
 
-// A readable fallback, not a guess at the publisher's localized display name.
-priv fn block_title(id: str) -> str {
-    let .Ok(colon) = try id.find(":") else { return id.clone() }
-    let text = std.bytes.of_str(id)
-    let initial = true
-    for i in colon + 1..text.len() {
-        let ch = text[i]
-        if ch == '_' || ch == '/' {
-            text[i] = ' '
-            initial = true
-        } else {
-            if initial && ch >= 'a' && ch <= 'z' { text[i] = ch - 32 }
-            initial = false
-        }
-    }
-    (try std.text.from_utf8_slice(text.view_of()[colon + 1..text.len()])).ok() ?? id.clone()
-}
-
-priv fn observe(mut lens: Lens) needs { marrow.WorldRead } {
+priv fn observe_at(mut lens: Lens, target: Option<InspectionSite>) needs { marrow.WorldRead } {
     // Even an identical state can now be at a different block.
-    lens.site = aimed_site()
+    lens.site = target
     let .Some(site) = lens.site else { lens.card = .None; return }
     let .Some(state) = state_at(site.dim, site.pos) else { lens.card = .None; return }
     if state == 0 { lens.card = .None; return }
@@ -123,7 +96,7 @@ priv fn observe(mut lens: Lens) needs { marrow.WorldRead } {
 
 priv fn block_tooltip(lens: Lens, state: u32, block: echo.BlockState) -> BlockTooltip {
     let subject = block.subject().to_owned()
-    let title = block_title(subject.id)
+    let title = echo.registry_label(subject.id)
     let rows = Vec.new<DetailLine>()
     if lens.style.max_details > 0 && lens.details is .Some(index) {
         index.visit(block, { source, label, value =>
@@ -134,8 +107,8 @@ priv fn block_tooltip(lens: Lens, state: u32, block: echo.BlockState) -> BlockTo
     BlockTooltip { state, subject: move subject, title: move title, rows: move rows }
 }
 
-priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mut occupied: Vec<echo.Bounds>) -> bool needs { marrow.Ui } {
-    let (sw, sh) = marrow.Ui.viewport()
+priv fn draw_card(card: BlockTooltip, widget: echo.Widget, viewport: (f32, f32), safe: echo.Insets, mut occupied: Vec<echo.Bounds>) -> bool needs { marrow.Ui } {
+    let (sw, sh) = viewport
     let scale = widget.scale.to_f32() / 100.0f32
     let limit = sw - safe.right - safe.left
     let w = 128.0f32
@@ -168,18 +141,10 @@ priv fn draw_card(card: BlockTooltip, widget: echo.Widget, safe: echo.Insets, mu
         } else { upper = next - 1 }
     }
     occupied.push(r)
-    let h = r.h - 3.0f32 * scale
-    fill(r.x, r.y, r.w, h, 0x152E36F2u32)
-    fill(r.x, r.y, 2.0f32 * scale, h, BRASS)
-    let x = r.x + 9.0f32 * scale
-    marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, h))
-    marrow.Ui.glyph_run("inspect.title", card.title, x, r.y + 6.0f32 * scale, 0, scale, BRASS, marrow.GLYPH_FLAG_SHADOW)
-    marrow.Ui.glyph_run("inspect.id", card.subject.id, x, r.y + 18.0f32 * scale, 0, scale, SILVER, marrow.GLYPH_FLAG_SHADOW)
-    for i in 0..count {
-        let row = card.rows[i]
-        let y = r.y + (31.0f32 + i.to_f32() * 13.0f32) * scale
-        marrow.Ui.glyph_run(row.id, row.text, x, y, 0, scale, CHALK, marrow.GLYPH_FLAG_SHADOW)
-    }
-    marrow.Ui.pop_clip()
+    readout(r, scale, { at =>
+        readout_line(at, 0, "inspect.title", card.title)
+        readout_line(at, 1, "inspect.id", card.subject.id)
+        for i in 0..count { readout_line(at, i + 2, card.rows[i].id, card.rows[i].text) }
+    })
     true
 }

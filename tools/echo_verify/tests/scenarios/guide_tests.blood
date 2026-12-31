@@ -50,8 +50,16 @@ test "guide actions require a fresh tree and rapid taps also wait for ticks" {
     assert paced_guide(steps)
     assert guide_contains(steps, "tree_has", "mod:fieldguide/prev_recipe")
     assert guide_contains(steps, "tree_has", "mod:fieldguide/widget.1.selected")
+    assert guide_contains(steps, "tree_has", "mod:fieldguide/widget.0.on")
+    assert guide_contains(steps, "tree_has", "mod:fieldguide/widget.1.on")
+    assert guide_contains(steps, "tree_has", "mod:fieldguide/widget.0.off")
     assert guide_contains(steps, "id", "mod:fieldguide/hud_toggle.text")
     assert guide_contains(steps, "label", "Lámpara del puerto")
+    assert guide_contains(steps, "label", "Choose a power source")
+    assert guide_contains(steps, "label", "Elige una fuente de energía")
+    assert guide_contains(steps, "id", "mod:fieldguide/section.6.link.text")
+    assert guide_contains(steps, "id", "mod:fieldguide/section.8.mark")
+    assert guide_contains(steps, "save", "sections.png")
     assert guide_contains(steps, "id_prefix", "mod:fieldguide/option.page_ids")
     assert guide_contains(steps, "id", "mod:fieldguide/blueprint.name")
     assert guide_contains(steps, "label", "Y -2 / 90") && guide_contains(steps, "label", "9/9")
@@ -103,7 +111,7 @@ test "guide page, selected anchor and undo assertions identify the actual widget
     assert pages == 5
     assert moved == 2
     assert undos == 2
-    assert std.text.join(drafts, ",") == "PX,P,PX,Fresh,Fresh"
+    assert std.text.join(drafts, ",") == "PX,P,PX,Fresh,Fresh,Watch,My shift"
 }
 
 test "inspection waits for the first lamp reading, not a frame count or an unrelated tooltip" {
@@ -156,6 +164,9 @@ test "guide session counts track every content combination without a saved world
             assert guide_contains(steps, "id_prefix", "mod:fieldguide/recipe_heading") == inspect
             assert guide_contains(steps, "label", "Grain: East / west") == inspect
             assert guide_contains(steps, "field", "mc_screen_open")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.5.0.label")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.5.2.label") == inspect
+            assert guide_contains(steps, "id_prefix", "mod:fieldguide/panel.source.food") != inspect
         }
     }
 }
@@ -176,6 +187,11 @@ test "guide relaunch observes the saved HUD before opening anything and never re
             assert !guide_contains(again, "type", "cmd")
             assert !guide_contains(again, "label", "Queued for world save")
             assert guide_contains(again, "label", "Block info") == inspect
+            assert guide_contains(first, "id", "mod:fieldguide/panel.5.2.value")
+            assert guide_contains(again, "id", "mod:fieldguide/panel.5.2.value")
+            assert guide_contains(again, "label", "Watch")
+            assert guide_contains(again, "id", "mod:fieldguide/panel.3.0.label") == inspect
+            assert guide_contains(again, "id", "mod:fieldguide/panel.5.3.label") == inspect
             assert guide_contains(again, "label", "Keep the east pier lit")
             assert guide_contains(again, "label", "2 / 4 ready") == extended
             assert guide_contains(again, "label", "2 / 3 ready") != extended
@@ -215,5 +231,41 @@ test "guide navigation waits for the destination widget before using its control
             else { assert target == "mod:fieldguide/active_recipe" || target == "mod:fieldguide/hud.interval" }
         }
         assert opened == (if extended { 1u64 } else { 2u64 })
+    }
+}
+
+test "both guide modes teach presets and exercise the visual author path without overwriting a clipboard" {
+    for saved in [false, true] {
+        for inspection in [false, true] {
+            let doc = std.json.Value.parse(guide_scenario(false, saved, "test", inspection).json)?
+            let .Some(steps) = doc.get_view("steps") else { assert false; return }
+            assert guide_contains(steps, "save", "card-preview.png")
+            assert guide_contains(steps, "save", "hud-starters.png")
+            assert guide_contains(steps, "save", "quick-layouts.png")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.0.1.label")
+            assert guide_contains(steps, "tree_has", "mod:fieldguide/panel.0.0.value")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.0.0.label")
+            assert guide_contains(steps, "tree_has", "mod:fieldguide/layout.block") == inspection
+            assert guide_contains(steps, "save", "inspection-moved.png") == inspection
+            assert guide_contains(steps, "save", "preset-share.png")
+            assert guide_contains(steps, "id", "mod:fieldguide/preset.copy.text")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.3.0.label") == inspection
+            assert guide_contains(steps, "id", "mod:fieldguide/card.material.0")
+            assert guide_contains(steps, "id_prefix", "mod:fieldguide/starter.survival") != inspection
+            assert guide_contains(steps, "id_prefix", "mod:fieldguide/starter.build") != saved
+            let starts = 0u64
+            let imports = 0u64
+            for i in 0..steps.len() {
+                let .Some(step) = steps.at_view(i) else { assert false; return }
+                let .Some(action) = step.get_view("body") else { continue }
+                if guide_field(action, "type") != "click" { continue }
+                assert guide_field(action, "id") != "mod:fieldguide/card.copy"
+                assert guide_field(action, "id") != "mod:fieldguide/preset.copy"
+                if guide_field(action, "id") == "mod:fieldguide/starter.pack.woodshop:site#panel" { imports += 1 }
+                if guide_field(action, "id") == "mod:fieldguide/starter.time" { starts += 1 }
+            }
+            assert starts == 1
+            assert imports == (if inspection { 1u64 } else { 0u64 })
+        }
     }
 }

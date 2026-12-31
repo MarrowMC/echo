@@ -166,16 +166,132 @@ priv fn GuideRun.select_widget(mut r: GuideRun, slot: str) {
     r.click(slot, "$slot.selected")
 }
 
-priv fn GuideRun.layout(mut r: GuideRun, progress: str = "") {
+// Preview only. Running the verifier must not change a player's clipboard.
+priv fn GuideRun.write_card(mut r: GuideRun) {
+    r.click("write_card", "card.example")
+    r.absent("card.copy")
+    r.click("card.example", "card.preview")
+    r.at("card.preview", "Climb a wall")
+    r.at("card.tip", "Tip: Leave room at the top")
+    r.at("card.copy.text", "Copy JSON")
+    r.capture("card-preview")
+    r.click("card.items", "card.material.0")
+    r.at("card.material.0", "7 x Stick")
+    r.capture("card-items")
+    r.click("card.done", "card.preview")
+    r.click("card.back", "search")
+    r.absent("card.preview")
+}
+
+priv fn GuideRun.compose(mut r: GuideRun, inspect: bool, saved: bool) {
+    r.click("hud_panels", "panel.position")
+    r.click("panel.position", "panel.at.5")
+    r.capture("panel-positions")
+    r.click("panel.at.5", "panel.add")
+    r.at("panel.position.text", "Middle right")
+    r.at("starter.time.title", "Time")
+    if inspect { r.at("starter.survival.title", "Survival") } else { r.absent("starter.survival") }
+    if saved { r.at("starter.build.title", "Building") } else { r.absent("starter.build") }
+    r.capture("hud-starters")
+    r.click("panel.add", "panel.source.clock")
+    if !inspect { r.absent("panel.source.food") }
+    r.capture("panel-readings")
+    r.click("panel.back", "starter.time")
+    r.click("starter.time", "panel.row.1")
+    r.at("panel.row.0.name", "Local time")
+    r.at("panel.row.1.name", "Timer")
+    r.click("panel.row.1")
+    r.key("Tab")
+    r.type_text("Watch")
+    r.at("panel.row.1.name", "Watch")
+    if saved {
+        r.click("panel.add", "panel.source.materials")
+        r.click("panel.source.materials", "panel.row.2")
+        r.click("panel.style")
+        r.at("panel.style.text", "Gauge")
+        r.click("panel.condition")
+        r.click("panel.condition")
+        r.at("panel.condition.text", "Show: Not full")
+    }
+    if inspect {
+        r.click("panel.add", "panel.source.food")
+        r.click("panel.source.food", if saved { "panel.row.3" } else { "panel.row.2" })
+        r.click("panel.style")
+        r.at("panel.style.text", "Gauge")
+    }
+    r.capture("panel-editor")
+    r.click("panel.share", "preset.title")
+    r.absent("preset.copy")
+    r.key("Tab")
+    r.type_text("My shift")
+    r.at("preset.copy.text", "Copy JSON")
+    r.capture("preset-share")
+    r.click("panel.back", "panel.row.1")
+    r.at("panel.row.1.name", "Watch")
+    if inspect {
+        r.click("panel.position", "panel.at.3")
+        r.click("panel.at.3", "starter.time")
+        let site = "starter.pack.woodshop:site#panel"
+        if saved { r.click("starter.next", site) }
+        r.at("${site}.title", "Site check")
+        r.capture("preset-offer")
+        r.click(site, "panel.row.2")
+        r.at("panel.scale", "125%")
+        r.at("panel.row.0.name", "Shift")
+        r.at("panel.row.1.name", "Site")
+        r.click("panel.row.2")
+        r.at("panel.style.text", "Gauge")
+        r.at("panel.condition.text", "Show: Not full")
+        r.capture("preset-draft")
+    }
+    r.click("panel.widgets", "hud_toggle")
+}
+
+priv fn GuideRun.check_panel(mut r: GuideRun, inspect: bool, progress: str) {
+    r.at("panel.0.1.label", "Local time")
+    r.at("panel.5.0.label", "Local time")
+    r.at("panel.5.1.label", "Watch")
+    if progress != "" { r.at("panel.5.2.value", progress) }
+    if inspect {
+        r.at(if progress == "" { "panel.5.2.label" } else { "panel.5.3.label" }, "Hunger")
+        r.at("panel.3.0.label", "Shift")
+    }
+}
+
+// FPS has no sample until the first complete measurement window.
+priv fn GuideRun.wait_for_fps(mut r: GuideRun) {
+    r.observe("panel.0.0.value")
+    r.at("panel.0.0.label", "FPS")
+}
+
+priv fn GuideRun.quick_info(mut r: GuideRun, inspect: bool) {
+    r.click("hud_presets", "layout.info")
+    r.at("layout.info.name", "In-Game Info")
+    if inspect { r.observe("layout.block") }
+    else { r.at("layout.block.hint", "Requires block inspection") }
+    r.capture("quick-layouts")
+    r.click("layout.info", "panel.row.3")
+    r.at("panel.position.text", "Top left")
+    r.at("panel.row.0.name", "FPS")
+    r.at("panel.row.1.name", "Local time")
+    r.at("panel.row.2.name", if inspect { "Day" } else { "Frame time" })
+    r.capture("quick-info")
+    r.click("panel.widgets", "hud_toggle")
+}
+
+priv fn GuideRun.layout(mut r: GuideRun, inspect: bool, progress: str = "") {
     r.key("H", "hud_apply")
     r.labels(["HUD layout", "Frame time", "Timer", "100%"])
     r.expect(if progress != "" { "Local world" } else { "Session only" })
-    r.code(32)
+    // A key can land on the draw that still labels the old state. Observe
+    // the new row before reading the corresponding action button.
+    r.code(32, "widget.0.on")
+    r.at("widget.0.on", "On")
     r.at("hud_toggle.text", "Hide")
     r.key("Tab", "widget.1.selected")
     r.at("widget.1.selected", "Editing: Timer")
     r.at("hud_toggle.text", "Show")
-    r.click("hud_toggle")
+    r.click("hud_toggle", "widget.1.on")
     r.at("hud_toggle.text", "Hide")
     r.anchor(2, "Top right")
     r.click("anchor.8")
@@ -186,17 +302,21 @@ priv fn GuideRun.layout(mut r: GuideRun, progress: str = "") {
         r.select_widget("widget.2")
         r.expect(progress)
         r.anchor(6, "Bottom left")
-        r.at("widget.2.state", "Off")
-        r.click("hud_toggle")
-        r.at("widget.2.state", "On")
+        r.at("widget.2.off", "Off")
+        r.click("hud_toggle", "widget.2.on")
+        r.at("widget.2.on", "On")
         r.click("anchor.0")
         r.anchor(0, "Top left")
     }
     r.capture("layout")
+    if !inspect { r.quick_info(false) }
+    r.compose(inspect, progress != "")
     // Frame time needs two samples after pause, unlike the timer.
     r.key("Enter", "hud.interval")
     r.labels(["Frame time", "Timer"])
     if progress != "" { r.labels(["Materials", progress.clone()]) }
+    if !inspect { r.wait_for_fps() }
+    r.check_panel(inspect, progress)
     r.capture("hud")
 }
 
@@ -295,13 +415,14 @@ priv fn GuideRun.projects(mut first: GuideRun, mut again: GuideRun, extended: bo
     first.expect("Queued for world save")
     first.capture("saved")
     first.key("Escape")
-    first.layout(progress)
+    first.layout(inspect, progress)
     first.before_quit()
 
     // Check passive layout before any shortcut opens a screen.
     again.observe("hud.interval")
     again.labels(["Frame time", "Timer", "Materials", progress.clone()])
     again.capture("hud-restored")
+    again.check_panel(inspect, progress)
     again.key("H", "hud_apply")
     again.select_widget("widget.1")
     again.anchor(8, "Bottom right")
@@ -393,6 +514,18 @@ priv fn GuideRun.related(mut r: GuideRun, total: u64) {
     r.page(SIGNAL_PAGE)
 }
 
+// Check text by widget rather than trusting that a successful key event scrolled.
+priv fn GuideRun.read_sections(mut r: GuideRun, heading: str, picture: str) {
+    for _ in 0..3 { r.code(264) }
+    r.at("section.0.0", heading)
+    r.capture(picture)
+    for _ in 0..3 { r.code(267) }
+    r.at("section.6.link.text", "Channel crossing")
+    r.at("section.8.mark", "3.")
+    for _ in 0..5 { r.code(266) }
+    r.at("step", "Step 2 / 3")
+}
+
 priv fn GuideRun.lessons(mut r: GuideRun, total: u64) {
     r.labels(["Field guide", "Harbor signal", "Channel crossing"])
     r.capture("library")
@@ -404,6 +537,7 @@ priv fn GuideRun.lessons(mut r: GuideRun, total: u64) {
     r.at("blueprint.name", "Direct power")
     r.at("blueprint.count", "15/15")
     r.capture("powered")
+    r.read_sections("Choose a power source", "sections")
     r.click("blueprint.rotate")
     r.at("blueprint.view", "All / 90")
     r.capture("rotated")
@@ -441,6 +575,7 @@ priv fn GuideRun.lessons(mut r: GuideRun, total: u64) {
     r.click("next", "blueprint.rotate")
     r.expect("Step 2 / 3")
     r.capture("spanish")
+    r.read_sections("Elige una fuente de energía", "sections-es")
     r.click("next")
     r.expect("Step 3 / 3")
     r.click("replay")
@@ -531,16 +666,19 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.absent("inspect.")
     r.select_widget(slot)
     r.labels(["Block info", "Hide"])
-    r.click("hud_toggle")
+    r.click("hud_toggle", "${slot}.off")
     r.click("hud_apply")
     r.absent("hud_apply") // The open editor also hides the card.
     r.absent("inspect.")
     r.absent("detail.")
     r.key("H", "hud_apply")
     r.select_widget(slot)
-    r.at("${slot}.state", "Off")
-    r.click("hud_toggle")
-    r.at("${slot}.state", "On")
+    r.at("${slot}.off", "Off")
+    r.quick_info(true)
+    r.click("hud_presets", "layout.block")
+    r.click("layout.block", "${slot}.on")
+    r.at("${slot}.selected", "Editing: Block info")
+    r.at("${slot}.on", "On")
     r.anchor(1, "Top center")
     r.click("anchor.2")
     r.anchor(2, "Top right")
@@ -549,6 +687,9 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.capture("inspection-layout")
     r.key("Enter", "inspect.title")
     r.expect("Light: On")
+    r.wait_for_fps()
+    r.at("panel.0.1.label", "Local time")
+    r.at("inspect.id", "minecraft:redstone_lamp")
     r.capture("inspection-moved")
     r.command("setblock 8 80 8 minecraft:stone", 40)
     r.labels(["Stone", "minecraft:stone"])
@@ -591,7 +732,7 @@ priv fn GuideRun.session(mut r: GuideRun, extended: bool, inspect: bool) {
     r.session_projects(extended)
     r.key("Escape")
     r.capture("closed")
-    r.layout()
+    r.layout(inspect)
     r.key("G", "search")
     r.click("hud_layout")
     r.expect("HUD layout")
@@ -603,8 +744,8 @@ priv fn GuideRun.session(mut r: GuideRun, extended: bool, inspect: bool) {
     }
     r.select_widget("widget.0")
     r.anchor(0, "Top left")
-    r.click("hud_reset")
-    r.at("widget.0.state", "Off")
+    r.click("hud_reset", "widget.0.off")
+    r.at("widget.0.off", "Off")
     r.click("hud_cancel")
     r.expect("Field guide")
     r.key("Escape", "hud.interval")
@@ -617,6 +758,7 @@ priv fn guide_scenario(extended: bool, persistent: bool, mc: str, inspect: bool)
     let first = GuideRun.start()
     if inspect { first.inspection(extended, persistent) }
     first.key("G", "search")
+    first.write_card()
     first.reader_settings(persistent)
     if persistent {
         let again = GuideRun.start()

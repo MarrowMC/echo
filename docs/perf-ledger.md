@@ -155,11 +155,32 @@ Blood 0.0.22, Linux ARM64, one performance core. Median of five run medians per 
 
 The [field guide](../examples/fieldguide/src/hud/dashboard.blood) resolves preferences on load and successful Apply, not every draw. A [simulator test](../examples/fieldguide/tests/hud/dashboard_tests.blood) holds measurements steady for 128 sampling passes and checks for zero additional heap allocations or notebook reads. This is not a claim about drawing, changing text, or game FPS.
 
+[Preset browsing, placement and export](../examples/fieldguide/tests/hud/panel_tests.blood) use panel definitions, not live measurements. A simulator regression alternates these pages with the reading picker and row editor. It supplies player vitals and forces a due notebook read on every pass. Static pages now see neither the player nor a notebook read, and the next live page receives a fresh sample. This is a data-access check, not a timing result.
+
+### Field guide drawing work
+
+[The populated-screen test](../examples/fieldguide/tests/client/client_tests.blood) exercises a two-page library with a shortcut, three reader preferences, a paged mod directory and a three-widget HUD editor. It checks the expected controls before enforcing a ceiling of 40 Marrow surface submissions per screen. Illustrations and blueprint geometry are outside that budget.
+
+| One draw at 720 × 405 logical pixels | Surfaces at `beab4e1` | Single-paper layout | Glyph runs, both | UI nodes, both |
+| --- | ---: | ---: | ---: | ---: |
+| Library | 68 | 18 | 21 | 33 |
+| Settings | 113 | 32 | 21 | 32 |
+| Mods | 86 | 25 | 28 | 36 |
+| HUD editor | 137 | 36 | 25 | 44 |
+
+Blood 0.0.26, Marrow 0.3.26, Linux ARM64. Compare `SimState.surfaces`, `glyphs` and `tree` before advancing each frame. The same four surface counts held at 390 × 360. A [passive meter or inspection card](../examples/fieldguide/tests/hud/dashboard_tests.blood) needs one backing instead of two at every tested scale. These are calls to the UI API, not GPU draws, wall times or FPS.
+
 ## Block inspection
 
 On Blood 0.0.22 with the Marrow 0.3.6 simulator, [256 observations of the same aimed state](../examples/fieldguide/tests/reader/inspection_tests.blood) added no heap allocations after resolving the first card. The adapter still checks the current hit and reads one cell each pass. Missing, unloaded or changed states invalidate that reuse. A [separate consumer test](../tests/reader/content/inspection_tests.blood) visits two linked numeric providers and an unrelated contract 128 times without heap allocation.
 
 These checks exclude catalog preparation, new-state parsing, arbitrary provider code, live host transport, text measurement and drawing. They are not whole-frame timings.
+
+### Author preview
+
+The [offline preview](../tools/echo_index_lib/src/lib.blood) visits the selected block’s rules once, including the reasons a reading is missing. It no longer clones successful IDs into a set and walks the entire definition index for each sample. The [downstream test](../tests/reader/content/inspection_tests.blood) checks early stop and no heap allocations in the diagnostic walk, not the formatting of the report.
+
+Linux ARM64, Blood 0.0.26 release builds on one core. With 64 cards on different blocks and 4,096 samples alternating a known and missing property on one block, median end-to-end time fell from **10.83 ms to 7.74 ms**. Both printed identical 274,432 bytes. Seven ABBA rounds after warm-up, including process startup and output capture. The same-binary control was 10.98 vs 10.89 ms. For one sample the times were 1.19 vs 1.16 ms, too close to distinguish from noise. This is not a Minecraft frame-rate measurement.
 
 ## Guide loading and extension dispatch
 

@@ -1,0 +1,19 @@
+{
+  "name": "Site check",
+  "scale": 125,
+  "lines": [
+    {
+      "source": {"id": "fieldguide:timer", "kind": "fieldguide:readout", "version": 1},
+      "caption": "Shift"
+    },
+    {
+      "source": {"id": "fieldguide:position", "kind": "fieldguide:readout", "version": 1},
+      "caption": "Site"
+    },
+    {
+      "source": {"id": "fieldguide:air", "kind": "fieldguide:readout", "version": 1},
+      "style": "Gauge",
+      "condition": "NotFull"
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+namespace fieldguide
+
+// A private authoring draft. Previewing must never replace the active guide,
+// modify its search history, or write to the player's world.
+priv struct CardWriter {
+    scope: SaveScope
+    draft: CardDraft
+    preview: Result<CardPreview, str>
+    paragraph: Paragraph = Paragraph {}
+    status: str = ""
+    inputs: str
+    materials: bool = false
+    item: str = ""
+    count: str = ""
+    name: str = ""
+    first: u64 = 0
+    visible: bool = false
+}
+
+priv fn start_writer(block: str) -> CardWriter needs { marrow.Core } {
+    let draft = CardDraft { block: block.clone() }
+    let preview = preview_card(draft)
+    CardWriter { scope: current_scope(), draft: move draft, preview: move preview, inputs: "card.${marrow.Core.tick()}" }
+}
+
+priv fn card_field(id: str, name: str, mut text: str, limit: u32, area: marrow.Rect, multiline: bool = false) -> bool needs { marrow.Ui } {
+    label("$id.label", name, area.x, area.y, MUTED)
+    let field = marrow.rect(area.x, area.y + 10.0f32, area.w, area.h - 10.0f32)
+    let flags = if multiline { marrow.EDIT_FLAG_NO_HISTORY | marrow.EDIT_FLAG_MULTILINE } else { marrow.EDIT_FLAG_NO_HISTORY }
+    let input = write_field(id, text, "", limit, field, flags)
+    if !input.changed { return false }
+    text = move input.value
+    true
+}
+
+priv fn card_fields(mut writer: CardWriter, box: marrow.Rect) needs { marrow.Ui } {
+    let id = writer.inputs
+    let x = box.x
+    let y = box.y
+    let w = box.w
+    let block = card_field("$id.block", "Block ID", mut writer.draft.block, 260, marrow.rect(x, y, w, 30.0f32))
+    let title = card_field("$id.title", "Title (optional)", mut writer.draft.title, 96, marrow.rect(x, y + 34.0f32, w, 30.0f32))
+    let extra = std.num.max(0.0f32, box.h - 164.0f32)
+    let body = card_field("$id.text", "Guide text", mut writer.draft.text, 2048, marrow.rect(x, y + 68.0f32, w, 30.0f32 + extra), true)
+    let tip = card_field("$id.tip", "Tip (optional)", mut writer.draft.tip, echo.DETAIL_LIMIT.to_u32() + 4, marrow.rect(x, y + 102.0f32 + extra, w, 30.0f32))
+    if block || title || body || tip {
+        writer.status = ""
+        writer.preview = preview_card(writer.draft)
+    }
+}
+
+priv fn writer_page(mut writer: CardWriter, body: marrow.Rect, ready: bool) needs { marrow.Ui } {
+    let w = std.f32.floor((body.w - 16.0f32) / 2.0f32)
+    let x = body.x + w + 16.0f32
+    let y = body.y
+    let bottom = y + body.h - 20.0f32
+    // Try example and Copy share a position. A click belongs to the control
+    // the author saw, even if pending text changes validity on this draw.
+    let was_valid = writer.preview.is_ok()
+    card_fields(mut writer, marrow.rect(body.x, y, w, body.h))
+    label("card.heading", "Preview", x, y, MUTED)
+    if writer.preview is .Ok(proof) {
+        headline("card.preview", proof.title, x, y + 12.0f32, w)
+        let has_tip = !proof.detail.is_empty()
+        let tip_space = if has_tip { 16.0f32 } else { 0.0f32 }
+        lines(mut writer.paragraph, "card.body", proof.body, x, y + 36.0f32, w, body.h - 96.0f32 - tip_space, INK)
+        if has_tip { clipped("card.tip", proof.detail, x, bottom - 52.0f32, w, MUTED) }
+        if button("card.items", "Materials (${proof.items.len()})", x, bottom - 36.0f32, w, false) && ready && was_valid {
+            writer.materials = true
+            writer.visible = false
+            writer.status = ""
+            marrow.Ui.set_focus(0)
+            return
+        }
+        if button("card.copy", "Copy JSON", x, bottom, w, true) && ready && was_valid {
+            writer.status = if marrow.Ui.set_clipboard(proof.json) { "Copied" } else { "Copy failed" }
+        }
+        if !writer.status.is_empty() { clipped("card.status", writer.status, x, bottom - 12.0f32, w, MUTED) }
+    } else if writer.preview is .Err(message) {
+        lines(mut writer.paragraph, "card.problem", message, x, y + 16.0f32, w, body.h - 48.0f32, INK)
+        if writer.draft.block.is_empty() && writer.draft.title.is_empty() && writer.draft.text.is_empty() && writer.draft.tip.is_empty() &&
+            writer.draft.materials.is_empty() && button("card.example", "Try example", x, bottom, w, false) && ready && !was_valid {
+            writer.draft = sample_card()
+            writer.preview = preview_card(writer.draft)
+            writer.visible = false
+            marrow.Ui.set_focus(0)
+        }
+    }
+}
+
+priv fn clear_ingredient(mut writer: CardWriter) {
+    writer.item = ""
+    writer.count = ""
+    writer.name = ""
+    writer.status = ""
+}
+
+// Validate a candidate through the same importer before accepting an edit.
+// A duplicate or invalid item never makes the last valid card unexportable.
+priv fn change_items(mut writer: CardWriter, remove: Option<u64>) -> Result<(), str> {
+    let next = writer.draft.clone()
+    if remove is .Some(index) {
+        if (try next.materials.remove(index)).is_err() { return .Err("Choose a material") }
+    } else {
+        let quantity = material_quantity(writer.count)?
+        let item = writer.item.trim()
+        if item.is_empty() { return .Err("Enter an item ID") }
+        next.materials.push(echo.CardItem { item: move item, quantity, name: writer.name.trim() })
+    }
+    let proof = preview_card(next)?
+    writer.preview = .Ok(move proof)
+    writer.draft = move next
+    if remove.is_none() {
+        clear_ingredient(mut writer)
+        writer.first = writer.draft.materials.len() - 1
+    }
+    .Ok(())
+}
+
+priv fn writer_items(mut writer: CardWriter, body: marrow.Rect, ready: bool) needs { marrow.Ui } {
+    let (x, y, w) = (body.x, body.y, body.w)
+    let right = x + w
+    let bottom = y + body.h - 20.0f32
+    label("card.item.label", "Item ID", x, y, MUTED)
+    label("card.quantity.label", "Quantity", right - 76.0f32, y, MUTED)
+    let item = write_field("${writer.inputs}.item", writer.item, "minecraft:stick", 260,
+        marrow.rect(x, y + 10.0f32, w - 80.0f32, 20.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    let qty = quantity_field("${writer.inputs}.quantity", writer.count, marrow.rect(right - 76.0f32, y + 10.0f32, 76.0f32, 20.0f32))
+    let name = card_field("${writer.inputs}.name", "Display name (optional)", mut writer.name, echo.NAME_LIMIT.to_u32() + 4,
+        marrow.rect(x, y + 34.0f32, w - 108.0f32, 30.0f32))
+    if item.changed || qty.changed || name { writer.status = "" }
+    if item.changed { writer.item = move item.value }
+    if qty.changed { writer.count = move qty.value }
+    let clear = button("card.clear", "Clear", right - 104.0f32, y + 44.0f32, 48.0f32, false)
+    let add = button("card.add", "+ Add", right - 52.0f32, y + 44.0f32, 52.0f32, false) || item.submitted || qty.submitted
+    let remove: Option<u64> = .None
+    let .Ok(proof) = writer.preview else { return }
+    let rows = proof.items.len()
+    let visible = std.f32.floor((body.h - 104.0f32) / 24.0f32).to_u64()
+    let limit = if rows > visible { rows - visible } else { 0u64 }
+    writer.first = std.num.min(writer.first, limit)
+    for i in writer.first..std.num.min(rows, writer.first + visible) {
+        let top = y + 68.0f32 + (i - writer.first).to_f32() * 24.0f32
+        material_line("card.material.$i", proof.items[i], x, top + 6.0f32, w - 28.0f32, INK)
+        if button("card.remove.$i", "-", right - 20.0f32, top, 20.0f32, false) { remove = .Some(i) }
+    }
+    if rows == 0 { label("card.noitems", "Add an item like minecraft:stick", x, y + 78.0f32, MUTED) }
+    if !writer.status.is_empty() { clipped("card.error", writer.status, x, bottom - 14.0f32, w, RUST) }
+    let done = button("card.done", "Done", right - 60.0f32, bottom, 60.0f32, true)
+    if writer.first > 0 && button("card.prev", "<", x, bottom, 24.0f32, false) && ready {
+        writer.first = if writer.first > visible { writer.first - visible } else { 0u64 }
+    }
+    if writer.first < limit && button("card.next", ">", x + 28.0f32, bottom, 24.0f32, false) && ready {
+        writer.first = std.num.min(writer.first + visible, limit)
+    }
+    if !ready { return }
+    if clear { clear_ingredient(mut writer); return }
+    if add || remove.is_some() {
+        writer.status = match change_items(mut writer, remove) { .Ok(_) => "", .Err(problem) => move problem }
+    } else if done {
+        if !writer.item.is_empty() || !writer.count.is_empty() || !writer.name.is_empty() { writer.status = "Add or clear the pending item"; return }
+        writer.materials = false
+        writer.visible = false
+        writer.status = ""
+        marrow.Ui.set_focus(0)
+    }
+}
+
+priv fn edit_card(mut writer: CardWriter) -> bool needs { marrow.Ui } {
+    let (sw, sh) = marrow.Ui.viewport()
+    let .Some(r) = bounds(sw, sh) else {
+        writer.visible = false
+        marrow.Ui.set_focus(0)
+        return small_window()
+    }
+    let ready = std.mem.replace(mut writer.visible, true)
+    let body = page_body(r)
+    paint_window(r, if writer.materials { "Card materials" } else { "Write a card" }, sw, sh)
+    if writer.materials { writer_items(mut writer, body, ready) }
+    else {
+        writer_page(mut writer, body, ready)
+        if button("card.back", "< Guide", body.x, r.y + r.h - FOOTER, 64.0f32, false) && ready { return true }
+    }
+    close_button(r) && ready
+}

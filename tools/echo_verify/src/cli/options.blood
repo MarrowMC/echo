@@ -3,6 +3,7 @@ namespace echo_verify
 priv const USAGE: str = """
 Usage: blood run echo_verify.main -- COMMAND [options]
   audit                                          release, manifests and documentation; no SDK
+  starter --out DIR                              standalone Blood project; no SDK
   atlas --out DIR                                source tree and compiler dependency graph; no game
   check [--client fieldguide|inspector|station|wayfinder]   headless tests and lint
   guide --out DIR [--inspect] [--extended] [--world-save] [--content PATH]
@@ -12,7 +13,7 @@ Usage: blood run echo_verify.main -- COMMAND [options]
   exports                                        compare native provider builds
 
 Guide, pack and station launch the game unless --pack-only or --prepare is set.
-All except audit use MARROW_SDK. Options: --track latest|lts, --channel stable|nightly,
+All except audit and starter use MARROW_SDK. Options: --track latest|lts, --channel stable|nightly,
 --incremental (reuse compiler data for non-live checks). Run from the Echo root.
 """
 
@@ -24,7 +25,7 @@ priv fn parse_options(args: Vec<str>, env_channel: Option<str>) -> Result<Option
         if args.len() != 1 { return .Err("audit takes no options") }
         return .Ok(Options { command: "audit" })
     }
-    let writes_folder = builds || command == "atlas"
+    let writes_folder = builds || command == "atlas" || command == "starter"
     if !writes_folder && command != "check" && command != "versions" && command != "exports" {
         return .Err("Unknown command: $command\n$USAGE")
     }
@@ -43,6 +44,7 @@ priv fn parse_options(args: Vec<str>, env_channel: Option<str>) -> Result<Option
         }
         let eq = (try word.find("=")).ok() ?? word.len()
         let flag = if word == "--planner" { "--world-save" } else { word[0..eq] }
+        if command == "starter" && flag != "--out" { return .Err("starter takes only --out DIR") }
         if !seen.insert(flag.clone()) { return .Err("Repeated option: $flag") }
         let needs_value = flag == "--track" || flag == "--channel" || (flag == "--out" && writes_folder)
             || (flag == "--client" && command == "check") || (flag == "--case" && command == "pack")

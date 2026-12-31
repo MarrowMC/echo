@@ -41,6 +41,29 @@ priv fn verify_matrix(v: Verifier, opts: Options, work: str) -> Result<(), str> 
     .Ok(())
 }
 
+// Ship a player handoff with every verified guide, never an installer that
+// runs on the build machine. The example commands use only the pinned version
+// and a fixed relative filename, not user-controlled output or source paths.
+priv fn guide_handoff(release: Release, binding: Binding) -> str {
+    let platform = match std.os.target() { .Linux => "Linux", .MacOs => "macOS", .Windows => "Windows", .Wasm => "WebAssembly" }
+    let note = "Echo field guide for Minecraft Java ${release.mc} | Marrow ${release.marrow} | $platform ${host_machine()}\n\n"
+    note.push("This native guide.clot already contains Echo and its field guide. Use only a trusted pack for your OS and CPU.\n")
+    if binding.extra.contains("WorldRead") { note.push("WorldRead: block inspection, coordinates and survival readings.\n") }
+    if binding.extra.contains("Save") { note.push("Save: keep your notebook and HUD in the local world.\n") }
+    else { note.push("Temporary notebook: closing the guide discards notes. The HUD lasts for the session.\n") }
+    note.push("\nInstall the matching Marrow CLI and runtime, Prism Launcher and JDK 25. No Blood compiler is needed to play.\n")
+    note.push("Close Prism. Use a NEW instance name. If EchoGuide already exists, change the name in the command.\n")
+    note.push("Open a terminal in this folder and run:\n\nmarrow install --prism ${release.mc} --create --name EchoGuide --pack guide.clot\n\n")
+    note.push("Launch that instance in Prism and create a fresh world. Do not put the file in mods or mix loaders.\n")
+    note.push("G opens the guide. G > Write previews and copies a pack card. H > Panels opens the panel editor.\n")
+    note.push("H > Presets > In-Game Info starts an editable panel. Press Apply to keep your changes.\n")
+    if binding.extra.contains("WorldRead") {
+        note.push("Choose Block info (WAILA) to show details about the block you point at. Both can run together.\n")
+    }
+    note.push("To share one panel, choose Share > Copy JSON after naming it. Check your captions before sharing.\n")
+    move note
+}
+
 priv fn verify_guide(v: Verifier, opts: Options, work: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     let binding = guide_binding(opts.persistent, opts.inspect)
     let assets: ClientAssets = if opts.content.is_some() { .Translations } else { .All }
@@ -50,7 +73,8 @@ priv fn verify_guide(v: Verifier, opts: Options, work: str) -> Result<(), str> n
     check_clients(v.root, v.policy, v.rt, [client], v.temp)?
     let count = publish_guide(indexes)?
     let pack = fuse(v, work, "guide", binding, count)?
-    if v.mode is .Pack { return .Ok(()) }
+    write_new(std.path.join(work, "PLAY.txt"), guide_handoff(v.rt.pins.release, binding))?
+    if v.mode is .Pack { return report("Ready: $pack. See PLAY.txt in the same folder for installation.") }
     let document = guide_scenario(opts.extended, opts.persistent, v.rt.pins.release.mc, opts.inspect)
     let path = prepare(v.rt, work, document)?
     if v.mode is .Live { drive(v.rt, work, pack, path, .None)? }

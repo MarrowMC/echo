@@ -35,14 +35,21 @@ priv fn valid_material(row: Material) -> bool {
     row.quantity > 0 && project_name(row.name)
 }
 
-priv fn valid_recipe(recipe: Recipe, saved: bool) -> bool {
-    if !recipe.key.valid() || !project_name(recipe.name) { return false }
-    if recipe.materials.is_empty() || recipe.materials.len() > MATERIAL_LIMIT { return false }
+// The same checks protect direct declarations, cards and saved projects.
+// Retain the offending input row for authoring diagnostics.
+priv fn recipe_problem(recipe: Recipe, saved: bool) -> Option<str> {
+    if !recipe.key.valid() { return .Some("Invalid recipe ID") }
+    if !project_name(recipe.name) { return .Some("Invalid recipe name") }
+    if recipe.materials.is_empty() || recipe.materials.len() > MATERIAL_LIMIT { return .Some("Expected 1 to $MATERIAL_LIMIT materials") }
     for i in 0..recipe.materials.len() {
         let row = recipe.materials[i]
-        if row.item.is_none() || !valid_material(row) || (row.ready && !saved) { return false }
+        if row.item.is_none() || !valid_material(row) || (row.ready && !saved) {
+            return .Some("materials[$i] needs an item, a short name and a positive quantity")
+        }
         // At most 32 rows. Do not build a set of cloned item IDs per edit.
-        for j in 0..i { if recipe.materials[j].item == row.item { return false } }
+        for j in 0..i {
+            if recipe.materials[j].item == row.item { return .Some("materials[$i] duplicates materials[$j]") }
+        }
     }
-    true
+    .None
 }

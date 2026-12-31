@@ -1,0 +1,28 @@
+namespace workshop
+
+// The same definition can feed a linked Catalog or a pack author's JSON file.
+priv fn campfire() -> echo.BlockCard {
+    echo.BlockCard {
+        block: "minecraft:campfire",
+        page: .Some(echo.Article { title: "Cook outdoors", text: "Place raw food on a lit campfire." }),
+        detail: .Some(echo.BlockDetail { label: "Tip", text: .Some("A shovel puts the fire out") }),
+        materials: [
+            echo.CardItem { item: "minecraft:stick", quantity: 3 },
+            echo.CardItem { item: "minecraft:coal" },
+            echo.CardItem { item: "minecraft:oak_log", quantity: 3 }
+        ]
+    }
+}
+
+pub fn main() -> u8 {
+    let card = campfire()
+    let catalog = echo.Catalog.new()
+    provide { std.sys.SystemStdio } {
+        if catalog.add_block_card("workshop:campfire", card) is .Err(problem) {
+            std.sys.Stdio.eprintln(problem.describe())
+            return 1
+        }
+        if (try std.sys.Stdio.write_out("${std.json.encode(card)}\n")).is_err() { return 1 }
+    }
+    0
+}

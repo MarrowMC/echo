@@ -1,0 +1,23 @@
+namespace echo_verify
+
+// A starter is an independent copy of the tested consumer, not a second
+// implementation embedded in a generator. No Marrow SDK or network required.
+priv fn starter_workspace(root: str, out: str, release: Release) -> Result<(), str> needs { std.sys.Fs } {
+    let example = "examples/workshop"
+    let packages: Vec<str> = [ECHO_PACKAGE, example.clone()]
+    for package in packages {
+        let source = std.path.join(root, package)
+        if inside_tree(out, absolute(source)?) { return .Err("Choose a folder outside $package") }
+    }
+    populate_new(out, { =>
+        for package in packages {
+            copy_sources(std.path.join(root, package), std.path.join(out, package))?
+        }
+        copy_new(std.path.join(root, "$ECHO_PACKAGE/LICENSE"), std.path.join(out, "$ECHO_PACKAGE/LICENSE"))?
+        copy_new(std.path.join(root, "$example/README.md"), std.path.join(out, "README.md"))?
+        // Write the workspace last so an interrupted copy is not a runnable project.
+        let members = std.json.encode(packages)
+        let workspace = "Workspace {\n    toolchain: ${std.json.encode(release.blood)}\n    members: $members\n}\n"
+        write_new(std.path.join(out, "workspace.blood"), workspace)
+    })
+}

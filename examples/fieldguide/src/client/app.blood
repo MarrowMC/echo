@@ -31,7 +31,7 @@ priv fn handle_keys(mut app: App) needs { marrow.Core, marrow.Input, marrow.Asse
         }
         return
     }
-    if retire_stale(mut app) { return }
+    if retire_stale(mut app) || app.view is .Writing(_) { return }
     if app.view is .Mods(_) {
         if std.mem.replace(mut app.view, View.Reading) is .Mods(browser) {
             mod_keys(mut browser)
@@ -75,6 +75,11 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
     if retire_stale(mut app) { return true }
     if app.view is .OpenSettings(_) && !(app.preferences is .Waiting { .. }) { open_settings(mut app) }
     if app.view is .Reading { return read_frame(mut app, accepts) }
+    if app.view is .Writing(_) {
+        let .Writing(writer) = std.mem.replace(mut app.view, View.Reading) else { return true }
+        if edit_card(mut writer) { marrow.Ui.set_focus(0) } else { app.view = .Writing(move writer) }
+        return true
+    }
     if app.view is .Mods(_) {
         let .Mods(browser) = std.mem.replace(mut app.view, View.Reading) else { return true }
         match mod_pass(mut browser, app.desk.style.key_hints) {
@@ -99,7 +104,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
         }
     }
     if app.view is .OpenSettings(_) {
-        if window(r, "Reader settings", sw, sh) || button("settings.cancel", "Cancel", r.x + 11.0f32, r.y + r.h - 29.0f32, 66.0f32, false) {
+        if window(r, "Reader settings", sw, sh) || button("settings.cancel", "Cancel", r.x + PAGE_MARGIN, r.y + r.h - FOOTER, 66.0f32, false) {
             app.view = .Reading
         } else {
             clipped("settings.wait", "Waiting for world settings...", r.x + 12.0f32, r.y + 55.0f32, r.w - 24.0f32, RUST)
@@ -126,7 +131,7 @@ priv fn frame(mut app: App, load: () -> Result<Journal, str>, write: (u64, str) 
                 app.view = .Notice(move text)
             }
         },
-        .Reading | .Mods(_) | .OpenSettings(_) | .Settings(_) | .Layout | .Opening(_) => (),
+        .Reading | .Mods(_) | .Writing(_) | .OpenSettings(_) | .Settings(_) | .Layout | .Opening(_) => (),
     }
     if app.view is .Reading { marrow.Ui.set_focus(0) }
     if app.desk.style.key_hints && sh >= r.h + 45.0f32 {

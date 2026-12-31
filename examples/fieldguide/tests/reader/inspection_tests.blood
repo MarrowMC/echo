@@ -1,5 +1,11 @@
 namespace fieldguide
 
+priv fn observe(mut lens: Lens) needs { marrow.WorldRead } {
+    let player = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID)
+    let dim = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    observe_at(mut lens, aimed_site(player, .Some(dim)))
+}
+
 priv fn point_at(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, kind: u8) {
     let v = marrow.player_vitals_empty()
     v.target_kind = kind
@@ -54,8 +60,8 @@ test "pack placement is a default and the player's hidden override wins until re
     })
     let board = test_dashboard(true)?
     provide { marrow.SimHost(sim) } {
-        inspect_block(mut board, false)
-        assert board.meters.len() == 4 && board.lens.style.max_details == 1
+        inspect_block(mut board, .Widgets)
+        assert board.widget_count == 4 && board.meters.len() == 16 && board.lens.style.max_details == 1
         let fallback = board.meters[3].widget
         assert fallback.horizontal == .End && fallback.scale == 150 && fallback.visible
         let key = board.meters[3].signal.key().to_owned()
@@ -77,7 +83,7 @@ test "unusable inspection settings fall back to the default without disabling th
             st.assets.insert(std.hash.xxh64("assets/fieldguide/book.json", 0), std.bytes.of_str(config))
         })
         let board = test_dashboard(false)?
-        provide { marrow.SimHost(sim) } { inspect_block(mut board, false) }
+        provide { marrow.SimHost(sim) } { inspect_block(mut board, .Widgets) }
         let widget = board.meters[2].widget
         assert board.lens.style.max_details == (if accepted { 1u64 } else { 3u64 })
         assert widget.visible && widget.horizontal == (if accepted { echo.Align.End } else { echo.Align.Center })
@@ -95,12 +101,12 @@ test "the smallest editor keeps the fourth widget selectable without spilling it
         st.viewport_h = 228
     })
     provide { marrow.SimHost(sim) } {
-        inspect_block(mut board, false)
+        inspect_block(mut board, .Widgets)
         assert edit_hud(mut editor, board) is .Stay && shown(sim, "widget.3")
         marrow.sim_advance_frame(sim)
         marrow.sim_click(sim, "widget.3")
         assert edit_hud(mut editor, board) is .Stay
-        assert editor.selected == 3 && shown(sim, "widget.3.label") && shown(sim, "widget.3.state")
+        assert editor.selected == 3 && shown(sim, "widget.3.label") && glyph(sim, "widget.3.on") == "On"
         assert !shown(sim, "widget.3.value")
     }
 }
@@ -253,11 +259,11 @@ test "a clamped inspection still draws all rows and widens again at the current 
         for scale in [100u32, 150] {
             let widget = echo.Widget { visible: true, scale }
             let safe = echo.Insets { left: 0.5f32, right: 458.5f32 }
-            assert draw_card(card, widget, safe, mut occupied)
+            assert draw_card(card, widget, marrow.Ui.viewport(), safe, mut occupied)
             assert occupied[0].w == 180.0f32 && shown(sim, "detail.b")
             marrow.sim_advance_frame(sim)
             occupied.clear()
-            assert draw_card(card, widget, echo.Insets {}, mut occupied)
+            assert draw_card(card, widget, marrow.Ui.viewport(), echo.Insets {}, mut occupied)
             let full = width(card.rows[1].text) + 20.0f32
             assert occupied[0].w == std.f32.ceil(full * (scale.to_f32() / 100.0f32))
             marrow.sim_advance_frame(sim)
@@ -276,12 +282,12 @@ test "an undersized viewport drops rows before the block identity and never link
     let occupied = Vec.new<echo.Bounds>()
     provide { marrow.SimHost(sim) } {
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_h = 36 })
-        assert draw_card(card, widget, echo.Insets {}, mut occupied)
+        assert draw_card(card, widget, marrow.Ui.viewport(), echo.Insets {}, mut occupied)
         assert shown(sim, "inspect.title") && !shown(sim, "detail.test")
         marrow.sim_advance_frame(sim)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_h = 35 })
         occupied.clear()
-        assert !draw_card(card, widget, echo.Insets {}, mut occupied)
+        assert !draw_card(card, widget, marrow.Ui.viewport(), echo.Insets {}, mut occupied)
         assert !shown(sim, "inspect.title") && occupied.is_empty()
     }
 }
@@ -306,7 +312,7 @@ test "a 200 percent card shares the timer lane and keeps the longest whole prefi
                 st.viewport_h = height
             })
             let occupied: Vec<echo.Bounds> = [timer]
-            let displayed = draw_card(card, widget, safe, mut occupied)
+            let displayed = draw_card(card, widget, marrow.Ui.viewport(), safe, mut occupied)
             assert displayed == (height >= 162) && shown(sim, "inspect.title") == displayed
             assert shown(sim, "detail.first") == (height >= 239) && shown(sim, "detail.second") == (height >= 239)
             assert shown(sim, "detail.third") == (height == 240) && !shown(sim, "detail.extra")
@@ -335,7 +341,7 @@ test "an exact 120 percent fit keeps the last detail without inverse scale round
     let safe = echo.Insets { top: 0.5f32, bottom: 1.5f32 }
     let occupied = Vec.new<echo.Bounds>()
     provide { marrow.SimHost(sim) } {
-        assert draw_card(card, widget, safe, mut occupied)
+        assert draw_card(card, widget, marrow.Ui.viewport(), safe, mut occupied)
         assert occupied[0].y == 1.0f32 && occupied[0].h == 246.0f32
         assert shown(sim, "detail.13") && !shown(sim, "detail.14")
     }
@@ -356,7 +362,7 @@ test "dropping a wide row also releases its width beside an occupied lane" {
     let widget = echo.Widget { visible: true, horizontal: .End, vertical: .End, scale: 120 }
     let occupied: Vec<echo.Bounds> = [echo.Bounds { x: 0.0f32, y: 0.0f32, w: 120.0f32, h: 75.0f32 }]
     provide { marrow.SimHost(sim) } {
-        assert draw_card(card, widget, echo.Insets {}, mut occupied)
+        assert draw_card(card, widget, marrow.Ui.viewport(), echo.Insets {}, mut occupied)
         assert shown(sim, "detail.short") && !shown(sim, "detail.wide")
         assert occupied[1].x >= 120.0f32 && occupied[1].h == 59.0f32 && occupied[1].y == 16.0f32
     }

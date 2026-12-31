@@ -1,0 +1,33 @@
+namespace fieldguide
+
+// Leave a byte beyond the longest u32 so a truncated paste is still invalid.
+priv const QUANTITY_DIGITS: u32 = 10
+
+// Keep one as a hint, not a starting digit. When a rejected value stays in
+// the form, selecting it on focus lets the author replace it in one action.
+priv fn quantity_field(id: str, text: str, r: marrow.Rect) -> marrow.InputResult needs { marrow.Ui } {
+    write_field(id, text, "Qty: 1", QUANTITY_DIGITS + 1, r, marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS | marrow.EDIT_FLAG_NO_HISTORY)
+}
+
+priv fn material_quantity(raw: str) -> Result<u32, str> {
+    if raw.len() > QUANTITY_DIGITS.to_u64() { return .Err("Use at most $QUANTITY_DIGITS digits.") }
+    if raw.is_empty() { return .Ok(1) }
+    let parsed: Option<u32> = try std.num.parse_u32(raw.trim())
+    let .Some(quantity) = parsed else { return .Err("Use a positive whole number.") }
+    if quantity == 0 { return .Err("Enter an item and a positive quantity.") }
+    .Ok(quantity)
+}
+
+// Only the vanilla item contract names a stack here. Keep the written count
+// authoritative even when the host has no icon or the author used a custom kind.
+priv fn material_line(id: str, row: echo.Material, x: f32, y: f32, w: f32, color: u32) needs { marrow.Ui } {
+    let inset = 0.0f32
+    if row.item is .Some(item) && item.kind == "minecraft:item" && item.version == 1 && !item.id.contains("#") {
+        let stack = marrow.item_view_empty()
+        stack.id = item.id.clone()
+        stack.count = 1
+        marrow.Ui.item("${id}.icon", stack, marrow.rect(x, y - 4.0f32, 16.0f32, 16.0f32))
+        inset = 21.0f32
+    }
+    clipped(id, "${row.quantity} x ${row.name}", x + inset, y, w - inset, color)
+}

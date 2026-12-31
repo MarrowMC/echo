@@ -23,6 +23,7 @@ pub fn Catalog.publish(move draft: Catalog) -> Snapshot {
     }
     let models = draft.blueprints.values_view_mut()
     for group in mut models { group.sort_by { a, b => a.key.id.cmp(b.key.id) } }
+    draft.hud_presets.sort_by { a, b => a.key.id.cmp(b.key.id) }
     let (order, starts) = index_forest(draft)
     draft.child_starts = move starts
     Snapshot { data: move draft, order: move order }

@@ -1,0 +1,344 @@
+namespace fieldguide
+
+// A view onto the same draft as the standalone layout editor. Nothing is
+// installed in the dashboard or written to disk until the whole draft saves.
+priv enum PanelPage { Rows, Sources, Positions, Move, Share { form: PresetForm } }
+
+priv struct PanelEditor {
+    page: PanelPage = .Rows
+    anchor: u64 = 0
+    selected: u64 = 0
+    input: str = ""
+    caption: str = ""
+    revision: u64 = 0
+    choices: Vec<Starter> = []
+    first: u64 = 0
+}
+
+@derive(Copy)
+priv enum PanelAction {
+    Idle, Widgets, Cancel, Apply, Add, Positions, Move, Back, Toggle, Grow, Shrink,
+    Style, Condition, Up, Down, Remove, Share,
+    Select { row: u64 }
+    Insert { source: u64 }
+    Start { choice: u64 }
+    Browse { first: u64 }
+    At { cell: u64 }
+}
+
+priv fn panel_at(draft: echo.HudProfile, anchor: u64) -> Option<view echo.HudPanel> from { draft } {
+    draft.panel(hud_align(anchor % 3), hud_align(anchor / 3))
+}
+
+// Marrow retains cursor and undo by ID. Rebinding a line must not bring the
+// previous line's history with it, even across position changes and removals.
+priv fn select_line(mut edit: PanelEditor, draft: echo.HudProfile, row: u64) needs { marrow.Core, marrow.Ui } {
+    marrow.Ui.set_focus(0)
+    edit.page = .Rows
+    edit.revision += 1
+    edit.selected = 0
+    edit.input = ""
+    edit.caption = ""
+    let .Some(panel) = panel_at(draft, edit.anchor) else { return }
+    edit.selected = std.num.min(row, panel.lines.len() - 1)
+    edit.caption = panel.lines[edit.selected].caption.clone()
+    edit.input = "panel.caption.${marrow.Core.tick()}.${edit.revision}"
+}
+
+priv fn style_name(style: echo.HudStyle) -> str {
+    match style { .Pair => "Label + value", .Value => "Value only", .Gauge => "Gauge" }
+}
+
+priv fn condition_name(condition: echo.HudCondition) -> str {
+    match condition {
+        .Always => "Always", .BelowHalf => "Below half", .NotFull => "Not full", .Full => "Full",
+    }
+}
+
+priv fn panel_change(
+    mut edit: PanelEditor, mut draft: echo.HudProfile, meters: [Meter], action: PanelAction
+) -> Result<(), str> needs { marrow.Core, marrow.Ui } {
+    let index = edit.selected
+    match action {
+        .Positions => { edit.page = .Positions; return .Ok(()) },
+        .Move => { edit.page = .Move; return .Ok(()) },
+        .Add => { edit.page = .Sources; return .Ok(()) },
+        .Share => {
+            edit.page = .Share(PresetForm { input: "preset.name.${edit.input}" })
+            return .Ok(())
+        },
+        .At(cell) => {
+            if cell >= 9 { return .Err("Choose a position") }
+            let moving = edit.page is .Move
+            if moving && cell != edit.anchor {
+                let old = (hud_align(edit.anchor % 3), hud_align(edit.anchor / 3))
+                let target = (hud_align(cell % 3), hud_align(cell / 3))
+                if !draft.move_panel(old, target) { return .Err("Choose an empty position") }
+            }
+            edit.anchor = cell
+            select_line(mut edit, draft, if moving { index } else { 0u64 })
+            return .Ok(())
+        },
+        .Browse(first) => { edit.first = first; return .Ok(()) },
+        .Select(row) => { select_line(mut edit, draft, row); return .Ok(()) },
+        .Back => { select_line(mut edit, draft, index); return .Ok(()) },
+        _ => (),
+    }
+    let at = echo.Widget { visible: true, horizontal: hud_align(edit.anchor % 3), vertical: hud_align(edit.anchor / 3) }
+    if action is .Start(i) {
+        if i >= edit.choices.len() { return .Err("Choose a preset") }
+        if draft.start_panel(edit.choices[i].preset, at.horizontal, at.vertical).is_err() {
+            return .Err("Choose an empty position")
+        }
+        select_line(mut edit, draft, 0)
+        return .Ok(())
+    }
+    let panel = if panel_at(draft, edit.anchor) is .Some(old) { old.to_owned() } else { echo.HudPanel { widget: at, lines: [] } }
+    let next = index
+    if action is .Insert(slot) {
+        next = panel.lines.len()
+        if slot >= meters.len() || panel.include(meters[slot].signal).is_err() { return .Err("No free row") }
+    } else {
+        if index >= panel.lines.len() { return .Err("Choose a row") }
+        let line = panel.lines[index]
+        match action {
+            .Toggle => panel.widget.visible = !panel.widget.visible,
+            .Grow => panel.widget.scale = std.num.min(echo.MAX_WIDGET_SCALE, panel.widget.scale + 25),
+            .Shrink => panel.widget.scale = std.num.max(echo.MIN_WIDGET_SCALE, panel.widget.scale - 25),
+            .Remove => {
+                if (try panel.lines.remove(index)).is_err() { return .Err("Choose a row") }
+                if panel.lines.is_empty() {
+                    let _ = draft.clear_panel(at.horizontal, at.vertical)
+                    select_line(mut edit, draft, 0)
+                    return .Ok(())
+                }
+            },
+            .Up | .Down => {
+                if action is .Up && index > 0 { next -= 1 }
+                if action is .Down && index + 1 < panel.lines.len() { next += 1 }
+                if next != index {
+                    let moved = panel.lines[next].clone()
+                    panel.lines[next] = line.clone()
+                    panel.lines[index] = move moved
+                }
+            },
+            .Style => {
+                let level = source_index(meters, line.source) is .Some(slot) && supports_level(meters[slot].source)
+                panel.lines[index].style = match line.style {
+                    .Pair => if level { .Gauge } else { .Value }, .Gauge => .Value, .Value => .Pair,
+                }
+            },
+            .Condition => {
+                panel.lines[index].condition = match line.condition {
+                    .Always => .BelowHalf, .BelowHalf => .NotFull, .NotFull => .Full, .Full => .Always,
+                }
+            },
+            _ => (),
+        }
+    }
+    if draft.set_panel(move panel).is_err() { return .Err("Cannot change panel") }
+    select_line(mut edit, draft, next)
+    .Ok(())
+}
+
+priv fn choose_source(meters: [Meter], area: marrow.Rect) -> PanelAction needs { marrow.Ui } {
+    let cols = if meters.len() <= 6 { 1u64 } else if area.w < 320.0f32 { 3u64 } else { 4u64 }
+    let rows = (meters.len() + cols - 1) / cols
+    for i in 0..meters.len() {
+        let (dx, w) = hud_track(area.w, i % cols, cols)
+        let (dy, h) = hud_track(area.h - 28.0f32, i / cols, rows)
+        let m = meters[i]
+        let id = "panel.source.${m.id}"
+        let hit = marrow.Ui.sense(id, .Button, m.label, marrow.rect(area.x + dx, area.y + dy, w, h))
+        if cols == 1 {
+            let y = area.y + dy + std.f32.floor((h - 8.0f32) / 2.0f32)
+            if hit.hovered { fill(area.x, area.y + dy, w, h, LEAF) }
+            fill(area.x, area.y + dy + h - 1.0f32, w, 1.0f32, RULE)
+            label("${id}.label", m.label, area.x + ROW_INSET, y, INK)
+            label("${id}.value", m.text, area.x + w - ROW_INSET - width(m.text), y, MUTED)
+            if hit.clicked { return .Insert(i) }
+            continue
+        }
+        fill(area.x + dx, area.y + dy, w, h, if hit.hovered { RULE } else { LEAF })
+        let text = h >= 28.0f32
+        let top = area.y + dy + std.f32.floor((h - if text { 20.0f32 } else { 8.0f32 }) / 2.0f32)
+        clipped("${id}.label", m.label, area.x + dx + ROW_INSET, top, w - 8.0f32, INK)
+        if text { clipped("${id}.value", m.text, area.x + dx + ROW_INSET, top + 12.0f32, w - 8.0f32, MUTED) }
+        if hit.clicked { return .Insert(i) }
+    }
+    .Idle
+}
+
+priv fn choose_anchor(draft: echo.HudProfile, active: u64, area: marrow.Rect) -> PanelAction needs { marrow.Ui } {
+    for i in 0u64..9u64 {
+        let (dx, w) = hud_track(area.w, i % 3, 3)
+        let (dy, h) = hud_track(area.h - 40.0f32, i / 3, 3)
+        let id = "panel.at.$i"
+        let name = ANCHOR_NAMES[i]
+        let hit = marrow.Ui.sense(id, .Button, name, marrow.rect(area.x + dx, area.y + dy, w, h))
+        fill(area.x + dx, area.y + dy, w, h, if i == active { INK } else if hit.hovered { RULE } else { LEAF })
+        let top = area.y + dy + std.f32.floor((h - 20.0f32) / 2.0f32)
+        centered("${id}.name", name, area.x + dx, top, w, if i == active { PAPER } else { INK })
+        let status = if panel_at(draft, i) is .Some(panel) {
+            if panel.widget.visible { "${panel.lines.len()} / ${echo.HUD_ROW_LIMIT}" } else { "Hidden" }
+        } else { "Empty" }
+        centered("${id}.status", status, area.x + dx, top + 12.0f32, w, if i == active { SILVER } else { MUTED })
+        if hit.clicked { return .At(i) }
+    }
+    .Idle
+}
+
+priv fn panel_rows(edit: PanelEditor, panel: echo.HudPanel, meters: [Meter], area: marrow.Rect) -> PanelAction needs { marrow.Ui } {
+    let start = (edit.selected / 4) * 4
+    for i in start..std.num.min(panel.lines.len(), start + 4) {
+        let row = panel.lines[i]
+        let y = area.y + (i - start).to_f32() * 20.0f32
+        let box = marrow.rect(area.x, y, area.w, 20.0f32)
+        let id = "panel.row.$i"
+        let slot = source_index(meters, row.source)
+        let name = if !row.caption.is_empty() { row.caption.clone() } else if slot is .Some(j) {
+            meters[j].label.clone()
+        } else { row.source.id.clone() }
+        let hit = marrow.Ui.sense(id, .Button, name, box)
+        list_row(box, edit.selected == i, hit.hovered)
+        let value = if slot is .Some(j) { meters[j].text.clone() } else { "Offline" }
+        let size = std.num.min(width(value), std.f32.floor(area.w * 0.55f32))
+        clipped("${id}.name", name, box.x + ROW_INSET, y + 6.0f32, area.w - size - 12.0f32, INK)
+        clipped("${id}.value", value, box.x + box.w - size - ROW_INSET, y + 6.0f32, size, MUTED)
+        if hit.clicked { return .Select(i) }
+    }
+    let y = area.y + 84.0f32
+    if panel.lines.len() < echo.HUD_ROW_LIMIT && button("panel.add", "+ Reading", area.x, y, 68.0f32, false) { return .Add }
+    if start > 0 && button("panel.prev", "<", area.x + area.w - 44.0f32, y, 20.0f32, false) { return .Select(start - 4) }
+    if start + 4 < panel.lines.len() && button("panel.next", ">", area.x + area.w - 20.0f32, y, 20.0f32, false) { return .Select(start + 4) }
+    .Idle
+}
+
+priv fn row_controls(mut edit: PanelEditor, panel: echo.HudPanel, meters: [Meter], box: marrow.Rect) -> PanelAction needs { marrow.Ui } {
+    let (x, y, w) = (box.x, box.y, box.w)
+    let row = panel.lines[edit.selected]
+    let input = write_field(edit.input, edit.caption, "Custom label", echo.HUD_CAPTION_LIMIT.to_u32() + 4,
+        marrow.rect(x, y + 24.0f32, w, 20.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    // A rebind invalidates old clicks, not keystrokes delivered to this new ID.
+    if input.changed { edit.caption = move input.value }
+    if button("panel.shrink", "-", x, y, 24.0f32, false) { return .Shrink }
+    centered("panel.scale", "${panel.widget.scale}%", x, y + 6.0f32, w, INK)
+    if button("panel.grow", "+", x + w - 24.0f32, y, 24.0f32, false) { return .Grow }
+    if button("panel.style", style_name(row.style), x, y + 48.0f32, w, false) { return .Style }
+    if source_index(meters, row.source) is .Some(slot) && supports_level(meters[slot].source) {
+        if button("panel.condition", "Show: ${condition_name(row.condition)}", x, y + 72.0f32, w, false) { return .Condition }
+    } else { clipped("panel.source_id", row.source.id, x, y + 78.0f32, w, MUTED) }
+    let step = std.f32.floor((w - 56.0f32) / 2.0f32)
+    let bottom = y + 108.0f32
+    if edit.selected > 0 && button("panel.up", "Up", x, bottom, step, false) { return .Up }
+    if edit.selected + 1 < panel.lines.len() && button("panel.down", "Down", x + step + 4.0f32, bottom, step, false) { return .Down }
+    if button("panel.remove", "Remove", x + w - 48.0f32, bottom, 48.0f32, false) { return .Remove }
+    .Idle
+}
+
+priv fn choose_starter(mut edit: PanelEditor, board: Dashboard, body: marrow.Rect) -> PanelAction needs { marrow.Ui } {
+    let (x, y) = (body.x, body.y)
+    let action = PanelAction.Idle
+    if edit.choices.is_empty() { edit.choices = starters(board) }
+    let total = edit.choices.len()
+    if total <= STARTERS_PER_PAGE {
+        label("panel.hint", "Presets", x + 88.0f32, y + 6.0f32, MUTED)
+    } else {
+        let middle = x + std.f32.floor(body.w / 2.0f32)
+        let page = edit.first / STARTERS_PER_PAGE + 1
+        let pages = (total - 1) / STARTERS_PER_PAGE + 1
+        centered("starter.page", "$page/$pages", middle - 20.0f32, y + 6.0f32, 40.0f32, MUTED)
+        if edit.first > 0 && button("starter.prev", "<", middle - 40.0f32, y, 20.0f32, false) {
+            action = .Browse(edit.first - STARTERS_PER_PAGE)
+        }
+        if page < pages && button("starter.next", ">", middle + 20.0f32, y, 20.0f32, false) {
+            action = .Browse(edit.first + STARTERS_PER_PAGE)
+        }
+    }
+    if button("panel.add", "+ Reading", x + body.w - 80.0f32, y, 80.0f32, false) { action = .Add }
+    if starter_list(edit.choices.view_of(), edit.first, body) is .Some(i) { action = .Start(i) }
+    action
+}
+
+priv fn compose_rows(mut edit: PanelEditor, draft: echo.HudProfile, board: Dashboard, body: marrow.Rect) -> PanelAction needs { marrow.Ui } {
+    let meters = board.meters.view_of()
+    let x = body.x
+    let y = body.y
+    let half = std.f32.floor((body.w - PAGE_MARGIN) / 2.0f32)
+    let right = x + half + PAGE_MARGIN
+    let action = PanelAction.Idle
+    if panel_at(draft, edit.anchor) is .Some(panel) {
+        action = row_controls(mut edit, panel, meters, marrow.rect(right, y, body.w - half - PAGE_MARGIN, 128.0f32))
+        let toggle = if panel.widget.visible { "Hide" } else { "Show" }
+        if button("panel.toggle", toggle, x + half - 40.0f32, y, 40.0f32, false) { action = .Toggle }
+        let rows = panel_rows(edit, panel, meters, marrow.rect(x, y + 24.0f32, half, 104.0f32))
+        if !(rows is .Idle) { action = rows }
+    } else {
+        action = choose_starter(mut edit, board, body)
+    }
+    if button("panel.position", ANCHOR_NAMES[edit.anchor], x, y, std.num.min(80.0f32, half - 44.0f32), false) { return .Positions }
+    action
+}
+
+// Input and the command are from one draw. Commit the caption to the old row
+// before moving selection, changing a source or applying the whole layout.
+priv fn draw_composer(
+    mut edit: PanelEditor, mut draft: echo.HudProfile, board: Dashboard, r: marrow.Rect,
+    ready: bool, mut error: str
+) -> PanelAction needs { marrow.Core, marrow.Ui } {
+    let meters = board.meters.view_of()
+    let body = page_body(r)
+    let right = body.x + body.w
+    let bottom = r.y + r.h - FOOTER
+    let action = PanelAction.Idle
+    if edit.page is .Rows {
+        action = compose_rows(mut edit, draft, board, body)
+        if panel_at(draft, edit.anchor).is_some() && tab("panel.share", "Share", right - 80.0f32, r.y + HEADER_Y, 48.0f32) {
+            action = .Share
+        }
+    } else if edit.page is .Sources { action = choose_source(meters, body) }
+    else if edit.page is .Share(_) {
+        let .Share(form) = std.mem.replace(mut edit.page, .Rows) else { return .Idle }
+        if panel_at(draft, edit.anchor) is .Some(panel) { share_panel(mut form, panel, body, ready) }
+        edit.page = .Share(move form)
+    } else { action = choose_anchor(draft, edit.anchor, body) }
+    let close = close_button(r)
+    let invalid = edit.page is .Rows && !echo.fits_line(edit.caption, echo.HUD_CAPTION_LIMIT)
+    if edit.page is .Rows {
+        if invalid {
+            if button("panel.revert", "Undo label", body.x, bottom, 72.0f32, false) { action = .Back }
+        } else if button("panel.widgets", "< Widgets", body.x, bottom, 64.0f32, false) { action = .Widgets }
+        if button("hud_apply", "Apply", right - 64.0f32, bottom, 64.0f32, true) { action = .Apply }
+        if button("hud_cancel", "Cancel", right - 128.0f32, bottom, 60.0f32, false) { action = .Cancel }
+    } else {
+        if button("panel.back", "< Back", body.x, bottom, 56.0f32, false) { action = .Back }
+        if edit.page is .Positions && panel_at(draft, edit.anchor).is_some() &&
+            button("panel.move", "Move panel", right - 80.0f32, bottom, 80.0f32, true) { action = .Move }
+    }
+    if !ready { return .Idle }
+    if close || action is .Cancel { return .Cancel }
+    if invalid {
+        clipped("panel.error", "One line, up to ${echo.HUD_CAPTION_LIMIT} bytes", body.x, bottom - 13.0f32, body.w, RUST)
+        if !(action is .Back) { return .Idle }
+        select_line(mut edit, draft, edit.selected)
+        return .Back
+    }
+    if edit.page is .Rows && panel_at(draft, edit.anchor) is .Some(panel) {
+        let line = panel.lines[edit.selected]
+        if edit.caption != line.caption {
+            let updated = panel.to_owned()
+            updated.lines[edit.selected].caption = edit.caption.clone()
+            if draft.set_panel(move updated).is_err() {
+                clipped("panel.error", "Cannot update this label", body.x, bottom - 13.0f32, body.w, RUST)
+                return .Idle
+            }
+            error = ""
+        }
+    }
+    if !error.is_empty() { clipped("panel.error", error, body.x, bottom - 13.0f32, body.w, RUST) }
+    if action is .Apply || action is .Widgets || action is .Idle { return action }
+    error = ""
+    if panel_change(mut edit, mut draft, meters, action) is .Err(reason) { error = move reason; return .Idle }
+    marrow.Ui.set_focus(0)
+    action
+}

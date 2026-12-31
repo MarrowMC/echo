@@ -1,6 +1,6 @@
 namespace fieldguide
 
-priv fn blueprint_fixture(pair: bool = false) -> Desk fails { std.Malformed } {
+priv fn blueprint_fixture(pair: bool = false, with_sections: bool = false) -> Desk fails { std.Malformed } {
     let anchor = echo.Ref { id: "demo:forge", kind: "demo:build", version: 1 }
     let key = echo.Ref { id: "demo:kiln", kind: "demo:plan", version: 1 }
     let catalog = echo.Catalog.new()
@@ -21,6 +21,10 @@ priv fn blueprint_fixture(pair: bool = false) -> Desk fails { std.Malformed } {
         echo.Frame { id: "build", visual: "", duration_ms: 50, blueprint: .Some(move key) },
         echo.Frame { id: "light", visual: "lamp:on", duration_ms: 50 }
     ] }
+    if with_sections {
+        lesson.sections.push(echo.Section { id: "notes" })
+        lesson.editions[0].section_texts.insert("notes", std.text.repeat("Lay a brick.\n", 18))
+    }
     let lessons: Vec<echo.Lesson> = []
     if pair {
         let key2 = echo.Ref { id: "demo:line", kind: "demo:plan", version: 1 }
@@ -274,5 +278,31 @@ test "blueprint interactions require the previously drawn model, frame and viewp
         marrow.sim_advance_frame(sim)
         assert inspect_guide(mut app, session_frame)
         assert glyph(sim, "blueprint.count") == "1/2" && !shown(sim, "blueprint.sample")
+    }
+}
+
+test "only fully visible blueprint controls accept clicks as the lesson scrolls" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let desk = blueprint_fixture(false, true)?
+    assert desk.reader.enter(0)
+    let app = App { desk: move desk }
+    provide { marrow.SimHost(sim) } {
+        assert world_frame(mut app)
+        assert shown(sim, "blueprint.rotate")
+        for offset in [65.0f32, 94.0f32] {
+            app.desk.body.seek = .Some(offset)
+            click_app(sim, mut app, "")
+            assert app.desk.body.offset == offset
+            click_app(sim, mut app, "blueprint.rotate")
+            assert app.desk.plan.turns == 0
+            assert !shown(sim, "blueprint.rotate") && !shown(sim, "blueprint.layer")
+        }
+        app.desk.body.seek = .Some(0.0f32)
+        click_app(sim, mut app, "")
+        assert shown(sim, "blueprint.rotate")
+        click_app(sim, mut app, "blueprint.rotate")
+        assert app.desk.plan.turns == 1
     }
 }

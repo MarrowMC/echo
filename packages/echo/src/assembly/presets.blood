@@ -1,0 +1,32 @@
+namespace echo
+
+/// Publish a named preset as an independent root. The input ID is publisher:path,
+/// not a sensor contract. Offering the preset grants no access to its readings.
+pub fn Catalog.add_hud_preset(mut c: Catalog, id: str, move preset: HudPreset) -> Result<(), Issue> {
+    if !qualified(id, false) { return .Err(.Invalid(id.clone())) }
+    if validate_preset(preset.name, preset.scale, preset.lines.view_of()) is .Err(problem) {
+        return .Err(invalid_document(id, move problem.reason))
+    }
+    let key = Ref { id: "${id}#panel", kind: "echo:hud_preset", version: 1 }
+    c.add(key, .None)?
+    c.hud_presets.push(HudOffer { key: move key, preset: move preset })
+    .Ok(())
+}
+
+/// Every offered preset, ordered by exact public ID, including unavailable sources.
+pub fn Snapshot.hud_presets(s: Snapshot) -> [HudOffer] from { s } { s.data.hud_presets.view_of() }
+
+priv fn preset_problem(raw: str) -> Option<str> fails { std.json.Bad } {
+    let doc = std.json.Cursor.new(raw)
+    if check_fields(doc, "", ["name", "lines"], ["scale"])? is .Some(problem) { return .Some(move problem) }
+    check_rows(doc.field("lines")?, "lines", ["source"], ["caption", "style", "condition"], "source")?
+}
+
+priv fn read_preset(name: str, raw: str) -> Result<HudPreset, Issue> {
+    let .Ok(problem) = try preset_problem(raw) else { return .Err(.Malformed(name.clone())) }
+    if problem is .Some(reason) { return .Err(invalid_document(name, move reason)) }
+    let .Ok(preset) = try std.json.decode<HudPreset>(raw) else {
+        return .Err(invalid_document(name, "Check the preset name, scale, source, style and condition"))
+    }
+    .Ok(move preset)
+}

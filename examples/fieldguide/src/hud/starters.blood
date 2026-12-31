@@ -1,0 +1,169 @@
+namespace fieldguide
+
+priv const STARTERS_PER_PAGE: u64 = 5
+
+priv struct Starter {
+    id: str
+    summary: str
+    preset: echo.HudPreset
+}
+
+// A partial preset can hide its most important warning. Do not offer it if
+// even one exact source or a required capacity is missing from this build.
+priv fn offer_preset(mut choices: Vec<Starter>, meters: [Meter], offer: echo.HudOffer) {
+    let summary = (try offer.key.id.strip_suffix("#panel")).unwrap_or(offer.key.id.clone())
+    for line in offer.preset.lines {
+        let .Some(slot) = source_index(meters, line.source) else { return }
+        if (line.style == .Gauge || line.condition != .Always) && !supports_level(meters[slot].source) { return }
+        summary.push("  ")
+        summary.push(meters[slot].label)
+    }
+    choices.push(Starter { id: "starter.pack.${offer.key.id}", summary: move summary, preset: offer.preset.clone() })
+}
+
+priv fn starter(meters: [Meter], id: str, name: str, sources: [Source]) -> Option<Starter> {
+    let panel = echo.HudPanel { widget: echo.Widget { visible: true }, lines: [] }
+    let summary = ""
+    for source in sources {
+        let slot = for i in 0..meters.len() {
+            if meters[i].source == source { break i }
+        } else { return .None }
+        let style = if supports_level(source) { echo.HudStyle.Gauge } else { echo.HudStyle.Pair }
+        let condition = if source == .Air { echo.HudCondition.NotFull } else { echo.HudCondition.Always }
+        if panel.include(meters[slot].signal, style, condition).is_err() { return .None }
+        if !summary.is_empty() { summary.push(", ") }
+        summary.push(meters[slot].label)
+    }
+    let preset = echo.HudPreset { name: name.clone(), lines: move panel.lines }
+    .Some(Starter { id: "starter.$id", summary: move summary, preset: move preset })
+}
+
+priv fn offer_starter(mut choices: Vec<Starter>, meters: [Meter], id: str, name: str, sources: [Source]) {
+    if starter(meters, id, name, sources) is .Some(choice) { choices.push(move choice) }
+}
+
+priv fn starters(board: Dashboard) -> Vec<Starter> {
+    let meters = board.meters.view_of()
+    let choices = Vec.new<Starter>()
+    offer_starter(mut choices, meters, "time", "Time", [.Clock, .Timer])
+    offer_starter(mut choices, meters, "performance", "Performance", [.FPS, .FrameTime])
+    offer_starter(mut choices, meters, "travel", "Travel", [.Position, .Chunk, .Time])
+    offer_starter(mut choices, meters, "survival", "Survival", [.Health, .Food, .Air])
+    offer_starter(mut choices, meters, "build", "Building", [.Materials, .Timer])
+    if board.offers is .Some(offers) {
+        for offer in offers { offer_preset(mut choices, meters, offer) }
+    }
+    move choices
+}
+
+priv fn starter_list(choices: [Starter], first: u64, body: marrow.Rect) -> Option<u64> needs { marrow.Ui } {
+    let top = body.y + 26.0f32
+    let pitch = std.num.min(28.0f32, std.f32.floor((body.h - 60.0f32) / STARTERS_PER_PAGE.to_f32()))
+    for i in first..std.num.min(choices.len(), first + STARTERS_PER_PAGE) {
+        let choice = choices[i]
+        let row = marrow.rect(body.x, top + pitch * (i - first).to_f32(), body.w, pitch)
+        let hit = marrow.Ui.sense(choice.id, .Button, choice.preset.name, row)
+        list_row(row, false, hit.hovered)
+        let y = row.y + std.f32.floor((pitch - 8.0f32) / 2.0f32)
+        clipped("${choice.id}.title", choice.preset.name, row.x + ROW_INSET, y, 80.0f32, INK)
+        clipped("${choice.id}.summary", choice.summary, row.x + 88.0f32, y, row.w - 108.0f32, MUTED)
+        label("${choice.id}.open", ">", row.x + row.w - 12.0f32, y, INK)
+        if hit.clicked { return .Some(i) }
+    }
+    .None
+}
+
+// The draft cannot change on this page. Serialize only on a name edit; a
+// click can export exactly one preset, never the player's layout document.
+priv struct PresetForm {
+    input: str
+    name: str = ""
+    json: str = ""
+    status: str = ""
+}
+
+priv fn share_panel(mut form: PresetForm, panel: echo.HudPanel, body: marrow.Rect, ready: bool) needs { marrow.Ui } {
+    let (x, y, w) = (body.x, body.y, body.w)
+    let bottom = y + body.h - 20.0f32
+    label("preset.title", "Preset name", x, y + 4.0f32, INK)
+    let rows = if panel.lines.len() == 1 { "1 row" } else { "${panel.lines.len()} rows" }
+    let size = "$rows, ${panel.widget.scale}%"
+    label("preset.size", size, x + w - width(size), y + 4.0f32, MUTED)
+    let offered = !form.json.is_empty()
+    let input = write_field(form.input, form.name, "Name this panel", echo.HUD_CAPTION_LIMIT.to_u32() + 4,
+        marrow.rect(x, y + 20.0f32, w, 20.0f32), marrow.EDIT_FLAG_NO_HISTORY)
+    if input.changed {
+        form.name = move input.value
+        form.status = ""
+        form.json = match panel.preset(form.name) {
+            .Ok(preset) => std.json.encode(preset),
+            .Err(_) => "",
+        }
+    }
+    label("preset.note", "Shares rows, labels and scale.", x, y + 54.0f32, INK)
+    label("preset.privacy", "No live values, position or other panels.", x, y + 68.0f32, MUTED)
+    label("preset.path", "Paste into content/author/panel.json", x, y + 96.0f32, INK)
+    if form.json.is_empty() {
+        if !form.name.is_empty() {
+            clipped("preset.error", "Use a name up to ${echo.HUD_CAPTION_LIMIT} bytes", x, bottom - 16.0f32, w, RUST)
+        }
+        return
+    }
+    if button("preset.copy", "Copy JSON", x + w - 80.0f32, bottom, 80.0f32, true) && ready && offered {
+        form.status = if marrow.Ui.set_clipboard(form.json) { "Copied" } else { "Copy failed" }
+    }
+    if !form.status.is_empty() { clipped("preset.status", form.status, x, bottom - 16.0f32, w, MUTED) }
+}
+
+// Only identical rows count as the same panel. A customized copy belongs to
+// the player and can never be replaced by a later preset selection.
+priv enum InfoPlan {
+    New { cell: u64, preset: echo.HudPreset }
+    Existing { cell: u64 }
+    Full
+    Unavailable
+}
+
+priv fn info_plan(board: Dashboard, draft: echo.HudProfile) -> InfoPlan {
+    let meters = board.meters.view_of()
+    let info = if board.lens.slot.is_some() {
+        starter(meters, "info", "In-Game Info", [.FPS, .Clock, .Day, .Time, .Position, .Chunk, .Weather])
+    } else { starter(meters, "info", "In-Game Info", [.FPS, .Clock, .FrameTime, .Timer]) }
+    let .Some(choice) = move info else { return .Unavailable }
+    for panel in draft.panels() {
+        if panel.lines == choice.preset.lines { return .Existing(anchor_index(panel.widget)) }
+    }
+    for cell in [0u64, 3, 2, 5, 6, 8, 1, 7, 4] {
+        if draft.panel(hud_align(cell % 3), hud_align(cell / 3)).is_none() {
+            return .New { cell, preset: move choice.preset }
+        }
+    }
+    .Full
+}
+
+// A miniature screen shows the actual proposed position, not a sample
+// reading that could be mistaken for a value from the current world.
+priv fn layout_option(id: str, name: str, hint: str, at: Option<u64>, area: marrow.Rect) -> bool needs { marrow.Ui } {
+    let x = area.x
+    let y = area.y + std.f32.floor((area.h - 32.0f32) / 2.0f32)
+    let active = at.is_some()
+    let hit = false
+    if active {
+        let event = marrow.Ui.sense(id, .Button, name, area)
+        list_row(area, false, event.hovered)
+        hit = event.clicked
+    }
+    framed(marrow.rect(x + 4.0f32, y, 50.0f32, 32.0f32), if active { CLOTH } else { LEAF }, MUTED)
+    fill(x + 18.0f32, y + 27.0f32, 22.0f32, 2.0f32, if active { SILVER } else { RULE })
+    if at is .Some(cell) {
+        let px = x + 8.0f32 + (cell % 3).to_f32() * 13.0f32
+        let py = y + 4.0f32 + (cell / 3).to_f32() * 7.0f32
+        fill(px, py, 16.0f32, 2.0f32, BRASS)
+        fill(px, py + 4.0f32, 11.0f32, 1.0f32, CHALK)
+        fill(px, py + 7.0f32, 14.0f32, 1.0f32, CHALK)
+        label("${id}.open", ">", x + area.w - 12.0f32, y + 12.0f32, INK)
+    }
+    marrow.Ui.glyph_run("${id}.name", name, x + 66.0f32, y + 4.0f32, 0, 1.0f32, if active { INK } else { MUTED }, marrow.GLYPH_FLAG_BOLD)
+    clipped("${id}.hint", hint, x + 66.0f32, y + 20.0f32, area.w - 84.0f32, MUTED)
+    hit
+}

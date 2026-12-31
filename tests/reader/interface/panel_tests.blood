@@ -1,0 +1,247 @@
+namespace reader
+
+priv fn pressure(version: u32 = 1) -> echo.Ref {
+    echo.Ref { id: "mill:pressure", kind: "boiler:reading", version }
+}
+
+priv fn gauge_panel() -> echo.HudPanel {
+    echo.HudPanel {
+        widget: echo.Widget { visible: true, horizontal: .End, scale: 125 },
+        lines: [echo.HudLine { source: pressure(), caption: "蒸気", style: .Gauge, condition: .BelowHalf },
+                echo.HudLine { source: pressure(2), style: .Value }]
+    }
+}
+
+test "custom panels share one save with overrides and preserve exact absent sources and order" {
+    let .Ok(profile) = echo.HudProfile.open("pier", .None) else { assert false; return }
+    let origin = echo.Widget { visible: true, vertical: .Center }
+    assert profile.set(pressure(), origin).is_ok()
+    let original = ""
+    assert profile.save({ raw => original = raw.clone(); true }).is_ok()
+    assert profile.set_panel(gauge_panel()).is_ok()
+    assert profile.panel(.Start, .End).is_none()
+    let second = gauge_panel()
+    second.widget.vertical = .End
+    second.lines[0].caption = "Backup"
+    assert profile.set_panel(second.clone()).is_ok()
+    let encoded = ""
+    assert profile.save({ raw => encoded = raw.clone(); true }).is_ok()
+    assert echo.HudProfile.open("other", .Some(encoded.clone())) is .Err(.WrongOwner)
+    let .Ok(copy) = echo.HudProfile.open("pier", .Some(encoded.clone())) else { assert false; return }
+    assert copy.get(pressure(), echo.Widget {}) == origin && copy.panels().len() == 2
+    assert copy.panel(.End, .Start) is .Some(panel) && panel == gauge_panel()
+    assert copy.panel(.End, .End) is .Some(saved) && saved == second
+    let .Ok(document) = try std.json.Value.parse(encoded) else { assert false; return }
+    assert document.get_view("format") is .Some(version) && version.as_u64() == .Some(2)
+    assert copy.clear_panel(.End, .End) && !copy.clear_panel(.End, .End)
+    assert copy.panels().len() == 1 && profile.panels().len() == 2
+    assert copy.clear_panel(.End, .Start)
+    assert copy.save({ raw => raw == original }).is_ok()
+    assert copy.reset(pressure()).is_ok() && copy.is_empty()
+}
+
+test "panel validation is atomic and cannot corrupt an unrelated saved position" {
+    let .Ok(profile) = echo.HudProfile.open("pier", .None) else { assert false; return }
+    assert profile.set_panel(gauge_panel()).is_ok() && !profile.is_empty()
+    let panel = gauge_panel()
+    panel.widget.scale = 201
+    assert profile.set_panel(panel.clone()) is .Err(.InvalidScale)
+    panel.widget.scale = 100
+    panel.lines[1].source.version = 0
+    assert profile.set_panel(panel.clone()) is .Err(.InvalidKey)
+    panel.lines[1].source = pressure(3)
+    for label in ["broken\nline", "bad\u{2028}label", std.text.repeat("界", 17)] {
+        panel.lines[1].caption = label.clone()
+        assert profile.set_panel(panel.clone()) is .Err(.InvalidPanel)
+    }
+    panel.lines = Vec.filled<echo.HudLine>(9, echo.HudLine { source: pressure() })
+    assert profile.set_panel(panel.clone()) is .Err(.Full)
+    panel.lines.clear()
+    assert profile.set_panel(panel.clone()) is .Err(.InvalidPanel)
+    assert profile.panel(.End, .Start) is .Some(still) && still == gauge_panel()
+    let one = std.json.encode(gauge_panel())
+    let duplicate = "{\"format\":2,\"owner\":\"pier\",\"entries\":[],\"panels\":[$one,$one]}"
+    assert echo.HudProfile.open("pier", .Some(duplicate)) is .Err(.Duplicate)
+    let broken = std.json.encode(panel)
+    let invalid = "{\"format\":2,\"owner\":\"pier\",\"entries\":[],\"panels\":[$broken]}"
+    assert echo.HudProfile.open("pier", .Some(invalid)) is .Err(.InvalidPanel)
+    assert profile.save({ _ => false }) is .Err(.Rejected)
+}
+
+test "conditional HUD rows distinguish unavailable capacity from zero and compare without overflow" {
+    let row = echo.HudLine { source: pressure(), condition: .BelowHalf }
+    assert !row.matches(.None)
+    for (value, total, low, partial, full) in [
+        (0u64, 0u64, false, false, false), (0, 4, true, true, false), (2, 4, false, true, false),
+        (2, 5, true, true, false), (5, 5, false, false, true), (99, 7, false, false, true),
+        (9223372036854775807, 18446744073709551615, true, true, false)
+    ] {
+        let level = echo.HudLevel { value, total }
+        row.condition = .BelowHalf
+        assert row.matches(.Some(level)) == low
+        row.condition = .NotFull
+        assert row.matches(.Some(level)) == partial
+        row.condition = .Full
+        assert row.matches(.Some(level)) == full
+    }
+    row.condition = .Always
+    assert row.matches(.None)
+}
+
+test "all nine HUD panels survive a round trip but an oversized set never reaches the writer" {
+    let .Ok(profile) = echo.HudProfile.open("dock", .None) else { assert false; return }
+    let draft = gauge_panel()
+    for vertical in [echo.Align.Start, echo.Align.Center, echo.Align.End] {
+        for horizontal in [echo.Align.Start, echo.Align.Center, echo.Align.End] {
+            draft.widget.horizontal = horizontal
+            draft.widget.vertical = vertical
+            assert profile.set_panel(draft.clone()).is_ok()
+        }
+    }
+    let raw = ""
+    assert profile.save({ bytes => raw = bytes.clone(); true }).is_ok()
+    let .Ok(restored) = echo.HudProfile.open("dock", .Some(raw)) else { assert false; return }
+    assert restored.panels().len() == 9
+    for panel in restored.panels() {
+        let next = panel.clone()
+        let quoted = std.text.repeat("\"", 240)
+        let large = echo.Ref { id: "mod:$quoted", kind: "mod:$quoted", version: 1 }
+        next.lines = Vec.filled<echo.HudLine>(8, echo.HudLine { source: large, caption: std.text.repeat("\"", 48) })
+        assert profile.set_panel(move next).is_ok()
+    }
+    let calls = 0u64
+    assert profile.save({ _ => calls += 1; true }) is .Err(.TooLarge)
+    assert calls == 0 && profile.panels().len() == 9 && restored.panels()[0].lines.len() == 2
+}
+
+test "a move preserves the panel priority and cannot overwrite a second panel" {
+    let .Ok(profile) = echo.HudProfile.open("dock", .None) else { assert false; return }
+    let left = gauge_panel()
+    left.widget.horizontal = .Start
+    left.lines[0].caption = "Left"
+    assert profile.set_panel(move left).is_ok() && profile.set_panel(gauge_panel()).is_ok()
+    let start = (echo.Align.Start, echo.Align.Start)
+    let end = (echo.Align.End, echo.Align.Start)
+    let lower = (echo.Align.Center, echo.Align.End)
+    let before = std.perf.heap_allocs()
+    assert !profile.move_panel(start, end) && !profile.move_panel(lower, start)
+    assert profile.move_panel(start, lower)
+    assert std.perf.heap_allocs() == before
+    assert profile.panel(.Start, .Start).is_none()
+    assert profile.panels()[0].lines[0].caption == "Left" && profile.panels()[1] == gauge_panel()
+    assert profile.panel(.Center, .End) is .Some(panel) && panel.widget.visible && panel.widget.scale == 125
+}
+
+test "signals add exact typed rows to a preset without sampling or admitting partial edits" {
+    let key = pressure(7)
+    let .Some(source) = echo.Signal.new<u64>(key, "Steam", "kPa") else { assert false; return }
+    let panel = echo.HudPanel { widget: echo.Widget { visible: true }, lines: [] }
+    assert panel.include(source, .Gauge, .BelowHalf, "Boiler").is_ok()
+    assert panel.lines[0].source == key && panel.lines[0].caption == "Boiler"
+    assert panel.lines[0].style == .Gauge && panel.lines[0].condition == .BelowHalf
+    assert panel.include(source, .Pair, .Always, "bad\nrow") is .Err(.InvalidPanel)
+    assert panel.lines.len() == 1 && source.read(0).is_none()
+    for _ in 1..echo.HUD_ROW_LIMIT { assert panel.include(source).is_ok() }
+    assert panel.include(source) is .Err(.Full)
+    assert panel.lines.len() == echo.HUD_ROW_LIMIT && panel.lines[1].caption.is_empty()
+}
+
+test "publisher panels load alongside cards without declaring a fake block or losing the source identity" {
+    let files = Map.new<str, str>()
+    files.insert("mill:shift.json", """
+        {"name":"Shift", "scale":125, "lines":[
+          {"source":{"id":"mill:pressure","kind":"boiler:reading","version":1},"caption":"Steam"}
+        ]}
+    """)
+    files.insert("mill:press.json", """
+        {"block":"mill:press","detail":{"label":"Tip","text":"Stand clear"}}
+    """)
+    let .Ok((index, draft)) = echo.index_content([], files) else { assert false; return }
+    let key = echo.Ref { id: "mill:shift#panel", kind: "echo:hud_preset", version: 1 }
+    assert draft.require_path(key).is_ok()
+    assert draft.require_path(pressure()) is .Err(.Missing("mill:pressure"))
+    let reads = 0u64
+    let .Ok(catalog) = echo.Catalog.load(index, { asset => reads += 1; files.lookup(asset) }) else { assert false; return }
+    assert reads == 2 && catalog.require_path(key).is_ok()
+    assert catalog.require_path(echo.Ref { id: "mill:press", kind: "minecraft:block", version: 1 }).is_ok()
+}
+
+test "HUD presets reject hidden settings and malformed rows with the original file and field" {
+    let index = echo.index_json([], ["mill:shift.json"])
+    let doc = """
+    {"name":"Steam","scale":125,"lines":[{"source":{"id":"mill:steam","kind":"boiler:ratio","version":1},"caption":"Heat"}]}
+    """
+    for (before, after, why) in [
+        ("name", "owner", "Unknown field owner"), ("scale", "visible", "Unknown field visible"),
+        ("caption", "captoin", "Unknown field lines[0].captoin"), ("version", "ver", "Unknown field lines[0].source.ver"),
+        ("version", "version\":2,\"version", "Duplicate field lines[0].source.version"),
+        ("125", "201", "scale"), ("Steam", "   ", "name"), ("Heat", "bad\\nrow", "lines[0].caption"),
+        ("version\":1", "version\":0", "lines[0].source"), ("lines", "lnies", "Unknown field lnies")
+    ] {
+        let raw = doc.replace(before, after)
+        let .Err(issue) = echo.Catalog.load(index, { _ => .Some(raw.clone()) }) else { assert false; return }
+        assert issue is .InvalidExtension { id: "mill:shift.json", reason, .. } && reason.contains(why)
+    }
+}
+
+test "a failed preset does not claim an ID and the sorted offers preserve same-name choices" {
+    let c = echo.Catalog.new()
+    let bad = echo.HudPreset { name: "Shift", lines: [] }
+    assert c.add_hud_preset("z:shift", move bad) is .Err(.InvalidExtension { reason, .. }) && reason.contains("1 to 8 lines")
+    for id in ["z:shift", "a:shift"] {
+        let preset = echo.HudPreset { name: "Shift", lines: gauge_panel().lines, scale: 125 }
+        assert c.add_hud_preset(id, preset.clone()).is_ok()
+        assert c.add_hud_preset(id, move preset) is .Err(.Duplicate(key)) && key == "${id}#panel"
+    }
+    let frozen = echo.Catalog.publish(move c)
+    let offers = frozen.hud_presets()
+    assert offers.len() == 2 && offers[0].key.id == "a:shift#panel" && offers[1].key.id == "z:shift#panel"
+    assert offers[0].preset.name == "Shift" && offers[0].preset.scale == 125 && offers[0].preset.lines == gauge_panel().lines
+}
+
+test "sharing a HUD preset excludes player settings and never replaces a hidden panel" {
+    let .Ok(draft) = echo.HudProfile.open("pier", .None) else { assert false; return }
+    let hidden = gauge_panel()
+    hidden.widget.visible = false
+    assert draft.set_panel(hidden.clone()).is_ok()
+    let .Ok(preset) = hidden.preset("Shift") else { assert false; return }
+    assert hidden.preset("\n") is .Err(.InvalidPanel)
+    assert draft.start_panel(preset, .End, .Start) is .Err(.Duplicate)
+    assert draft.panel(.End, .Start) is .Some(same) && same == hidden
+    let encoded = std.json.encode(preset)
+    assert !encoded.contains("horizontal") && !encoded.contains("visible") && !encoded.contains("owner")
+    let files = Map.new<str, str>()
+    files.insert("mill:shift.json", move encoded)
+    let .Ok((_, catalog)) = echo.index_content([], files) else { assert false; return }
+    let loaded = echo.Catalog.publish(move catalog)
+    assert loaded.hud_presets().len() == 1 && loaded.hud_presets()[0].preset == preset
+    assert draft.start_panel(loaded.hud_presets()[0].preset, .Center, .End).is_ok()
+    let .Some(copy) = draft.panel(.Center, .End) else { assert false; return }
+    assert copy.widget.visible && copy.widget.scale == 125 && copy.lines == hidden.lines
+    let expected = copy.to_owned()
+    let bad = preset.clone()
+    bad.lines[0].source.version = 0
+    assert draft.start_panel(bad, .End, .End) is .Err(.InvalidKey)
+    assert draft.panel(.End, .End).is_none()
+    let bytes = ""
+    assert draft.save({ json => bytes = json.clone(); true }).is_ok()
+    assert !bytes.contains("Shift") && !bytes.contains("mill:shift")
+    let .Ok(reopened) = echo.HudProfile.open("pier", .Some(move bytes)) else { assert false; return }
+    assert reopened.panel(.Center, .End) is .Some(restored) && restored == expected
+}
+
+test "a declaration cannot shadow a file preset and a collision names the rejected document" {
+    let files = Map.new<str, str>()
+    files.insert("mill:defaults.json", """
+    [{"key":{"id":"mill:shift#panel","kind":"mill:note","version":1},"target":null}]
+    """)
+    files.insert("mill:shift.json", std.json.encode(echo.HudPreset { name: "Shift", lines: gauge_panel().lines }))
+    let .Err(error) = echo.index_content([], files) else { assert false; return }
+    let expected = "mill:shift.json: duplicate mill:shift#panel; give each definition a unique name"
+    assert error.describe() == expected
+    let reversed = """
+        {"format":1,"subjects":[],"sources":["mill:shift.json","mill:defaults.json"]}
+    """
+    let .Err(runtime) = echo.Catalog.load(reversed, { key => files.lookup(key) }) else { assert false; return }
+    assert runtime.describe() == expected
+}

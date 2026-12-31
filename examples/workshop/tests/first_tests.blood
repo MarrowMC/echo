@@ -1,0 +1,28 @@
+namespace workshop
+
+test "an add-on links to the same article that owns the player's checklist" {
+    let catalog = echo.Catalog.new()
+    assert catalog.add_block_card("workshop:campfire", campfire()).is_ok()
+    let target = echo.Ref { id: "workshop:campfire#page", kind: "echo:article", version: 1 }
+    let key = echo.Ref { id: "kitchen:menu", kind: "kitchen:manual", version: 1 }
+    let menu = echo.Article { title: "Supper", text: "Bring four potatoes.", links: [target.clone()] }
+    assert catalog.add_article(key, .Some(target.clone()), menu).is_ok()
+    let .Ok(reader) = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us") else { assert false; return }
+    assert reader.follow(key) is .Ok(.Opened)
+    assert reader.open_related() is .Opened
+    assert reader.current() is .Some(page) && page.title == "Cook outdoors"
+    let .Ok(options) = reader.snapshot().recipes(target) else { assert false; return }
+    assert options.len() == 1 && options[0].materials[2].quantity == 3
+}
+
+test "one named reading can supply a conditional HUD row" {
+    let key = echo.Ref { id: "kitchen:fuel", kind: "kitchen:stock", version: 1 }
+    let .Some(fuel) = echo.Signal.new<echo.HudLevel>(key, "Coal", "items") else { assert false; return }
+    let panel = echo.HudPanel { widget: echo.Widget { visible: true }, lines: [] }
+    assert panel.include(fuel, .Gauge, .BelowHalf).is_ok()
+    assert fuel.sample(1, { => .Some(echo.HudLevel { value: 3, total: 8 }) })
+    assert !fuel.sample(1, { => assert false; .None })
+    let .Some(remaining) = fuel.read(1) else { assert false; return }
+    assert panel.lines[0].matches(.Some(remaining.to_owned()))
+    assert fuel.read(2).is_none()
+}

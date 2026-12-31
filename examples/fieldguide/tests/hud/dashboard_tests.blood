@@ -14,7 +14,7 @@ test "the frame clock measures actual HUD intervals and invalidates readings aft
 
 test "the screen and HUD share one formatted sample; absence clears the last value" {
     let board = test_dashboard(true)?
-    assert board.meters.len() == 3
+    assert board.widget_count == 3 && board.meters.len() == 5
     let meter = board.meters[2]
     update_meter(mut meter, 0, .Some(.Materials { ready: 2, total: 4 }))
     assert meter.text == "2 / 4 ready"
@@ -31,6 +31,42 @@ test "the screen and HUD share one formatted sample; absence clears the last val
     assert meter.text == "0 / 0 ready"
 }
 
+test "inspection and meters share a plain backdrop and the same scaled text inset" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(false)?
+    provide { marrow.SimHost(sim) } {
+        inspect_block(mut board, .Widgets)
+        board.lens.card = .Some(BlockTooltip {
+            state: 1, subject: echo.Ref { id: "demo:mill", kind: "minecraft:block", version: 1 },
+            title: "Mill", rows: [DetailLine { id: "detail.water", text: "Flowing" }]
+        })
+        for scale in [75u32, 100, 150, 200] {
+            marrow.sim_advance_frame(sim)
+            board.meters[1].widget = echo.Widget { visible: true, scale }
+            board.meters[2].widget = echo.Widget { visible: true, scale }
+            sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+            overlay(mut board)
+            assert board.lens.displayed && board.occupied.len() == 2
+            assert shown(sim, "hud.timer") && glyph(sim, "inspect.title") == "Mill"
+            assert glyph(sim, "inspect.id") == "demo:mill" && glyph(sim, "detail.water") == "Flowing"
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                assert st.surfaces.len() == 2 && st.glyphs.len() == 5
+                for i in 0u64..2u64 {
+                    let (_, r, _) = st.surfaces[i]
+                    assert r.x == board.occupied[i].x && r.w == board.occupied[i].w
+                    for glyph in st.glyphs {
+                        if glyph.id.starts_with("hud.") != (i == 0) { continue }
+                        assert glyph.x == r.x + 8.0f32 * glyph.scale
+                        assert glyph.y >= r.y && glyph.y + 8.0f32 * glyph.scale <= r.y + r.h
+                    }
+                }
+            })
+        }
+    }
+}
+
 test "steady HUD sampling performs no heap work and rereads plans only after invalidation" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
@@ -38,31 +74,31 @@ test "steady HUD sampling performs no heap work and rereads plans only after inv
     let board = test_dashboard(true)?
     let reads = 0u64
     provide { marrow.SimHost(sim) } {
-        sample_dashboard(mut board, false, { _ => assert false; .Ok(.None) })
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
         assert !board.visible
-        for meter in board.meters {
+        for meter in board.meters.view_of()[0..board.widget_count] {
             assert board.profile.set(meter.signal.key(), echo.Widget { visible: true }).is_ok()
         }
         resolve_widgets(mut board)
         assert board.visible
-        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Ok(.None) })
         assert reads == 1 && board.meters[2].text == "0 / 0 ready"
         marrow.sim_set_monotonic_ns(sim, 5000000u64)
-        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Ok(.None) })
         let before = std.perf.heap_allocs()
         for frame in 2u64..130u64 {
             marrow.sim_set_monotonic_ns(sim, frame * 5000000u64)
-            sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+            sample_dashboard(mut board, .Passive, { _ => reads += 1; .Ok(.None) })
             assert board.meters[0].signal.read(board.frame) is .Some(.Millis(5))
             assert board.meters[1].signal.read(board.frame) is .Some(.Seconds(0))
         }
         assert std.perf.heap_allocs() == before
         assert reads == 1 && board.meters[0].text == "5 ms" && board.meters[1].text == "0:00"
         marrow.sim_set_monotonic_ns(sim, 61000000000u64)
-        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Ok(.None) })
         assert board.meters[0].text == "Unavailable" && board.meters[1].text == "1:01"
         board.plans_retry = .Now
-        sample_dashboard(mut board, false, { _ => reads += 1; .Err(.Unavailable) })
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Err(.Unavailable) })
         // The same counter sees the heap work of a reread.
         assert std.perf.heap_allocs() > before
         assert reads == 2 && board.meters[2].text == "Unavailable"
@@ -70,9 +106,9 @@ test "steady HUD sampling performs no heap work and rereads plans only after inv
         assert !shown(sim, "hud.materials") && shown(sim, "hud.timer")
         board.meters[2].widget.visible = false
         marrow.sim_set_monotonic_ns(sim, 61001000000u64)
-        sample_dashboard(mut board, false, { _ => assert false; .Ok(.None) })
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
         board.meters[2].widget.visible = true
-        sample_dashboard(mut board, false, { _ => reads += 1; .Ok(.None) })
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Ok(.None) })
         assert reads == 3 && board.meters[2].text == "0 / 0 ready"
     }
 }

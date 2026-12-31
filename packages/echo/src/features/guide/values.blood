@@ -13,8 +13,8 @@ pub fn Lesson.fill(mut lesson: Lesson, value: str -> Option<str>) -> Result<(), 
         next.title = filled_text(lesson, edition.locale, "title", edition.title, mut room, value)?
         next.summary = filled_text(lesson, edition.locale, "summary", edition.summary, mut room, value)?
         for section in lesson.sections {
-            let .Some(text) = edition.texts.get_view(section.id) else { continue }
-            next.texts.insert(section.id.clone(), filled_text(lesson, edition.locale, section.id, text, mut room, value)?)
+            let .Some(text) = edition.section_texts.get_view(section.id) else { continue }
+            next.section_texts.insert(section.id.clone(), filled_text(lesson, edition.locale, section.id, text, mut room, value)?)
         }
         for frame in lesson.frames {
             let .Some(text) = edition.captions.get_view(frame.id) else { continue }

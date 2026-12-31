@@ -196,3 +196,31 @@ test "inspection refuses malformed names or partial or ambiguous state data" {
         assert echo.BlockState.parse(raw).is_none()
     }
 }
+
+test "author diagnostics only visit the sampled block and stop on an absent reading" {
+    let draft = echo.Catalog.new()
+    let prop = echo.BlockDetail { label: "Load", property: .Some("weight") }
+    for i in 0u64..128u64 {
+        assert draft.add_block_card("yard:other_$i", echo.BlockCard { block: "yard:other_$i", detail: .Some(prop.clone()) }).is_ok()
+    }
+    assert draft.add_block_card("yard:a", echo.BlockCard { block: "yard:press", detail: .Some(prop.clone()) }).is_ok()
+    let tip = echo.BlockDetail { label: "Tip", text: .Some("Set the die") }
+    assert draft.add_block_card("yard:b", echo.BlockCard { block: "yard:press", detail: .Some(move tip) }).is_ok()
+    let .Ok(index) = echo.Catalog.publish(move draft).block_details() else { assert false; return }
+    let .Some(block) = echo.BlockState.parse("yard:press") else { assert false; return }
+    let missing = 0u64
+    let shown = 0u64
+    let before = std.perf.heap_allocs()
+    for stop in [true, false] {
+        index.explain(block, { source, label, value =>
+            assert !stop && source.id == "yard:b#detail" && label == "Tip" && value == "Set the die"
+            shown += 1
+            .Continue
+        }, { source, property =>
+            assert source.id == "yard:a#detail" && property == "weight"
+            missing += 1
+            if stop { .Stop } else { .Continue }
+        })
+    }
+    assert shown == 1 && missing == 2 && std.perf.heap_allocs() == before
+}

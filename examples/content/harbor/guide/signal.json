@@ -50,7 +50,7 @@
         "power": "Place a redstone block beside the lamp. The lamp lights up immediately.",
         "release": "Remove the power source. After four game ticks the lamp turns off."
       },
-      "texts": {
+      "section_texts": {
         "power": "Choose a power source",
         "always": "Redstone block: the lamp stays lit day and night.",
         "lever": "Lever: switch the lamp by hand. Place the lever on the lamp itself.",
@@ -78,7 +78,7 @@
         "power": "Pon un bloque de redstone junto a la lámpara. Se enciende de inmediato.",
         "release": "Retira la fuente. La lámpara se apaga después de cuatro ticks."
       },
-      "texts": {
+      "section_texts": {
         "power": "Elige una fuente de energía",
         "always": "Bloque de redstone: la lámpara queda encendida día y noche.",
         "lever": "Palanca: enciende y apaga la lámpara a mano. Pon la palanca en la propia lámpara.",

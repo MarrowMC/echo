@@ -1,80 +1,23 @@
 namespace fieldguide
 
+// Only the source picker and populated rows preview live readings. A preset
+// browser needs the catalog, not player state. Moving or sharing needs neither.
 @derive(Copy, Eq)
-priv enum Measurement {
-    Millis { ms: u64 }
-    Seconds { elapsed: u64 }
-    Materials { ready: u64, total: u64 }
-    Block { state: u32 }
-}
-
-@derive(Copy)
-priv struct FrameClock { previous: Option<u64> = .None }
-
-// Client ticks can repeat across HUD passes. Measure intervals on the host's
-// monotonic clock and leave the first pass after a pause unmeasured.
-priv fn interval(mut clock: FrameClock, now: u64) -> Option<Measurement> {
-    let .Some(last) = std.mem.replace(mut clock.previous, .Some(now)) else { return .None }
-    if now <= last || now - last > 1000000000 { return .None }
-    .Some(.Millis((now - last + 500000) / 1000000))
-}
-
-@derive(Copy)
-priv enum Source { FrameTime, Timer, Materials, Block }
-
-priv struct Meter {
-    source: Source
-    signal: echo.Signal<Measurement>
-    widget: echo.Widget = echo.Widget {}
-    fallback: echo.Widget
-    shown: Option<Measurement> = .None
-    text: str = "Unavailable"
-    label_id: str
-    label: str
-    value_id: str
-}
-
-priv fn meter(source: Source) -> Result<Meter, str> {
-    let (id, label, unit, fallback) = match source {
-        .FrameTime => ("interval", "Frame time", "ms", echo.Widget {}),
-        .Timer => ("timer", "Timer", "s", echo.Widget { horizontal: .End }),
-        .Materials => ("materials", "Materials", "ready", echo.Widget { vertical: .End }),
-        .Block => ("inspection", "Block info", "", echo.Widget {}),
-    }
-    let key = echo.Ref { id: "fieldguide:$id", kind: "fieldguide:readout", version: 1 }
-    let .Some(signal) = echo.Signal.new<Measurement>(key, label, unit) else { return .Err("Invalid HUD signal.") }
-    // The SDK accepts owned labels, not views into the signal. Bind them once.
-    .Ok(Meter {
-        source, fallback, label: move label, label_id: "hud.$id.title",
-        value_id: "hud.$id", signal: move signal
-    })
-}
-
-priv fn update_meter(mut meter: Meter, frame: u64, next: Option<Measurement>) {
-    if !meter.signal.sample(frame, { => next }) { return }
-    if meter.shown == next { return }
-    meter.shown = next
-    let .Some(value) = meter.signal.read(frame) else {
-        meter.text = if meter.source is .Block { "Aim at a block" } else { "Unavailable" }
-        return
-    }
-    meter.text = match value {
-        .Block(_) => "In view",
-        .Millis(ms) => "$ms ${meter.signal.unit()}",
-        .Seconds(time) => {
-            let seconds = time % 60
-            let prefix = if seconds < 10 { "0" } else { "" }
-            "${time / 60}:$prefix$seconds"
-        },
-        .Materials { ready, total } => "$ready / $total ${meter.signal.unit()}",
-    }
-}
+priv enum HudPass { Passive, Widgets, Panels, Presets, Arrange }
 
 priv struct Dashboard {
     persistent: bool
     profile: echo.HudProfile
     visible: bool = false
+    // Standalone widgets are the leading subset of the same signal catalog
+    // used for panels. The optional world binding adds the inspection widget.
     meters: Vec<Meter>
+    widget_count: u64
+    panels: Vec<BoundPanel> = []
+    offers: Option<Vec<echo.HudOffer>> = .None
+    demand: WorldDemand = WorldDemand {}
+    world: WorldFrame = WorldFrame {}
+    rate: FrameRate = FrameRate {}
     frame: u64 = 0
     clock: FrameClock = FrameClock {}
     started: Option<u64> = .None
@@ -95,18 +38,25 @@ priv fn dashboard(owner: str, persistent: bool, saved: Option<str>) -> Result<Da
     meters.push(meter(.FrameTime)?)
     meters.push(meter(.Timer)?)
     if persistent { meters.push(meter(.Materials)?) }
-    let board = Dashboard { persistent, profile: move profile, meters: move meters }
-    board.occupied.reserve(board.meters.len())
+    let widget_count = meters.len()
+    meters.push(meter(.Clock)?)
+    meters.push(meter(.FPS)?)
+    let board = Dashboard { persistent, profile: move profile, meters: move meters, widget_count }
     resolve_widgets(mut board)
     .Ok(move board)
 }
 
 // Resolve preferences on load or successful Apply, never per HUD pass.
 priv fn resolve_widgets(mut board: Dashboard) {
-    board.visible = false
-    for meter in mut board.meters {
-        meter.widget = board.profile.get(meter.signal.key(), meter.fallback)
-        if meter.widget.visible { board.visible = true }
+    board.panels = bind_panels(board.profile, mut board.meters)
+    board.demand = world_demand(board.meters.view_of())
+    board.visible = !board.panels.is_empty()
+    board.occupied.reserve(board.widget_count + board.panels.len())
+    for i in 0..board.widget_count {
+        let m = board.meters[i]
+        let widget = board.profile.get(m.signal.key(), m.fallback)
+        board.meters[i].widget = widget
+        if widget.visible { board.visible = true }
     }
 }
 
@@ -121,15 +71,26 @@ priv fn material_progress(read: u64 -> Result<Option<str>, ReadFailure>) -> Resu
     .Ok(.Materials { ready, total })
 }
 
-priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Result<Option<str>, ReadFailure>) from { read } needs { marrow.Core } {
+priv fn sample_dashboard(mut board: Dashboard, pass: HudPass, read: u64 -> Result<Option<str>, ReadFailure>) from { read } needs { marrow.Core } {
+    board.frame += 1
+    // A host sample is a one-pass input, not a fallback for a later frame.
+    let world = std.mem.replace(mut board.world, WorldFrame {})
+    if pass == .Arrange || pass == .Presets {
+        board.clock = FrameClock {}
+        board.rate = FrameRate {}
+        return
+    }
     let now = marrow.Core.monotonic_ns()
     if board.started.is_none() { board.started = .Some(now) }
-    board.frame += 1
-    for meter in mut board.meters {
-        if !editing && !meter.widget.visible { continue }
+    let limit = if pass == .Widgets { board.widget_count } else { board.meters.len() }
+    for i in 0..limit {
+        let meter = board.meters[i]
+        if pass == .Passive && !meter.widget.visible && !meter.in_panel { continue }
         let next: Option<Measurement> = match meter.source {
             .Block => if board.lens.card is .Some(card) { .Some(.Block(card.state)) } else { .None },
             .FrameTime => interval(mut board.clock, now),
+            .FPS => fps_sample(mut board.rate, now),
+            .Clock => .Some(local_clock(marrow.Core.unix_time_s(), marrow.Core.utc_offset_minutes())),
             .Timer => {
                 if board.started is .Some(start) && now >= start {
                     .Some(.Seconds((now - start) / 1000000000))
@@ -143,47 +104,71 @@ priv fn sample_dashboard(mut board: Dashboard, editing: bool, read: u64 -> Resul
                     }
                 }
             },
+            _ => world_reading(world, meter.source),
         }
-        update_meter(mut meter, board.frame, next)
+        if meter.source == .Block && board.lens.card is .Some(card) {
+            update_meter(mut board.meters[i], board.frame, next, card.title)
+        } else { update_meter(mut board.meters[i], board.frame, next) }
     }
 }
 
 priv fn overlay(mut board: Dashboard) needs { marrow.Ui } {
     let (sw, sh) = marrow.Ui.viewport()
     let safe = echo.Insets { left: 8.0f32, top: 8.0f32, right: 8.0f32, bottom: 48.0f32 }
-    let panel = echo.Panel { width: 104.0f32, height: 36.0f32, min_width: 104.0f32, min_height: 36.0f32 }
     board.occupied.clear()
-    for meter in board.meters {
+    for meter in board.meters.view_of()[0..board.widget_count] {
         let widget = meter.widget
         if !widget.visible || meter.signal.read(board.frame).is_none() { continue }
         if meter.source is .Block {
             if board.lens.card is .Some(card) {
-                board.lens.displayed = draw_card(card, widget, safe, mut board.occupied)
+                board.lens.displayed = draw_card(card, widget, (sw, sh), safe, mut board.occupied)
             }
             continue
         }
-        let .Some(r) = widget.place(sw, sh, panel, safe, board.occupied.view_of()) else { continue }
+        // The largest checklist can outgrow the normal 104-pixel meter.
+        let span = if meter.source == .Materials { std.num.max(104.0f32, width(meter.text) + 16.0f32) } else { 104.0f32 }
+        let size = echo.Panel { width: span, height: 36.0f32, min_width: span, min_height: 36.0f32 }
+        let .Some(r) = widget.place(sw, sh, size, safe, board.occupied.view_of()) else { continue }
         board.occupied.push(r)
         let scale = widget.scale.to_f32() / 100.0f32
-        let height = r.h - 3.0f32 * scale
-        fill(r.x, r.y, r.w, height, 0x152E36E6u32)
-        fill(r.x, r.y, 2.0f32 * scale, height, BRASS)
-        let x = r.x + 8.0f32 * scale
-        marrow.Ui.push_clip(marrow.rect(r.x, r.y, r.w, height))
-        marrow.Ui.glyph_run(meter.label_id, meter.label, x, r.y + 6.0f32 * scale, 0, scale, BRASS, marrow.GLYPH_FLAG_SHADOW)
-        marrow.Ui.glyph_run(meter.value_id, meter.text, x, r.y + 18.0f32 * scale, 0, scale, CHALK, marrow.GLYPH_FLAG_SHADOW)
-        marrow.Ui.pop_clip()
+        readout(r, scale, { at =>
+            readout_line(at, 0, meter.label_id, meter.label)
+            readout_line(at, 1, meter.value_id, meter.text)
+        })
+    }
+    for bound in board.panels {
+        let panel = board.profile.panels()[bound.index]
+        draw_panel(panel, bound, board.meters.view_of(), board.frame, (sw, sh), safe, mut board.occupied)
     }
 }
 
-priv fn inspect_block(mut board: Dashboard, passive: bool) needs { marrow.Assets, marrow.Core, marrow.WorldRead } {
+// Inspection already reads the catalog. Other builds do not need its offers
+// until the player opens Panels, and a reader may already own the snapshot.
+priv fn bind_hud_content(mut board: Dashboard, snapshot: echo.Snapshot, inspection: bool) needs { marrow.Core } {
+    board.offers = .Some(snapshot.hud_presets().to_vec())
+    if inspection {
+        match prepare_lens(snapshot) {
+            .Ok(lens) => board.lens = move lens,
+            .Err(reason) => marrow.Core.log(.Warn, reason),
+        }
+    }
+}
+
+priv fn load_hud_content(mut board: Dashboard, mut data: Vec<u8>, inspection: bool) needs { marrow.Assets, marrow.Core } {
+    match load_snapshot(mut data) {
+        .Ok(snapshot) => bind_hud_content(mut board, snapshot, inspection),
+        .Err(reason) => {
+            board.offers = .Some([])
+            marrow.Core.log(.Warn, reason)
+        },
+    }
+}
+
+priv fn inspect_block(mut board: Dashboard, pass: HudPass) needs { marrow.Assets, marrow.Core, marrow.WorldRead, marrow.Ui } {
     if board.lens.slot.is_none() {
         let .Ok(slot) = meter(.Block) else { return }
         let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
-        board.lens = match load_lens(mut data) {
-            .Ok(lens) => move lens,
-            .Err(reason) => { marrow.Core.log(.Warn, reason); Lens {} },
-        }
+        load_hud_content(mut board, mut data, true)
         match optional_document<OverlaySettings>(BOOK_ASSET, mut data) {
             .Ok(.None) => (),
             .Ok(.Some(settings)) => {
@@ -195,13 +180,24 @@ priv fn inspect_block(mut board: Dashboard, passive: bool) needs { marrow.Assets
             .Err(reason) => marrow.Core.log(.Warn, reason),
         }
         slot.fallback = board.lens.style.widget
-        slot.text = "Aim at a block"
-        board.lens.slot = .Some(board.meters.len())
-        board.meters.push(move slot)
+        if (try board.meters.insert(board.widget_count, move slot)).is_err() { return }
+        board.lens.slot = .Some(board.widget_count)
+        board.widget_count += 1
+        for source in [Source.Position, Source.Chunk, Source.Health, Source.Food, Source.Armor,
+            Source.Air, Source.Dimension, Source.Time, Source.Day, Source.Weather] {
+            if meter(source) is .Ok(reading) { board.meters.push(move reading) }
+        }
         resolve_widgets(mut board)
     }
     board.lens.displayed = false
     let .Some(i) = board.lens.slot else { return }
-    if !passive || !board.meters[i].widget.visible { board.lens.card = .None; return }
-    observe(mut board.lens)
+    let aimed = pass == .Passive && (board.meters[i].widget.visible || board.meters[i].in_panel)
+    let demand = match pass {
+        .Passive => board.demand,
+        .Widgets | .Presets | .Arrange => WorldDemand {},
+        .Panels => WorldDemand { vitals: true, location: true, clock: true, dimension: true },
+    }
+    board.world = world_frame_data(demand, aimed)
+    if !aimed { board.lens.card = .None; return }
+    observe_at(mut board.lens, aimed_site(board.world.player, board.world.dimension))
 }
