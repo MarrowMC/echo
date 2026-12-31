@@ -43,11 +43,11 @@ priv fn assemble(subjects_path: str, root: str, include_guide: bool = false) -> 
     compile_sources(subjects, root, include_guide)
 }
 
-// Selecting one card must not read any other work in progress. The parent
+// Selecting one file must not read any other work in progress. The parent
 // folder and filename supply the same identity as a scan of the entire pack.
 priv fn scan_file(mut assets: Map<str, str>, path: str) -> Result<(), str> needs { std.sys.Fs } {
     let flavor = std.path.host_flavor()
-    let hint = "Put the card in a publisher folder, e.g. author/page.json"
+    let hint = "Put the file in a publisher folder, e.g. author/page.json"
     let .Some(parent) = std.path.parent_view_in(flavor, path) else { return .Err(hint) }
     let .Some(author) = std.path.file_name_view_in(flavor, parent) else { return .Err(hint) }
     let .Some(file) = std.path.file_name_view_in(flavor, path) else { return .Err(hint) }
@@ -93,7 +93,7 @@ priv fn compile_sources(subjects: Vec<echo.Ref>, root: str, include_guide: bool)
     let pages = Map.new<str, str>()
     scan_content(root, include_guide, mut assets, mut pages)?
     if subjects.is_empty() && assets.is_empty() {
-        return .Err("No content in $root. Select a card like content/author/page.json or the folder above the publisher folders.")
+        return .Err("No content in $root. Select a file like content/author/page.json or the folder above the publisher folders.")
     }
     let (index, catalog) = echo.index_content(subjects, assets).map_err { move issue => issue.describe() }?
     let problems = Vec.new<str>()
@@ -147,8 +147,8 @@ priv fn check_output(path: str, subjects: str, root: str) -> Result<str, str> ne
     .Ok(move file)
 }
 
-priv fn preview_page(page: echo.Page) -> str {
-    let report = "${page.title}  [${page.anchor.id}]\n${page.summary}\n"
+priv fn preview_page(mut report: str, reader: echo.Reader, page: echo.Page) {
+    report.push("${page.title}  [${page.anchor.id}]\n${page.summary}\n")
     for i in 0..page.sections.len() {
         let .Some(text) = page.section_text(i) else { continue }
         let section = page.sections[i]
@@ -163,7 +163,13 @@ priv fn preview_page(page: echo.Page) -> str {
             },
         }
     }
-    move report
+    // Use the same direct offers as the notebook, including add-on recipes.
+    if reader.snapshot().recipes(page.anchor) is .Ok(offers) {
+        for offer in offers {
+            report.push("Recipe: ${offer.name}  [${offer.key.id}]\n")
+            for row in offer.materials { report.push("  ${row.quantity} x ${row.name}\n") }
+        }
+    }
 }
 
 // A rule is author data, not a reading. Offer a concrete sample only when
@@ -187,27 +193,39 @@ priv fn preview_rule(mut report: str, target: echo.Ref, source: echo.Ref, rule: 
 
 // Keep the diagnostic bookkeeping in the tool, not in the in-game HUD path.
 priv fn preview_sample(mut report: str, details: echo.BlockDetails, block: echo.BlockState) {
-    let shown = Set.new<str>()
-    details.visit(block, { source, label, value =>
-        let _ = shown.insert(source.id.clone())
+    // Keep notes after readings without scanning other blocks or owning a
+    // set of every successful source ID for each preview.
+    let omitted = ""
+    details.explain(block, { _, label, value =>
         report.push("$label: $value\n")
         .Continue
-    })
-    details.visit_rules({ target, source, rule =>
-        if target == block.subject() && !shown.contains(source.id) && rule.property is .Some(name) {
-            if block.property(name) is .Some(value) {
-                report.push("Not shown: ${source.id} has no label for $name=$value in detail.values.\n")
-            } else {
-                report.push("Not shown: ${source.id} needs the $name property in the sample.\n")
-            }
+    }, { source, name =>
+        if block.property(name) is .Some(value) {
+            omitted.push("Not shown: ${source.id} has no label for $name=$value in detail.values.\n")
+        } else {
+            omitted.push("Not shown: ${source.id} needs the $name property in the sample.\n")
         }
         .Continue
     })
+    report.push(omitted)
+}
+
+priv fn preview_presets(mut report: str, snapshot: echo.Snapshot) {
+    for offer in snapshot.hud_presets() {
+        let preset = offer.preset
+        report.push("HUD preset: ${preset.name} (${offer.key.id}, ${preset.scale}%)\n")
+        for row in preset.lines {
+            let source = row.source
+            report.push("  ${source.id} (${source.kind}@${source.version}) style=${std.json.encode(row.style)} condition=${std.json.encode(row.condition)}")
+            if !row.caption.is_empty() { report.push(": ${row.caption}") }
+            report.push("\n")
+        }
+    }
 }
 
 priv fn preview_results(mut report: str, reader: echo.Reader) {
     for i in 0..reader.count() {
-        if reader.result(i) is .Some(page) { report.push(preview_page(page)) }
+        if reader.result(i) is .Some(page) { preview_page(mut report, reader, page) }
     }
 }
 
@@ -221,7 +239,7 @@ priv fn preview_block(mut report: str, mut reader: echo.Reader, details: echo.Bl
     match reader.follow(block.subject()) {
         .Err(issue) => return .Err(issue.describe()),
         .Ok(.NoMatch) => return .Ok(()),
-        .Ok(.Opened) => { if reader.current() is .Some(page) { report.push(preview_page(page)) } },
+        .Ok(.Opened) => { if reader.current() is .Some(page) { preview_page(mut report, reader, page) } },
         .Ok(.Choices) => preview_results(mut report, reader),
     }
     let _ = reader.back()
@@ -242,6 +260,7 @@ priv fn preview_batch(root: str, samples: [str], emit: str -> bool) -> Result<()
             .Continue
         })
         preview_results(mut report, reader)
+        preview_presets(mut report, reader.snapshot())
         if report.is_empty() { report = "No pages or block details in this selection.\n" }
         if !emit(report) { return .Err("Cannot print preview") }
     }
@@ -260,7 +279,7 @@ pub fn build_indexes(args: Vec<str>) -> Result<(), str> needs { std.sys.Stdio, s
     }
     let include_guide = args.len() == 5 && args[3] == "--guide"
     if args.len() != 3 && !include_guide {
-        return .Err("usage: echo-index SUBJECTS.json CONTENT OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT [BLOCK_STATE ...] (CONTENT is a folder or publisher/card.json)")
+        return .Err("usage: echo-index SUBJECTS.json CONTENT OUTPUT.json [--guide LESSONS.json] or echo-index --preview CONTENT [BLOCK_STATE ...] (CONTENT is a folder or publisher/file.json)")
     }
     let lessons: Option<str> = if include_guide { .Some(args[4].clone()) } else { .None }
     write_indexes(args[0], args[1], args[2], lessons)
@@ -282,7 +301,7 @@ priv fn write_indexes(subjects: str, content: str, output: str, lessons: Option<
     let selected = canonical(content)?
     // A single-file build must protect neighboring drafts as well as the input.
     let root = if selected.ends_with(".json") {
-        let .Ok(folder) = try std.path.parent(selected) else { return .Err("Expected publisher/card.json") }
+        let .Ok(folder) = try std.path.parent(selected) else { return .Err("Expected publisher/file.json") }
         move folder
     } else { move selected }
     let catalog = check_output(output, inputs, root)?

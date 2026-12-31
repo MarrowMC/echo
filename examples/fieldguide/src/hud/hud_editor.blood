@@ -12,6 +12,7 @@ priv enum HudAction {
 
 priv struct HudEditor {
     draft: echo.HudProfile
+    composer: Option<PanelEditor> = .None
     selected: u64 = 0
     pending: HudAction = .Idle
     error: str = ""
@@ -19,7 +20,7 @@ priv struct HudEditor {
 }
 
 priv fn hud_keys(mut editor: HudEditor) needs { marrow.Input, marrow.Ui } {
-    if !editor.visible || !(editor.pending is .Idle) { return }
+    if !editor.visible || editor.composer.is_some() || !(editor.pending is .Idle) { return }
     let (sw, sh) = marrow.Ui.viewport()
     if bounds(sw, sh).is_none() { return }
     if marrow.Input.key_just_pressed(marrow.KEY_TAB) { editor.pending = .Next }
@@ -34,16 +35,6 @@ priv fn hud_keys(mut editor: HudEditor) needs { marrow.Input, marrow.Ui } {
     else if marrow.Input.key_just_pressed(marrow.KEY_ENTER) { editor.pending = .Apply }
 }
 
-priv fn hud_axis(position: echo.Align) -> u64 {
-    match position { .Start => 0, .Center => 1, .End => 2 }
-}
-
-priv fn hud_align(index: u64) -> echo.Align {
-    if index == 0 { return .Start }
-    if index == 1 { return .Center }
-    .End
-}
-
 priv fn hud_widget(editor: HudEditor, board: Dashboard, index: u64) -> echo.Widget {
     editor.draft.get(board.meters[index].signal.key(), board.meters[index].fallback)
 }
@@ -54,11 +45,11 @@ priv fn hud_command(mut editor: HudEditor, board: Dashboard, action: HudAction) 
     if action is .Apply { return .Apply }
     let index = editor.selected
     if action is .Next {
-        editor.selected = (index + 1) % board.meters.len()
+        editor.selected = (index + 1) % board.widget_count
         return .Stay
     }
     if action is .Select(i) {
-        if i < board.meters.len() { editor.selected = i }
+        if i < board.widget_count { editor.selected = i }
         return .Stay
     }
     editor.error = ""
@@ -90,85 +81,108 @@ priv fn hud_command(mut editor: HudEditor, board: Dashboard, action: HudAction) 
 
 priv fn hud_rows(editor: HudEditor, board: Dashboard, area: marrow.Rect) -> HudAction needs { marrow.Ui } {
     let action: HudAction = .Idle
-    let step = std.f32.floor((area.h + 3.0f32) / board.meters.len().to_f32())
-    for i in 0..board.meters.len() {
+    for i in 0..board.widget_count {
         let id = "widget.$i"
-        let y = area.y + i.to_f32() * step
-        let r = marrow.rect(area.x, y, area.w, step - 3.0f32)
+        let (offset, height) = hud_track(area.h, i, board.widget_count)
+        let r = marrow.rect(area.x, area.y + offset, area.w, height)
         let hit = marrow.Ui.sense(id, .Button, board.meters[i].label, r)
         let selected = i == editor.selected
         let visible = hud_widget(editor, board, i).visible
         list_row(r, selected, hit.hovered)
         let show_value = r.h >= 22.0f32
-        let text_height = if show_value { 22.0f32 } else { 11.0f32 }
-        let top = y + std.f32.floor((r.h - text_height) / 2.0f32)
-        clipped("${id}.label", board.meters[i].label, r.x + 7.0f32, top, r.w - 36.0f32, if selected { TEAL } else { INK })
-        let status = if visible { "On" } else { "Off" }
-        label("${id}.state", status, r.x + r.w - width(status) - 6.0f32, top, if visible { RUST } else { MUTED })
+        let text_height = if show_value { 20.0f32 } else { 8.0f32 }
+        let top = r.y + std.f32.floor((r.h - text_height) / 2.0f32)
+        let left = r.x + ROW_INSET
+        clipped("${id}.label", board.meters[i].label, left, top, r.w - 32.0f32, INK)
+        let (state_id, status) = if visible { ("${id}.on", "On") } else { ("${id}.off", "Off") }
+        label(state_id, status, r.x + r.w - width(status) - ROW_INSET, top, MUTED)
         if show_value {
-            clipped("${id}.value", board.meters[i].text, r.x + 7.0f32, top + 11.0f32, r.w - 12.0f32, INK)
+            clipped("${id}.value", board.meters[i].text, left, top + 12.0f32, r.w - 2.0f32 * ROW_INSET, MUTED)
         }
         if hit.clicked { action = .Select(i) }
     }
     action
 }
 
-priv const ANCHOR_NAMES: [str; 9] = [
-    "Top left", "Top center", "Top right",
-    "Middle left", "Center", "Middle right",
-    "Bottom left", "Bottom center", "Bottom right"
-]
 
 priv fn hud_grid(widget: echo.Widget, area: marrow.Rect) -> HudAction needs { marrow.Ui } {
     let action: HudAction = .Idle
-    let active = hud_axis(widget.vertical) * 3 + hud_axis(widget.horizontal)
-    let dx = std.f32.floor((area.w + 3.0f32) / 3.0f32)
-    let dy = std.f32.floor((area.h + 3.0f32) / 3.0f32)
+    let active = anchor_index(widget)
     for i in 0u64..9u64 {
-        let col = (i % 3).to_f32()
-        let row = (i / 3).to_f32()
-        let r = marrow.rect(area.x + col * dx, area.y + row * dy, dx - 3.0f32, dy - 3.0f32)
+        let col = i % 3
+        let row = i / 3
+        let (dx, w) = hud_track(area.w, col, 3)
+        let (dy, h) = hud_track(area.h, row, 3)
+        let r = marrow.rect(area.x + dx, area.y + dy, w, h)
         let selected = i == active
         let name = ANCHOR_NAMES[i]
         let hit = marrow.Ui.sense("anchor.$i", .Button, if selected { "$name, selected" } else { name }, r)
-        let face = if selected { TEAL } else { LEAF }
-        let edge = if hit.hovered { RUST } else if selected { CLOTH } else { RULE }
-        bevel(r.x, r.y, r.w, r.h, face, edge, edge)
-        let x = r.x + 5.0f32 + std.f32.floor(col * (r.w - 18.0f32) / 2.0f32)
-        let y = r.y + 5.0f32 + std.f32.floor(row * (r.h - 15.0f32) / 2.0f32)
-        fill(x, y, 8.0f32, 5.0f32, if selected { BRASS } else { MUTED })
+        let face = if selected { INK } else if hit.hovered { RULE } else { LEAF }
+        fill(r.x, r.y, w, h, face)
+        let x = r.x + 4.0f32 + std.f32.floor(col.to_f32() * (w - 16.0f32) / 2.0f32)
+        let y = r.y + 4.0f32 + std.f32.floor(row.to_f32() * (h - 13.0f32) / 2.0f32)
+        fill(x, y, 8.0f32, 5.0f32, if selected { PAPER } else { MUTED })
         if hit.clicked { action = .Anchor(i) }
     }
     action
 }
 
-priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { marrow.Ui } {
+priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { marrow.Ui, marrow.Core } {
     let pending = editor.pending
     editor.pending = .Idle
     let (sw, sh) = marrow.Ui.viewport()
     let .Some(r) = bounds(sw, sh) else {
         editor.visible = false
+        marrow.Ui.set_focus(0)
         return if small_window() { .Cancel } else { .Stay }
     }
     let interactive = std.mem.replace(mut editor.visible, true)
+    if std.mem.replace(mut editor.composer, .None) is .Some(edit) {
+        let title = match edit.page {
+            .Rows => "HUD panels", .Sources => "Add a reading",
+            .Positions => "Choose position", .Move => "Move to an empty position",
+            .Share(_) => "Share a preset",
+        }
+        paint_window(r, title, sw, sh)
+        let action = draw_composer(mut edit, mut editor.draft, board, r, interactive, mut editor.error)
+        if action is .Cancel { return .Cancel }
+        if action is .Widgets {
+            marrow.Ui.set_focus(0)
+            editor.visible = false
+            return .Stay
+        }
+        if !(action is .Idle || action is .Apply) { editor.visible = false }
+        editor.composer = .Some(move edit)
+        return if action is .Apply { .Apply } else { .Stay }
+    }
     if window(r, "HUD layout", sw, sh) && interactive { return .Cancel }
+    let panels_x = r.x + if r.w < WIDE_PAGE { 92.0f32 } else { 132.0f32 }
+    if tab("hud_panels", "Panels", panels_x, r.y + HEADER_Y, 48.0f32) && interactive {
+        let composer = PanelEditor {}
+        select_line(mut composer, editor.draft, 0)
+        editor.composer = .Some(move composer)
+        editor.visible = false
+        editor.error = ""
+        return .Stay
+    }
     let scope = if board.persistent { "Local world" } else { "Session only" }
-    label("hud_scope", scope, r.x + r.w - 40.0f32 - width(scope), r.y + 13.0f32, BRASS)
-    let x = r.x + 11.0f32
-    let w = r.w - 22.0f32
+    let body = page_body(r)
+    let x = body.x
+    let w = body.w
     let right = x + w
+    label("hud_scope", scope, right - 28.0f32 - width(scope), r.y + HEADER_Y + 6.0f32, MUTED)
     let grid = std.f32.floor(w * 0.42f32)
     let gx = right - grid
-    let list = gx - x - 10.0f32
-    let top = r.y + 53.0f32
+    let list = gx - x - PAGE_MARGIN
+    let top = body.y + 12.0f32
     let controls = r.y + r.h - 70.0f32
-    let height = controls - top - 6.0f32
+    let height = controls - top - 4.0f32
     let tab_x = x + list - width("Tab")
     let selected = editor.selected
-    clipped("widget.${selected}.selected", "Editing: ${board.meters[selected].label}", x, top - 13.0f32, tab_x - x - 4.0f32, RUST)
-    label("hud_tab", "Tab", tab_x, top - 13.0f32, MUTED)
-    label("hud_anchor", "Anchor", gx, top - 13.0f32, RUST)
-    label("hud_arrows", "Arrows", right - width("Arrows"), top - 13.0f32, MUTED)
+    clipped("widget.${selected}.selected", "Editing: ${board.meters[selected].label}", x, body.y, tab_x - x - 4.0f32, INK)
+    label("hud_tab", "Tab", tab_x, body.y, MUTED)
+    label("hud_anchor", "Anchor", gx, body.y, INK)
+    label("hud_arrows", "Arrows", right - width("Arrows"), body.y, MUTED)
     let widget = hud_widget(editor, board, editor.selected)
     let action = hud_rows(editor, board, marrow.rect(x, top, list, height))
     let anchor = hud_grid(widget, marrow.rect(gx, top, grid, height))
@@ -183,7 +197,7 @@ priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { mar
     } else {
         clipped("hud_error", editor.error, x, controls + 26.0f32, w, RUST)
     }
-    let bottom = controls + 40.0f32
+    let bottom = r.y + r.h - FOOTER
     if button("hud_reset", "Reset   R", x, bottom, 70.0f32, false) { action = .Reset }
     if button("hud_apply", "Apply", right - 70.0f32, bottom, 70.0f32, true) { action = .Apply }
     if button("hud_cancel", "Cancel", right - 140.0f32, bottom, 64.0f32, false) { action = .Cancel }

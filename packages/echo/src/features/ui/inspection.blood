@@ -57,20 +57,23 @@ pub struct BlockDetail {
     pub values: Option<Map<str, str>> = .None
 }
 
-priv fn valid_line(text: str) -> bool { fits_line(text, 128) && !text.trim().is_empty() }
+/// Byte limit for one inspection label, translation or static tip.
+pub const DETAIL_LIMIT: u64 = 128
+
+priv fn valid_line(text: str) -> bool { fits_line(text, DETAIL_LIMIT) && !text.trim().is_empty() }
 
 // Send the relevant text straight from the owned rule or sampled state.
 // Unknown properties and translations produce no line, never a guessed value.
-priv fn visit_block_value(rule: BlockDetail, state: BlockState, emit: str -> Visit) -> Visit from { emit } {
-    if rule.text is .Some(text) { return emit(text) }
-    let .Some(name) = rule.property else { return .Continue }
-    let .Ok(i) = try state.properties.index_of_str(name) else { return .Continue }
+priv fn visit_block_value(rule: BlockDetail, state: BlockState, emit: str -> Visit) -> Option<Visit> from { emit } {
+    if rule.text is .Some(text) { return .Some(emit(text)) }
+    let name = rule.property?
+    let .Ok(i) = try state.properties.index_of_str(name) else { return .None }
     let raw = state.properties.values_view()[i]
     if rule.values is .Some(labels) {
-        let .Ok(j) = try labels.index_of_str(raw) else { return .Continue }
-        return emit(labels.values_view()[j])
+        let .Ok(j) = try labels.index_of_str(raw) else { return .None }
+        return .Some(emit(labels.values_view()[j]))
     }
-    emit(raw)
+    .Some(emit(raw))
 }
 
 /// Owned presentation for a single bound detail. Use BlockDetails.visit to borrow text.
@@ -80,7 +83,7 @@ impl Extension<BlockState, Option<str>, Option<BlockLine>> for BlockDetail {
     fn contract() -> (str, u32) { ("echo:block_detail", 1) }
 
     fn validate(rule: BlockDetail, target: Ref) -> Result<(), str> {
-        if target.kind != "minecraft:block" || target.version != 1 || !valid_block_id(target.id) {
+        if target.kind != "minecraft:block" || target.version != 1 || !valid_registry_id(target.id) {
             return .Err("Expected a block v1 with a registry ID")
         }
         if !valid_line(rule.label) { return .Err("Invalid inspection label") }
@@ -132,9 +135,20 @@ pub fn BlockDetails.visit_rules(details: BlockDetails, emit: (Ref, Ref, BlockDet
     }
 }
 
+/// Visit only the sampled subject's rules, including the property name when
+/// the sample lacks it or its translation. Both callbacks can stop the walk.
+pub fn BlockDetails.explain(details: BlockDetails, block: BlockState,
+    emit: (Ref, str, str) -> Visit, missing: (Ref, str) -> Visit
+) from { emit, missing } {
+    details.index.visit_definitions(block.subject(), { source, rule =>
+        let result = visit_block_value(rule, block, { value => emit(source, rule.label, value) })
+        if result is .Some(action) { return action }
+        if rule.property is .Some(name) { return missing(source, name) }
+        .Continue
+    })
+}
+
 /// Emit only known facts. The renderer controls formatting, layout and row count.
 pub fn BlockDetails.visit(details: BlockDetails, block: BlockState, emit: (Ref, str, str) -> Visit) from { emit } {
-    details.index.visit_definitions(block.subject(), { source, rule =>
-        visit_block_value(rule, block, { value => emit(source, rule.label, value) })
-    })
+    details.explain(block, emit, { _, _ => .Continue })
 }

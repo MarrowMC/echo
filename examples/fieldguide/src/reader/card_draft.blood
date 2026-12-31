@@ -1,0 +1,62 @@
+namespace fieldguide
+
+// The publisher folder and filename provide identity at pack time. No
+// preview ID, host state or local path goes into the exported card.
+priv struct CardDraft {
+    block: str = ""
+    title: str = ""
+    text: str = ""
+    tip: str = ""
+    materials: Vec<echo.CardItem> = []
+}
+
+priv struct CardPreview {
+    json: str
+    title: str
+    body: str
+    detail: str
+    items: Vec<echo.Material>
+}
+
+priv fn sample_card() -> CardDraft {
+    CardDraft {
+        block: "minecraft:ladder", title: "Climb a wall",
+        text: "Place a ladder on the side of a solid block. Stack more ladders to climb higher.",
+        tip: "Leave room at the top", materials: [echo.CardItem { item: "minecraft:stick", quantity: 7 }]
+    }
+}
+
+// Compile the exact bytes offered to the clipboard, using the offline indexer's
+// importer. The editor keeps this result until an authored field changes.
+priv fn preview_card(draft: CardDraft) -> Result<CardPreview, str> {
+    if draft.block.is_empty() { return .Err("Start with a block ID, or try the example.") }
+    if draft.text.trim_view().is_empty() { return .Err("Add guide text to preview your page.") }
+    if !echo.fits_line(draft.tip, echo.DETAIL_LIMIT) { return .Err("Tip: one line, up to ${echo.DETAIL_LIMIT} bytes") }
+    let title = if draft.title.is_empty() { echo.registry_label(draft.block) } else { draft.title.clone() }
+    let card = echo.BlockCard {
+        block: draft.block.clone(),
+        page: .Some(echo.Article { title: move title, text: draft.text.clone() }),
+        materials: draft.materials.clone()
+    }
+    if !draft.tip.is_empty() { card.detail = .Some(echo.BlockDetail { label: "Tip", text: .Some(draft.tip.clone()) }) }
+    let json = std.json.encode(card)
+    let files = Map.new<str, str>()
+    files.insert("draft:card.json", json.clone())
+    let (_, catalog) = echo.index_content([], files).map_err { move issue =>
+        match move issue {
+            .InvalidExtension { reason, .. } => move reason,
+            other => other.describe(),
+        }
+    }?
+    let reader = echo.Reader.new(echo.Catalog.publish(move catalog), [], "en_us").map_err { move issue => issue.describe() }?
+    let .Some(page) = reader.result(0) else { return .Err("No page to preview") }
+    let offers = reader.snapshot().recipes(page.anchor).map_err { move issue => issue.describe() }?
+    let items = if offers.is_empty() { Vec.new<echo.Material>() } else { offers[0].materials.clone() }
+    let detail = ""
+    if card.detail.is_some() {
+        let .Some(block) = echo.BlockState.parse(card.block) else { return .Err("Invalid block") }
+        let details = reader.snapshot().block_details().map_err { move issue => issue.describe() }?
+        details.visit(block, { _, label, value => detail = "$label: $value"; .Stop })
+    }
+    .Ok(CardPreview { json: move json, title: page.title.clone(), body: page.summary.clone(), detail: move detail, items: move items })
+}

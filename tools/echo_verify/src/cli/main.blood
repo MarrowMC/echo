@@ -33,6 +33,12 @@ priv fn dispatch(args: Vec<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.
         audit_docs(root, policy)?
         return report("Verified release pins, manifests, documentation links and command examples.")
     }
+    if opts.command == "starter" {
+        preflight(mut opts)?
+        let .Some(out) = opts.out else { return .Err("starter requires --out DIR") }
+        starter_workspace(root, out, policy.latest)?
+        return report("Created $out. In that folder run blood test, then blood run workshop.main.")
+    }
     let sdk = std.sys.Env.var("MARROW_SDK") ?? ""
     if sdk.is_empty() { return .Err("Set MARROW_SDK to a clean Marrow source checkout") }
     preflight(mut opts)?

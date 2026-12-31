@@ -84,6 +84,7 @@ test "every documented invocation selects exactly the advertised options" {
         let pack = "dist/guide-planner/guide.clot"
         let expected = [
             Options { command: "audit" },
+            Options { command: "starter", out: .Some("dist/echo-starter") },
             Options { command: "atlas", out: .Some("dist/echo-architecture"), incremental: true },
             Options { command: "exports" },
             Options { command: "check", incremental: true },
@@ -100,6 +101,7 @@ test "every documented invocation selects exactly the advertised options" {
             Options { command: "guide", mode: .Pack, out: .Some("dist/guide-test") },
             Options { command: "guide", mode: .Pack, out: .Some("dist/guide-extended"), extended: true },
             Options { command: "guide", mode: .Pack, out: .Some("dist/nightly"), channel: "nightly" },
+            Options { command: "guide", mode: .Pack, out: .Some("dist/site-guide"), inspect: true, content: .Some("examples/starter") },
             Options { command: "guide", mode: .Pack, out: .Some("dist/my-guide"), inspect: true, content: .Some("../my-pack/workshop/logs.json") },
             Options { command: "guide", mode: .Prepare, out: .Some("dist/guide-inspection"), extended: true, inspect: true },
             Options { command: "guide", mode: .Prepare, out: .Some("dist/guide-planner"), extended: true, persistent: true },
@@ -188,7 +190,7 @@ test "offline audit walks a supplied tree and requires every documented command 
         std.sys.Fs.write_atomic("repo/tests/wayfinder/marrow.blood", fixture)?
         std.sys.Fs.write_atomic("repo/docs/field-guide.md", DOC_CONTROLS)?
         let prefix = "blood run echo_verify.main --"
-        let commands = "$prefix check\n$prefix audit\n$prefix guide --out dist/a\n$prefix versions test.clot\n$prefix station --out dist/b\n$prefix exports\n$prefix atlas --out dist/map"
+        let commands = "$prefix check\n$prefix audit\n$prefix guide --out dist/a\n$prefix versions test.clot\n$prefix station --out dist/b\n$prefix exports\n$prefix atlas --out dist/map\n$prefix starter --out dist/project"
         std.sys.Fs.write_atomic("repo/README.md", "${doc_readme()}\n$commands")?
         std.sys.Fs.write_atomic("repo/tests/wayfinder/README.md", "$prefix pack --case wayfinder --prepare")?
         let policy = doc_policy()

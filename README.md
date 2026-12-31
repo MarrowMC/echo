@@ -4,19 +4,25 @@
 
 **Echo 0.4.0 preview** · Minecraft 26.4.1 · Marrow 0.3.26 · Blood 0.0.28 · JDK 25
 
-[Players](#try-the-field-guide) · [Pack authors](#make-your-first-card) · [Mod developers](#use-the-library) · [Contributors](#what-belongs-in-echo) · [Folder map](ARCHITECTURE.md#repository-layout) · [Roadmap](ROADMAP.md) · [Versions](#versions-and-upgrades)
+[Players](#install-a-player-pack) · [Pack authors](#make-your-first-card) · [Mod developers](#use-the-library) · [Contributors](#what-belongs-in-echo) · [Folder map](ARCHITECTURE.md#repository-layout) · [Roadmap](ROADMAP.md) · [Versions](#versions-and-upgrades)
 
 **Use only what you need.** A mod can show a machine reading without a guidebook, or teach a building technique without adding quests. The [field guide](examples/fieldguide) is an example built with the same public API available to every mod. Adding [Echo](packages/echo) alone installs no controls or overlays and requests no game permissions.
 
+## Start here
+
+- **Playing?** [Install one field guide pack](#install-a-player-pack). In a world, press **H**, choose **Panels**, pick **Time** and press **Apply**. Press **G** to read the guide.
+- **Writing a pack?** Choose **G → Write → Try example**. Edit the page and materials, check the preview, and **Copy JSON**. [Build your card](docs/field-guide.md#make-a-block-card).
+- **Building a mod?** [Create the sample workspace](#use-the-library) and run its tests with Blood. No Minecraft or Marrow SDK needed for this first step.
+
 ## What works today
 
-Open **Harbor signal** and step through a working lamp circuit. Rotate the stand, check one layer against your build and [pin a material list](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/restored.png) for the next time you play.
+Open **Harbor signal** and step through a working lamp circuit. Rotate the stand, check one layer against your build and [pin a material list](docs/field-guide.md#local-projects) for the next time you play.
 
-<a href="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/library.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/library.png" alt="Field journal open to the illustrated Harbor signal lesson" width="49%"></a> <a href="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/powered.png"><img src="https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/powered.png" alt="Step two: a rotatable lamp stand, its parts and playback controls" width="49%"></a>
+<a href="docs/screenshots/library.png"><img src="docs/screenshots/library.png" alt="Field guide open to the illustrated Harbor signal lesson" width="49%"></a> <a href="docs/screenshots/powered.png"><img src="docs/screenshots/powered.png" alt="Step two: a rotatable lamp stand, its parts and playback controls" width="49%"></a>
 
-With inspection enabled, [aim at an oak log](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/card-sideways.png) to see which way the grain runs. Open [About: Oak Log](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/card-article.png) to learn how to lay a beam. One [JSON card](examples/starter/woodshop/logs.json) supplies the explanation and grain labels.
+With [inspection enabled](docs/field-guide.md#block-inspection), aim at an oak log to see which way the grain runs. Open **About: Oak Log** to learn how to lay a beam. One [JSON card](examples/starter/woodshop/logs.json) supplies the explanation and grain labels.
 
-[Article](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/article.png) · [Recipe](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/recipes.png) · [HUD editor](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/layout.png) · [Mod list](https://raw.githubusercontent.com/MarrowMC/echo/e0f2edbd3b46233b69d43b0e0f2b92ee869ffc5b/mods.png) · [What the game tests establish](docs/field-guide.md#what-the-tests-establish)
+[Customize the journal](docs/field-guide.md#change-the-journal-design) · [HUD editor](docs/field-guide.md#player-hud) · [Mod list](docs/field-guide.md#browse-mods) · [What the game tests establish](docs/field-guide.md#what-the-tests-establish)
 
 | Feature | What you can do |
 | --- | --- |
@@ -24,7 +30,7 @@ With inspection enabled, [aim at an oak log](https://raw.githubusercontent.com/M
 | [Wiki and guided lessons](docs/field-guide.md#controls) | Search translated articles, read steps beside an embedded build, follow another author’s links in both directions, pause a diagram and return to the same place. |
 | [Multiblock previews](docs/field-guide.md#inspect-a-build) | Turn a build, isolate a layer and check the visible blocks against a site. The same definition can supply a project checklist. |
 | [Personal projects](docs/field-guide.md#local-projects) | Save a note, choose an authored recipe and check off materials. Checkmarks are yours, not an inventory scan. |
-| [Heads-up display (HUD)](docs/field-guide.md#player-hud) | Share one reading across views. Show, hide, position, resize or reset individual widgets. |
+| [Heads-up display (HUD)](docs/field-guide.md#player-hud) | [Build panels](docs/hud.md) from up to 16 readings. Set conditions, rename rows and [share a preset](docs/hud.md#share-a-panel) without exporting live readings. |
 | [Mods](docs/field-guide.md#browse-mods) | See installed versions and status. Open the settings screen a mod offers through Marrow. |
 | [Reader settings](docs/field-guide.md#reader-settings) | Search options, change which details the guide shows, and reset individual choices before applying them. |
 | [Rules and observations](docs/library.md#use-rules-without-minecraft) | Test a condition over time without a screen. Tell a real zero apart from a missing reading. |
@@ -37,7 +43,7 @@ For example, [Harbor](examples/content/harbor/guide/signal.json) teaches players
 
 ## Make your first card
 
-Pack authors can add a guide page, a block detail or both **without writing Blood code**. Edit [woodshop/logs.json](examples/starter/woodshop/logs.json). From this checkout with Blood 0.0.28, try two sample states without Minecraft or Marrow:
+A single JSON file can supply an article, an inspection tip and a project checklist. Use the [in-game writer](docs/field-guide.md#write-a-card-in-game) or edit [woodshop/logs.json](examples/starter/woodshop/logs.json). From this checkout with Blood 0.0.28, try two sample states without Minecraft or Marrow:
 
 ```sh
 blood run echo_index.main -- --preview examples/starter/woodshop/logs.json 'minecraft:oak_log[axis=y]' 'minecraft:oak_log[axis=x]'
@@ -45,13 +51,25 @@ blood run echo_index.main -- --preview examples/starter/woodshop/logs.json 'mine
 
 Expect `Grain: Upright`, then `Grain: East / west`, both linked to the same article. Omit the states to list the page, labels and a suggested sample. [Build just your content](docs/field-guide.md#make-a-block-card) without the demo assets.
 
+## Install a player pack
+
+Already playing a modpack with the field guide? [Skip setup](#try-the-field-guide). Otherwise, get a trusted **guide.clot** built for your platform and its **PLAY.txt**. The pack already includes the Echo library. You do not need to compile it or put anything in `mods/`.
+
+For this preview, install Prism Launcher, JDK 25 and the matching [Marrow 0.3.26 CLI and runtime](https://github.com/MarrowMC/marrow/releases/tag/v0.3.26). Close Prism, open a terminal in the unpacked folder, and use an **unused** instance name. Change `EchoGuide` below if it already exists:
+
+```sh
+marrow install --prism 26.4.1 --create --name EchoGuide --pack guide.clot
+```
+
+Launch the new instance in Prism and create a fresh world. Do not install over another modpack or an existing world. A build marked **Save** can persist your notebook and HUD. **WorldRead** adds inspection and survival readings. Neither is required to read or write a card.
+
 ## Try the field guide
 
 The [illustrated journal](docs/field-guide.md#change-the-journal-design) and its [controls](docs/field-guide.md#controls) belong to the example, not the library. **G** and **H** are defaults you can change in Minecraft’s Key Binds screen. With the guide loaded in a world:
 
 1. Press **G** to open the library. Use **Tab** to search or **Esc** to close. With `--inspect`, aim at a block before pressing **G** to see **About** when a page exists.
 2. Open **Quest hint** and advance to **Step 2**. Use **Rotate** or **Layer** to inspect the lamp stand. Press **F6** to pin the step. Press **F7** to compare recipes, choose **Use recipe** and add a note. **F8** saves your list. **F9** returns to that step.
-3. Press **H** in the world to edit the HUD. Move a widget, change its size and choose **Apply**. With `--world-save`, enable **Materials** to see your checklist progress while building.
+3. Press **H**, choose **Panels**, pick an empty position and choose **Time**. Rename a row or use **+ Reading** to add another. Choose **Apply**. [Build a conditional panel](docs/hud.md) or switch back to **Widgets** for the individual meters.
 4. From the library, choose **Settings** or press **F8**. Try **Result details** to switch between page types, source IDs and no subtitle. **Apply** returns to your search.
 5. Choose **Mods** or press **F9** in the library. Search by name, ID or version. **Settings** beside **Echo field guide** opens Marrow’s defaults for new guides. With [Mod Menu](https://github.com/MarrowMC/modmenu) installed, its title and pause buttons remain the only Mods entries there.
 
@@ -67,6 +85,14 @@ blood run echo_verify.main -- guide --world-save --extended --prepare --out dist
 ```
 
 ## Use the library
+
+From the checkout, with the pinned Blood compiler:
+
+```sh
+blood run echo_verify.main -- starter --out dist/echo-starter
+```
+
+Open the new folder. Run `blood test` and `blood run workshop.main`. The [workshop](examples/workshop/src/main.blood) prints a valid card; its [consumer tests](examples/workshop/tests/first_tests.blood) publish an add-on page and a conditional gauge. This command copies the tested source and library, never overwrites a project, and does not install a game mod.
 
 Add [packages/echo](packages/echo) to your Blood workspace and declare `Dep { name: "echo", caps: [] }` in the [consuming package](tests/reader/package.blood). Follow the [library reference](docs/library.md#use-the-library) or the [0.2.x migration guide](docs/library.md#upgrading-from-02x). The library runs without Minecraft, a renderer or filesystem access.
 

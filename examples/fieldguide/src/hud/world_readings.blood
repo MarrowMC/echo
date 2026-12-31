@@ -1,0 +1,105 @@
+namespace fieldguide
+
+// Only the inspection entry points can take this snapshot. A panel requests
+// its input groups when bound; multiple rows never poll the same group twice.
+@derive(Copy)
+priv struct WorldDemand {
+    vitals: bool = false
+    location: bool = false
+    clock: bool = false
+    dimension: bool = false
+}
+
+priv fn world_demand(meters: [Meter]) -> WorldDemand {
+    let demand = WorldDemand {}
+    for m in meters {
+        if !m.in_panel { continue }
+        match m.source {
+            .Health | .Food | .Armor | .Air => demand.vitals = true,
+            .Position | .Chunk => demand.location = true,
+            .Time | .Day | .Weather => demand.clock = true,
+            .Dimension => demand.dimension = true,
+            _ => (),
+        }
+    }
+    demand
+}
+
+priv struct WorldFrame {
+    player: Option<marrow.PlayerVitals> = .None
+    pos: Option<echo.BlockPos> = .None
+    dimension: Option<i32> = .None
+    info: Option<marrow.WorldInfo> = .None
+}
+
+priv fn block_coordinate(n: f64) -> Option<i32> {
+    if !std.f64.is_finite(n) || n < -2147483648.0f64 || n >= 2147483648.0f64 { return .None }
+    .Some(std.f64.floor(n).to_i32())
+}
+
+priv fn player_block(p: marrow.Vec3d) -> Option<echo.BlockPos> {
+    .Some(echo.BlockPos { x: block_coordinate(p.x)?, y: block_coordinate(p.y)?, z: block_coordinate(p.z)? })
+}
+
+priv fn world_frame_data(demand: WorldDemand, aimed: bool) -> WorldFrame needs { marrow.WorldRead, marrow.Ui } {
+    let frame = WorldFrame {}
+    if !(aimed || demand.vitals || demand.location || demand.clock || demand.dimension) { return frame }
+    let id = marrow.LOCAL_PLAYER_ID
+    let .Some(player) = marrow.WorldRead.player_vitals(id) else { return frame }
+    frame.player = .Some(player)
+    if demand.location && marrow.Ui.debug_overlay_state() is .Some(debug) &&
+        (debug.flags & marrow.DEBUG_STATE_REDUCED_DEBUG_INFO) == 0 {
+        frame.pos = player_block(marrow.WorldRead.player_pos(id))
+    }
+    if demand.clock || demand.dimension || (aimed && player.target_kind == marrow.TARGET_BLOCK) {
+        let dim = marrow.WorldRead.player_dim(id)
+        frame.dimension = .Some(dim)
+        if demand.clock { frame.info = marrow.WorldRead.world_info(dim) }
+    }
+    frame
+}
+
+// Block coordinates use floor division, including the negative side of zero.
+priv fn chunk_coordinate(block: i32) -> i32 {
+    if block >= 0 { block / 16 } else { (block + 1) / 16 - 1 }
+}
+
+priv fn world_reading(f: WorldFrame, source: Source) -> Option<Measurement> {
+    let player = f.player?
+    match source {
+        .Position => {
+            let p = f.pos?
+            .Some(.Position { x: p.x, y: p.y, z: p.z })
+        },
+        .Chunk => {
+            let p = f.pos?
+            .Some(.Chunk { x: chunk_coordinate(p.x), z: chunk_coordinate(p.z) })
+        },
+        .Dimension => .Some(.Number(f.dimension?.to_i64())),
+        .Food => .Some(.Ratio(echo.HudLevel { value: player.food.to_u64(), total: 20 })),
+        .Health => {
+            if !std.f32.is_finite(player.health) || !std.f32.is_finite(player.max_health) || player.max_health <= 0.0f32 { return .None }
+            let hp = std.f32.ceil(std.num.max(0.0f32, player.health)).to_u64()
+            .Some(.Ratio(echo.HudLevel { value: hp, total: std.f32.ceil(player.max_health).to_u64() }))
+        },
+        .Armor => .Some(.Number(player.armor.to_i64())),
+        .Air => {
+            if player.max_air <= 0 { return .None }
+            .Some(.Ratio(echo.HudLevel { value: std.num.max(0i32, player.air).to_u64(), total: player.max_air.to_u64() }))
+        },
+        .Time | .Day => {
+            // Only the Overworld is known to have this clock. A clockless
+            // dimension's zero must not masquerade as six in the morning.
+            if f.dimension? != 0 { return .None }
+            let ticks = f.info?.day_time
+            if ticks < 0 { return .None }
+            if source == .Day { return .Some(.Number(ticks / 24000 + 1)) }
+            .Some(.Time(((ticks % 24000 + 6000) % 24000) * 60 / 1000))
+        },
+        .Weather => {
+            let info = f.info?
+            .Some(.Weather { rain: info.rain > 0.0f32, thunder: info.thunder > 0.0f32 })
+        },
+        _ => .None,
+    }
+}

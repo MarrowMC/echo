@@ -442,6 +442,30 @@ test "a stale, invalid or server-owned change rejects the whole batch before sav
     }
 }
 
+test "reader help fits beside its controls at minimum width without hiding words" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let app = App { desk: reading_fixture()? }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        open_settings(mut app)
+        assert session_frame(mut app)
+        for id in ["page_ids", "details", "key_hints"] {
+            let help = glyph(sim, "help.$id")
+            let length = width(help)
+            assert length > 0.0f32
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                let left = for g in st.glyphs { if g.id == "help.$id" { break g.x } } else { assert false; return }
+                let right = for node in st.tree { if node.id == "option.$id" { break node.bounds.x } } else { assert false; return }
+                assert left + length + 4.0f32 <= right
+            })
+        }
+    }
+}
+
 test "the minimum supported guide has a settings button and reachable reset and apply controls" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

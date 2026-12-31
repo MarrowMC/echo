@@ -66,6 +66,19 @@ pub fn Widget.place(widget: Widget, w: f32, h: f32, panel: Panel, safe: Insets =
 
 priv const HUD_LIMIT: u64 = 64
 
+/// A user panel has one row order, one anchor and one scale. Each of the nine
+/// anchors can hold one panel in addition to standalone publisher widgets.
+@derive(Eq, std.Json)
+pub struct HudPanel {
+    pub widget: Widget
+    pub lines: Vec<HudLine>
+}
+
+/// Maximum rows in one player-authored panel.
+pub const HUD_ROW_LIMIT: u64 = 8
+/// Maximum UTF-8 bytes in a custom row caption.
+pub const HUD_CAPTION_LIMIT: u64 = 48
+
 @derive(std.Json)
 priv struct HudEntry {
     key: Ref
@@ -77,18 +90,21 @@ priv struct HudDocument {
     format: u32
     owner: str
     entries: Vec<HudEntry>
+    @std.Json(omit_empty)
+    panels: Vec<HudPanel> = []
 }
 
 /// Clone to edit a draft; adopt it only after the host accepts save.
 pub struct HudProfile {
     priv owner: str
     priv widgets: Map<Ref, Widget>
+    priv panels: Vec<HudPanel> = []
 }
 
 /// Why a profile read, edit or save failed. A rejected edit leaves the profile intact.
 @derive(Copy, Eq)
 pub enum HudError {
-    Malformed, Unsupported, WrongOwner, InvalidKey, InvalidScale, Duplicate, Full, TooLarge, Rejected
+    Malformed, Unsupported, WrongOwner, InvalidKey, InvalidScale, InvalidPanel, Duplicate, Full, TooLarge, Rejected
 }
 
 priv fn validate_widget(key: Ref, widget: Widget) -> Result<(), HudError> {
@@ -103,7 +119,8 @@ pub fn HudProfile.open(owner: str, saved: Option<str>) -> Result<HudProfile, Hud
     if saved is .Some(raw) {
         if raw.len() > SAVE_LIMIT { return .Err(.TooLarge) }
         let .Ok(data) = try std.json.decode<HudDocument>(raw) else { return .Err(.Malformed) }
-        if data.format != 1 { return .Err(.Unsupported) }
+        // A v1 writer must not silently discard a player's new panels.
+        if data.format != (if data.panels.is_empty() { 1u32 } else { 2u32 }) { return .Err(.Unsupported) }
         if data.owner != owner { return .Err(.WrongOwner) }
         if data.entries.len() > HUD_LIMIT { return .Err(.Full) }
         let widgets = Map.new<Ref, Widget>()
@@ -112,13 +129,116 @@ pub fn HudProfile.open(owner: str, saved: Option<str>) -> Result<HudProfile, Hud
             if widgets.contains(entry.key) { return .Err(.Duplicate) }
             widgets.insert(entry.key.clone(), entry.widget)
         }
-        return .Ok(HudProfile { owner: move data.owner, widgets: move widgets })
+        let profile = HudProfile { owner: move data.owner, widgets: move widgets }
+        for panel in move data.panels {
+            if profile.panel(panel.widget.horizontal, panel.widget.vertical).is_some() { return .Err(.Duplicate) }
+            profile.set_panel(move panel)?
+        }
+        return .Ok(move profile)
     }
     .Ok(HudProfile { owner: owner.clone(), widgets: Map.new<Ref, Widget>() })
 }
 
-/// True when there are no overrides, including those for absent publishers.
-pub fn HudProfile.is_empty(p: HudProfile) -> bool { p.widgets.is_empty() }
+/// True only when no widgets or panels (including absent sources) are saved.
+pub fn HudProfile.is_empty(p: HudProfile) -> bool { p.widgets.is_empty() && p.panels.is_empty() }
+
+/// Borrow panels in placement priority order. Hidden panels keep their place.
+pub fn HudProfile.panels(p: HudProfile) -> [HudPanel] from { p } { p.panels.view_of() }
+
+priv fn panel_slot(p: HudProfile, horizontal: Align, vertical: Align) -> Option<u64> {
+    for i in 0..p.panels.len() {
+        let at = p.panels[i].widget
+        if at.horizontal == horizontal && at.vertical == vertical { return .Some(i) }
+    }
+    .None
+}
+
+/// Find the player's panel at an anchor, independent of window size.
+pub fn HudProfile.panel(p: HudProfile, horizontal: Align, vertical: Align) -> Option<view HudPanel> from { p } {
+    .Some(p.panels[panel_slot(p, horizontal, vertical)?])
+}
+
+/// Append a source by its declared contract, not its current sample or an index.
+/// The same operation builds a preset or extends a player's draft.
+pub fn HudPanel.include<T>(mut panel: HudPanel, signal: Signal<T>, style: HudStyle = .Pair,
+    condition: HudCondition = .Always, caption: str = "") -> Result<(), HudError> {
+    if panel.lines.len() >= HUD_ROW_LIMIT { return .Err(.Full) }
+    if !fits_line(caption, HUD_CAPTION_LIMIT) { return .Err(.InvalidPanel) }
+    panel.lines.push(HudLine { source: signal.key().to_owned(), style, condition, caption: caption.clone() })
+    .Ok(())
+}
+
+// Profile edits need a typed refusal. Authors need the exact field to repair.
+priv struct PanelIssue { error: HudError, reason: str }
+
+priv fn validate_lines(scale: u32, lines: [HudLine]) -> Result<(), PanelIssue> {
+    if !valid_scale(scale) {
+        return .Err(PanelIssue { error: .InvalidScale, reason: "Expected scale from $MIN_WIDGET_SCALE to $MAX_WIDGET_SCALE" })
+    }
+    if lines.is_empty() || lines.len() > HUD_ROW_LIMIT {
+        let error = if lines.is_empty() { HudError.InvalidPanel } else { HudError.Full }
+        return .Err(PanelIssue { error, reason: "Use 1 to $HUD_ROW_LIMIT lines" })
+    }
+    for i in 0..lines.len() {
+        if !lines[i].source.valid() {
+            return .Err(PanelIssue { error: .InvalidKey, reason: "lines[$i].source needs an ID, kind and positive version" })
+        }
+        if !fits_line(lines[i].caption, HUD_CAPTION_LIMIT) {
+            return .Err(PanelIssue { error: .InvalidPanel, reason: "Use one line up to $HUD_CAPTION_LIMIT bytes for lines[$i].caption" })
+        }
+    }
+    .Ok(())
+}
+
+priv fn validate_preset(name: str, scale: u32, lines: [HudLine]) -> Result<(), PanelIssue> {
+    if name.trim_view().is_empty() || !fits_line(name, HUD_CAPTION_LIMIT) {
+        return .Err(PanelIssue { error: .InvalidPanel, reason: "Use a nonempty name on one line, up to $HUD_CAPTION_LIMIT bytes" })
+    }
+    validate_lines(scale, lines)
+}
+
+/// Take only the ordered readings and scale. Never share profile, anchor or visibility.
+pub fn HudPanel.preset(panel: HudPanel, name: str) -> Result<HudPreset, HudError> {
+    validate_preset(name, panel.widget.scale, panel.lines.view_of()).map_err { move problem => problem.error }?
+    .Ok(HudPreset { name: name.clone(), scale: panel.widget.scale, lines: panel.lines.clone() })
+}
+
+/// Copy a preset into an empty position. A hidden panel still owns its position.
+pub fn HudProfile.start_panel(mut p: HudProfile, preset: HudPreset, horizontal: Align, vertical: Align) -> Result<(), HudError> {
+    if panel_slot(p, horizontal, vertical).is_some() { return .Err(.Duplicate) }
+    validate_preset(preset.name, preset.scale, preset.lines.view_of()).map_err { move problem => problem.error }?
+    let widget = Widget { horizontal, vertical, visible: true, scale: preset.scale }
+    p.panels.push(HudPanel { widget, lines: preset.lines.clone() })
+    .Ok(())
+}
+
+/// Replace one panel atomically. Missing publishers are valid dormant sources.
+pub fn HudProfile.set_panel(mut p: HudProfile, move panel: HudPanel) -> Result<(), HudError> {
+    validate_lines(panel.widget.scale, panel.lines.view_of()).map_err { move problem => problem.error }?
+    if panel_slot(p, panel.widget.horizontal, panel.widget.vertical) is .Some(i) {
+        p.panels[i] = move panel
+    } else { p.panels.push(move panel) }
+    .Ok(())
+}
+
+/// Move between (horizontal, vertical) anchors without changing priority.
+/// A missing source or occupied destination leaves both positions untouched.
+@budget(max_heap_allocs: 0)
+pub fn HudProfile.move_panel(mut p: HudProfile, source: (Align, Align), destination: (Align, Align)) -> bool {
+    let (old_x, old_y) = source
+    let (x, y) = destination
+    let .Some(i) = panel_slot(p, old_x, old_y) else { return false }
+    if panel_slot(p, x, y).is_some() { return false }
+    p.panels[i].widget.horizontal = x
+    p.panels[i].widget.vertical = y
+    true
+}
+
+/// Remove only the panel at this anchor, never an independent widget.
+pub fn HudProfile.clear_panel(mut p: HudProfile, horizontal: Align, vertical: Align) -> bool {
+    let .Some(i) = panel_slot(p, horizontal, vertical) else { return false }
+    (try p.panels.remove(i)).is_ok()
+}
 
 /// Only an exact contract overrides the publisher's current default.
 @budget(max_heap_allocs: 0)
@@ -160,7 +280,10 @@ pub fn HudProfile.save(p: HudProfile, store: str -> bool) -> Result<(), HudError
     for i in 0..keys.len() {
         entries.push(HudEntry { key: keys[i].clone(), widget: values[i] })
     }
-    let encoded = std.json.encode(HudDocument { format: 1, owner: p.owner.clone(), entries: move entries })
+    let format = if p.panels.is_empty() { 1u32 } else { 2u32 }
+    let encoded = std.json.encode(HudDocument {
+        format, owner: p.owner.clone(), entries: move entries, panels: p.panels.clone()
+    })
     if encoded.len() > SAVE_LIMIT { return .Err(.TooLarge) }
     if !store(encoded) { return .Err(.Rejected) }
     .Ok(())

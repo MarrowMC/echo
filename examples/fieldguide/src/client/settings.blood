@@ -35,15 +35,15 @@ priv fn cycle_value(schema: content.CfgSchema, row: echo.Setting) -> Option<str>
 }
 
 priv fn settings_rows(mut editor: SettingsEditor, r: marrow.Rect) -> SettingAction needs { marrow.Ui } {
-    let x = r.x + 11.0f32
-    let w = r.w - 22.0f32
+    let body = page_body(r)
+    let x = body.x
+    let w = body.w
     let right = x + w
-    let query = editor.draft.query().to_owned()
-    let input = write_field("settings.search", query, "Find a setting...", 80, marrow.rect(x, r.y + 40.0f32, w - 25.0f32, 18.0f32), marrow.EDIT_FLAG_NO_HISTORY, true)
+    let input = search_field("settings.search", editor.draft.query().to_owned(), "Find a setting", body)
     let action = std.mem.replace(mut editor.pending, SettingAction.Idle)
     let submit = search_submit(mut editor.search, input, action is .Change)
     if action is .Change || action is .Idle { action = if submit { .Change } else { .Idle } }
-    let filter_changed = button("settings.clear", "x", right - 20.0f32, r.y + 39.0f32, 20.0f32, false) || input.changed
+    let filter_changed = button("settings.clear", "x", right - 20.0f32, body.y, 20.0f32, false) || input.changed
     if filter_changed && editor.visible {
         editor.draft.search(if input.changed { input.value } else { "" })
         editor.selected = 0
@@ -57,29 +57,29 @@ priv fn settings_rows(mut editor: SettingsEditor, r: marrow.Rect) -> SettingActi
     let step = std.f32.floor((r.h - 112.0f32) / 3.0f32)
     for i in 0..count {
         let .Some(row) = editor.draft.result(i) else { break }
-        let y = r.y + 65.0f32 + step * i.to_f32()
-        let selected = editor.selected == i
-        list_row(marrow.rect(x, y, w, step - 3.0f32), selected)
-        clipped("label.${row.key}", row.label, x + 8.0f32, y + 5.0f32, w - 130.0f32, if selected { TEAL } else { INK })
-        clipped("help.${row.key}", row.help, x + 8.0f32, y + 18.0f32, w - 130.0f32, MUTED)
-        let by = y + std.f32.floor((step - 23.0f32) / 2.0f32)
+        let y = body.y + 24.0f32 + step * i.to_f32()
+        let height = step - 4.0f32
+        let by = y + std.f32.floor((height - 20.0f32) / 2.0f32)
+        list_row(marrow.rect(x, y, w, height), editor.selected == i)
+        clipped("label.${row.key}", row.label, x + ROW_INSET, by, w - 120.0f32, INK)
+        clipped("help.${row.key}", row.help, x + ROW_INSET, by + 12.0f32, w - 120.0f32, MUTED)
         let value = if row.value == "true" { "On" } else if row.value == "false" { "Off" } else { row.value.clone() }
         if row.mode is .ReadOnly {
-            clipped("locked.${row.key}", "Read only: $value", right - 114.0f32, by + 6.0f32, 108.0f32, MUTED)
+            clipped("locked.${row.key}", "Read only: $value", right - 112.0f32, by + 6.0f32, 108.0f32, MUTED)
             continue
         }
-        if button("option.${row.key}", value, right - 114.0f32, by, 57.0f32, row.value != row.default_value) && selectable {
+        if button("option.${row.key}", value, right - 112.0f32, by, 56.0f32, row.value != row.default_value) && selectable {
             editor.selected = i
             action = .Change
         }
-        if button("reset.${row.key}", "Reset", right - 52.0f32, by, 46.0f32, false) && selectable {
+        if button("reset.${row.key}", "Reset", right - 52.0f32, by, 48.0f32, false) && selectable {
             editor.selected = i
             action = .Reset
         }
     }
-    let bottom = r.y + r.h - 29.0f32
+    let bottom = r.y + r.h - FOOTER
     let changed = editor.draft.changed()
-    let y = bottom - 14.0f32
+    let y = bottom - 12.0f32
     if !editor.error.is_empty() {
         clipped("settings.error", editor.error, x, y, w, RUST)
     } else if editor.draft.needs_restart() {
@@ -115,7 +115,7 @@ priv fn settings_frame(mut app: App, write: (u64, str) -> bool) -> bool from { w
     }
     paint_window(r, "Reader settings", sw, sh)
     let scope = if app.preferences is .World(_) { "Local world" } else { "Guide only" }
-    label("settings.scope", scope, r.x + r.w - 40.0f32 - width(scope), r.y + 13.0f32, BRASS)
+    label("settings.scope", scope, r.x + r.w - 40.0f32 - width(scope), r.y + HEADER_Y + 6.0f32, MUTED)
     if sh >= r.h + 45.0f32 && app.desk.style.key_hints {
         let hint = "Tab: Search   Arrows: Select   Enter: Change   F7: Reset   Esc: Cancel"
         key_hint("keys", hint, r, sw)

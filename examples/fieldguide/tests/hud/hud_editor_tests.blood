@@ -66,7 +66,48 @@ test "each HUD key and its visible control make the same change" {
                 assert edit_hud(mut editor, board) is .Stay
                 assert hud_widget(editor, board, 0) == expected
                 marrow.sim_advance_frame(sim)
+                if key == marrow.KEY_SPACE {
+                    assert edit_hud(mut editor, board) is .Stay
+                    assert glyph(sim, "widget.0.on") == "On" && !shown(sim, "widget.0.off")
+                    assert glyph(sim, "hud_toggle.text") == "Hide"
+                    marrow.sim_advance_frame(sim)
+                }
             }
+        }
+    }
+}
+
+test "anchor cells cover the same extent as the widget list even with pixel remainders" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let board = test_dashboard(true)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        for (w, h) in [(292i32, 228i32), (373, 243), (640, 360)] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.viewport_w = w
+                st.viewport_h = h
+            })
+            marrow.sim_advance_frame(sim)
+            assert edit_hud(mut editor, board) is .Stay
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                let cells = Vec.new<marrow.Rect>()
+                let list = Vec.new<marrow.Rect>()
+                let right = 0.0f32
+                for node in st.tree {
+                    if !(node.role is .Button) { continue }
+                    if node.id.starts_with("anchor.") { cells.push(node.bounds) }
+                    if node.id.starts_with("widget.") { list.push(node.bounds) }
+                    if node.id == "hud_grow" { right = node.bounds.x + node.bounds.w }
+                }
+                assert list.len() == 3 && cells.len() == 9
+                assert cells[0].y == list[0].y && cells[8].x + cells[8].w == right
+                assert cells[8].y + cells[8].h == list[2].y + list[2].h
+                for i in 0u64..9u64 {
+                    if i % 3 > 0 { assert cells[i].x > cells[i - 1].x + cells[i - 1].w }
+                    if i >= 3 { assert cells[i].y > cells[i - 3].y + cells[i - 3].h }
+                }
+            })
         }
     }
 }

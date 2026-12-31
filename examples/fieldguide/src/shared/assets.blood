@@ -14,6 +14,12 @@ priv fn read_catalog_index(mut data: Vec<u8>) -> Result<str, str> needs { marrow
     .Ok(move index)
 }
 
+priv fn load_snapshot(mut data: Vec<u8>) -> Result<echo.Snapshot, str> needs { marrow.Assets } {
+    let index = read_catalog_index(mut data)?
+    let draft = echo.Catalog.load(index, { name => read_asset(name, mut data) }).map_err { move issue => issue.describe() }?
+    .Ok(echo.Catalog.publish(move draft))
+}
+
 priv fn optional_document<T: std.Json>(path: str, mut data: Vec<u8>) -> Result<Option<T>, str> needs { marrow.Assets } {
     let .Some(text) = read_asset(path, mut data) else {
         let .Some(key) = echo.marrow_asset_hash(path) else { return .Err("Invalid guide asset: $path") }

@@ -44,6 +44,35 @@ priv fn bind_drawing(mut shown: Option<ShownBuild>, mut view: PlanView, key: ech
     false
 }
 
+// One section after wrapping. Its top is measured from the first section, so a longer
+// caption above moves the whole body without measuring it again.
+priv struct Passage {
+    y: f32
+    text_y: f32 = 0.0f32
+    flags: u8 = 0
+    h: f32 = 0.0f32
+    rows: Vec<str> = []
+    mark: str = ""
+    indent: f32 = 0.0f32
+    // A build belongs to its parent. Keep that key instead of searching on each draw.
+    build: Option<echo.Ref> = .None
+    link: Option<str> = .None
+}
+
+// The page drawn last. Any other page or screen drops it, and the next draw then starts at the
+// section the reader remembers rather than at an offset from before.
+priv struct Body {
+    page: Option<echo.Ref> = .None
+    locale: str = ""
+    width_px: f32 = 0.0f32
+    passages: Vec<Passage> = []
+    height: f32 = 0.0f32
+    lead: f32 = 0.0f32
+    offset: f32 = 0.0f32
+    view: f32 = 0.0f32
+    seek: Option<f32> = .None
+}
+
 priv struct Desk {
     book: Book
     art: Art
@@ -117,6 +146,7 @@ priv enum Action {
     Close
     Mods
     Settings
+    WriteCard
     Layout
     Projects
     Back
@@ -144,7 +174,7 @@ priv fn apply(mut desk: Desk, move action: Action) needs { marrow.Assets } {
         desk.plan = PlanView {}
     }
     match move action {
-        .Idle | .Close | .Mods | .Settings | .Layout | .Projects => (),
+        .Idle | .Close | .Mods | .Settings | .WriteCard | .Layout | .Projects => (),
         .Back => { let _ = desk.reader.back() },
         .Related => { let _ = desk.reader.open_related() },
         .Submit => { desk.enter = true },

@@ -14,6 +14,12 @@ priv fn read_frame(mut app: App, accepts: Accepts) -> bool needs { marrow.Core, 
     match move action {
         .Close => return false,
         .Mods => open_mods(mut app),
+        .WriteCard => {
+            leave_search(mut app.desk)
+            let block = if app.desk.inspected is .Some(link) { link.target.id.clone() } else { "" }
+            app.view = .Writing(start_writer(block))
+            app.accepts = .Neither
+        },
         .Settings => open_settings(mut app),
         .Layout => { leave_search(mut app.desk); app.view = .Layout },
         .Projects => { leave_search(mut app.desk); app.view = .Opening(current_scope()) },
@@ -46,7 +52,7 @@ priv fn keyboard(desk: Desk) -> Action needs { marrow.Input } {
         if marrow.Input.key_just_pressed(marrow.KEY_SPACE) { return .Toggle }
         if marrow.Input.key_just_pressed(marrow.KEY_R) { return .Replay }
         if !desk.body.passages.is_empty() {
-            let screenful = std.num.max(12.0f32, desk.body.view - 12.0f32)
+            let screenful = std.num.max(SECTION_LINE, desk.body.view - 2.0f32 * SECTION_LINE)
             if marrow.Input.key_just_pressed(marrow.KEY_DOWN) { return .Scroll(36.0f32) }
             if marrow.Input.key_just_pressed(marrow.KEY_UP) { return .Scroll(-36.0f32) }
             if marrow.Input.key_just_pressed(marrow.KEY_PAGE_DOWN) { return .Scroll(screenful) }

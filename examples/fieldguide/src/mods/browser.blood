@@ -39,31 +39,34 @@ priv fn status_label(item: echo.ModEntry) -> str {
 
 priv fn mod_rows(list: echo.ModDirectory, selected: u64, r: marrow.Rect) -> ModAction needs { marrow.Ui } {
     let count = list.count()
-    let x = r.x + 11.0f32
-    let w = r.w - 22.0f32
+    let body = page_body(r)
+    let x = body.x
+    let w = body.w
     let right = x + w
-    let bottom = r.y + r.h - 29.0f32
+    let bottom = r.y + r.h - FOOTER
     let per_page = std.f32.floor((r.h - 108.0f32) / 34.0f32).to_u64()
     let first = (selected / per_page) * per_page
     let last = std.num.min(count, first + per_page)
     let step = std.f32.floor((r.h - 108.0f32) / per_page.to_f32())
     let action = ModAction.Idle
-    label("mods.count", "$count found", right - 139.0f32, r.y + 13.0f32, SILVER)
+    label("mods.count", "$count found", right - 140.0f32, r.y + HEADER_Y + 6.0f32, MUTED)
     if count == 0 { label("mods.empty", "No matching mods", x, r.y + 79.0f32, MUTED) }
     for i in first..last {
         let .Some(item) = list.result(i) else { break }
-        let y = r.y + 65.0f32 + (i - first).to_f32() * step
+        let y = body.y + 24.0f32 + (i - first).to_f32() * step
         let active = selected == i
-        list_row(marrow.rect(x, y, w, step - 3.0f32), active)
+        let height = step - 4.0f32
+        let top = y + std.f32.floor((height - 20.0f32) / 2.0f32)
+        list_row(marrow.rect(x, y, w, height), active)
         let id = item.id
-        clipped("mods.name.$id", item.name, x + 7.0f32, y + 5.0f32, w - 151.0f32, if active { TEAL } else { INK })
-        clipped("mods.id.$id", id, x + 7.0f32, y + 18.0f32, w - 151.0f32, MUTED)
+        clipped("mods.name.$id", item.name, x + ROW_INSET, top, w - 148.0f32, INK)
+        clipped("mods.id.$id", id, x + ROW_INSET, top + 12.0f32, w - 148.0f32, MUTED)
         let version: str = if item.version.is_empty() { "Unknown" } else { item.version }
-        clipped("mods.version.$id", version, right - 140.0f32, y + 5.0f32, 74.0f32, INK)
-        clipped("mods.status.$id", status_label(item), right - 140.0f32, y + 18.0f32, 74.0f32,
+        clipped("mods.version.$id", version, right - 140.0f32, top, 74.0f32, INK)
+        clipped("mods.status.$id", status_label(item), right - 140.0f32, top + 12.0f32, 74.0f32,
             if item.status is .Enabled { MUTED } else { RUST })
         if list.provider(id).is_some() {
-            if button("mods.config.$id", "Settings", right - 60.0f32, y + 5.0f32, 54.0f32, active) { action = .Configure(i) }
+            if button("mods.config.$id", "Settings", right - 60.0f32, top, 56.0f32, active) { action = .Configure(i) }
         }
     }
     if first > 0 && button("mods.prev", "<", right - 100.0f32, bottom, 22.0f32, false) { action = .Select(first - per_page) }
@@ -90,12 +93,12 @@ priv fn browse_mods(mut b: ModBrowser, show_keys: bool) -> ModAction needs { mar
     let new_rows = std.mem.replace(mut b.rows_changed, false)
     b.visible = true
     paint_window(r, "Mods", sw, sh)
-    let x = r.x + 11.0f32
-    let right = r.x + r.w - 11.0f32
-    let bottom = r.y + r.h - 29.0f32
-    let field = marrow.rect(x, r.y + 40.0f32, r.w - 47.0f32, 18.0f32)
+    let body = page_body(r)
+    let x = body.x
+    let right = x + body.w
+    let bottom = r.y + r.h - FOOTER
     let search: Option<marrow.InputResult> = if b.data is .Ok(list) {
-        .Some(write_field("mods.search", list.query().to_owned(), "Find a mod, ID or version...", 80, field, marrow.EDIT_FLAG_NO_HISTORY, true))
+        .Some(search_field("mods.search", list.query().to_owned(), "Name, ID or version", body))
     } else { .None }
     let close = close_button(r)
     let back = button("mods.back", "< Guide", x, bottom, 58.0f32, false)
@@ -105,14 +108,14 @@ priv fn browse_mods(mut b: ModBrowser, show_keys: bool) -> ModAction needs { mar
         b.awaiting_host = status == marrow.CONFIG_OPEN_PENDING
         b.message = if b.awaiting_host { "Opening settings..." } else { config_message(status) }
     }
-    let refresh = tab("mods.refresh", "Refresh", right - 77.0f32, r.y + 7.0f32, 53.0f32)
+    let refresh = tab("mods.refresh", "Refresh", right - 80.0f32, r.y + HEADER_Y, 56.0f32)
     let reload = ready && (refresh || pending is .Refresh)
     let .Some(input) = move search else {
         if reload { return .Refresh }
-        if b.data is .Err(problem) { clipped("mods.error", problem, x, r.y + 62.0f32, r.w - 22.0f32, RUST) }
+        if b.data is .Err(problem) { clipped("mods.error", problem, x, body.y + 24.0f32, body.w, RUST) }
         return .Idle
     }
-    let clear = button("mods.clear", "x", right - 20.0f32, r.y + 39.0f32, 20.0f32, false)
+    let clear = button("mods.clear", "x", right - 20.0f32, body.y, 20.0f32, false)
     let submit = search_submit(mut b.search, input, pending is .Configure(_))
     let changed = ready && (input.changed || clear)
     if changed {
@@ -125,7 +128,7 @@ priv fn browse_mods(mut b: ModBrowser, show_keys: bool) -> ModAction needs { mar
     if reload { return .Refresh }
     let .Ok(rows) = b.data else { return .Idle }
     let action = mod_rows(rows, b.selected, r)
-    if !b.message.is_empty() { clipped("mods.message", b.message, x, bottom - 13.0f32, r.w - 22.0f32, RUST) }
+    if !b.message.is_empty() { clipped("mods.message", b.message, x, bottom - 12.0f32, body.w, RUST) }
     if show_keys && sh >= r.h + 45.0f32 {
         let hint = "Tab: Search   Arrows: Select   Enter: Settings   F5: Refresh   Esc: Back"
         key_hint("mods.keys", hint, r, sw)

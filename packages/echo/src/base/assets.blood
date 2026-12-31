@@ -43,6 +43,20 @@ priv fn segment(name: str) -> bool {
     true
 }
 
+priv fn invalid_document(id: str, move reason: str) -> Issue {
+    .InvalidExtension { id: id.clone(), origin: .None, reason: move reason }
+}
+
+// A standalone document has one author-facing location, even when it
+// publishes several fragments. Preserve the offending key on collisions.
+priv fn document_issue(name: str, move issue: Issue) -> Issue {
+    let reason = match move issue {
+        .InvalidExtension { reason, .. } => move reason,
+        other => other.describe(),
+    }
+    invalid_document(name, move reason)
+}
+
 // Keep authored records closed so typos cannot silently drop an optional
 // attachment. Extension payloads and dictionaries retain their own contracts.
 priv fn named_field(names: [str], key: str) -> bool {

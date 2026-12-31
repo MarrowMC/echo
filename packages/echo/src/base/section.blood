@@ -20,35 +20,6 @@ pub struct Section {
     pub subject: Option<Ref> = .None
 }
 
-/// The number a player reads on a step, starting at one, or None for any other section.
-/// A heading starts the count again. Notes and pictures between two steps do not.
-pub fn Page.step_number(page: Page, index: u64) -> Option<u64> {
-    let .Some(section) = page.sections.get_view(index) else { return .None }
-    if section.kind != .Step { return .None }
-    let number = 1u64
-    let i = index
-    while i > 0 {
-        i -= 1
-        let kind = page.sections[i].kind
-        if kind == .Heading { break }
-        if kind == .Step { number += 1 }
-    }
-    .Some(number)
-}
-
-/// Borrow the translated text of a section by position, or None past the end.
-pub fn Page.section_text(page: Page, index: u64) -> Option<view str> from { page } {
-    page.texts.get_view(index)
-}
-
-/// Position of a named section. Keep the name, not this number.
-pub fn Page.section_index(page: Page, id: str) -> Option<u64> {
-    for i in 0..page.sections.len() {
-        if page.sections[i].id == id { return .Some(i) }
-    }
-    .None
-}
-
 // Check the structure once. Every translation is checked against it separately.
 priv fn sections_problem(sections: Vec<Section>) -> Option<str> {
     if sections.len() > SECTION_LIMIT { return .Some("at most $SECTION_LIMIT sections fit on a page") }
@@ -68,20 +39,20 @@ priv fn sections_problem(sections: Vec<Section>) -> Option<str> {
 }
 
 // The text of an embed is what a player reads when nothing can draw it, so it is not optional.
-priv fn texts_problem(sections: Vec<Section>, edition: Edition) -> Option<str> {
+priv fn section_texts_problem(sections: Vec<Section>, locale: str, section_texts: Map<str, str>) -> Option<str> {
     for section in sections {
-        let .Some(text) = edition.texts.get_view(section.id) else {
-            return .Some("missing ${edition.locale} text for section ${section.id}")
+        let .Some(text) = section_texts.get_view(section.id) else {
+            return .Some("missing $locale text for section ${section.id}")
         }
-        if text.trim_view().is_empty() { return .Some("empty ${edition.locale} text for section ${section.id}") }
+        if text.trim_view().is_empty() { return .Some("empty $locale text for section ${section.id}") }
         if section.kind == .Heading && !fits_line(text, STEP_ID_LIMIT) {
             return .Some("heading ${section.id} must be one line of at most $STEP_ID_LIMIT UTF-8 bytes")
         }
     }
-    if edition.texts.len() != sections.len() {
-        for id in edition.texts.keys() {
+    if section_texts.len() != sections.len() {
+        for id in section_texts.keys() {
             let known = for section in sections { if section.id == id { break true } } else { false }
-            if !known { return .Some("${edition.locale} text for unknown section $id") }
+            if !known { return .Some("$locale text for unknown section $id") }
         }
     }
     .None

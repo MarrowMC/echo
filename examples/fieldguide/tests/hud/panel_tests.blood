@@ -1,0 +1,637 @@
+namespace fieldguide
+
+priv fn panel_row(id: str, caption: str = "") -> echo.HudLine {
+    echo.HudLine { source: echo.Ref { id: "fieldguide:$id", kind: "fieldguide:readout", version: 1 }, caption: caption.clone() }
+}
+
+priv fn add_test_panel(mut board: Dashboard, lines: Vec<echo.HudLine>, horizontal: echo.Align = .Start) {
+    let widget = echo.Widget { visible: true, horizontal }
+    assert board.profile.set_panel(echo.HudPanel { widget, lines: lines.clone() }).is_ok()
+    resolve_widgets(mut board)
+}
+
+test "panel rows share demand with standalone meters without making those widgets visible" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(true)?
+    let wrong = panel_row("timer")
+    wrong.source.version = 2
+    add_test_panel(mut board, [wrong, panel_row("timer", "Shift"), panel_row("materials"), panel_row("clock")])
+    add_test_panel(mut board, [panel_row("timer"), panel_row("materials")], .End)
+    let reads = 0u64
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_set_unix_time(sim, -1, 60)
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Ok(.None) })
+        overlay(mut board)
+        assert reads == 1 && board.occupied.len() == 2
+        assert !shown(sim, "hud.timer") && !shown(sim, "hud.materials")
+        assert !shown(sim, "panel.0.0.value") && glyph(sim, "panel.0.1.label") == "Shift"
+        assert glyph(sim, "panel.0.1.value") == "0:00" && glyph(sim, "panel.2.0.value") == "0:00"
+        assert glyph(sim, "panel.0.3.value") == "00:59"
+        assert board.meters[0].signal.read(board.frame).is_none()
+        let before = std.perf.heap_allocs()
+        for _ in 0..128 { sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) }) }
+        assert std.perf.heap_allocs() == before
+        marrow.sim_advance_frame(sim)
+        board.plans_retry = .Now
+        sample_dashboard(mut board, .Passive, { _ => reads += 1; .Err(.Unavailable) })
+        overlay(mut board)
+        assert reads == 2 && !shown(sim, "panel.0.2.value") && !shown(sim, "panel.2.1.value")
+        assert shown(sim, "panel.0.1.value")
+    }
+}
+
+test "world panel reads collapse conditional gaps and retire old samples on missing vitals" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(false)?
+    let food = panel_row("food", "Eat")
+    food.condition = .BelowHalf
+    food.style = .Gauge
+    add_test_panel(mut board, [food, panel_row("clock")])
+    provide { marrow.SimHost(sim) } {
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+        overlay(mut board)
+        assert !shown(sim, "panel.0.0.value") && shown(sim, "panel.0.1.value")
+        let short = board.occupied[0].h
+        for amount in [9u32, 10, 0, 21] {
+            marrow.sim_advance_frame(sim)
+            let vitals = marrow.player_vitals_empty()
+            vitals.food = amount
+            marrow.sim_set_player_vitals(sim, 0, if amount <= 20 { .Some(vitals) } else { .None })
+            inspect_block(mut board, .Passive)
+            sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+            overlay(mut board)
+            assert shown(sim, "panel.0.0.value") == (amount < 10)
+            if amount < 10 { assert glyph(sim, "panel.0.0.value") == "$amount / 20" }
+            assert (board.occupied[0].h > short) == (amount < 10)
+        }
+    }
+}
+
+priv fn panel_click(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut editor: HudEditor, board: Dashboard, id: str) needs { marrow.Core, marrow.Ui } {
+    assert shown(sim, id)
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, id)
+    assert edit_hud(mut editor, board) is .Stay
+    marrow.sim_advance_frame(sim)
+    assert edit_hud(mut editor, board) is .Stay
+}
+
+test "a player builds two panels and moves and removes rows without touching the accepted profile" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(true)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        inspect_block(mut board, .Widgets)
+        assert edit_hud(mut editor, board) is .Stay
+        for id in ["hud_panels", "panel.add", "panel.source.clock", "panel.add", "panel.source.food", "panel.style", "panel.condition", "panel.up"] {
+            panel_click(sim, mut editor, board, id)
+        }
+        let caption = input_ids(sim)[0].clone()
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert(caption.clone(), "Eat now")
+        })
+        marrow.sim_tap_key(sim, marrow.KEY_SPACE)
+        hud_keys(mut editor)
+        assert edit_hud(mut editor, board) is .Stay
+        let .Some(first) = editor.draft.panel(.Start, .Start) else { assert false; return }
+        assert first.widget.visible && first.lines.len() == 2
+        assert first.lines[0].caption == "Eat now" && first.lines[0].condition == .BelowHalf
+        assert first.lines[0].style == .Gauge && first.lines[1].source.id == "fieldguide:clock"
+        for id in ["panel.position", "panel.at.5", "panel.add", "panel.source.position", "panel.grow"] {
+            panel_click(sim, mut editor, board, id)
+        }
+        assert input_ids(sim)[0] != caption
+        assert editor.draft.panel(.End, .Center) is .Some(right) && right.widget.scale == 125 && right.lines[0].caption.is_empty()
+        panel_click(sim, mut editor, board, "panel.remove")
+        assert editor.draft.panel(.End, .Center).is_none() && editor.draft.panels().len() == 1
+        assert board.profile.is_empty()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "hud_cancel")
+        assert edit_hud(mut editor, board) is .Cancel && board.profile.is_empty()
+    }
+}
+
+test "clock and player readings honor midnight, negative chunks, reduced debug and missing data" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(false)?
+    add_test_panel(mut board, [panel_row("position"), panel_row("chunk"), panel_row("time"), panel_row("day"), panel_row("health")])
+    provide { marrow.SimHost(sim) } {
+        let player = marrow.player_vitals_empty()
+        player.health = 9.5f32
+        player.max_health = 20.0f32
+        marrow.sim_set_player_vitals(sim, 0, .Some(player))
+        let info = marrow.world_info_empty()
+        info.day_time = 18000
+        marrow.sim_set_world_info(sim, 0, info)
+        let debug = marrow.debug_overlay_state_empty()
+        marrow.sim_set_debug_overlay_state(sim, .Some(debug))
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.pos = marrow.Vec3d { x: -0.1f64, y: 70.75f64, z: -16.5f64 }
+        })
+        inspect_block(mut board, .Passive)
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+        overlay(mut board)
+        assert glyph(sim, "panel.0.0.value") == "-1  70  -17"
+        assert glyph(sim, "panel.0.1.value") == "-1  -2"
+        assert glyph(sim, "panel.0.2.value") == "00:00" && glyph(sim, "panel.0.3.value") == "1"
+        assert glyph(sim, "panel.0.4.value") == "10 / 20"
+        marrow.sim_advance_frame(sim)
+        debug.flags = marrow.DEBUG_STATE_REDUCED_DEBUG_INFO
+        marrow.sim_set_debug_overlay_state(sim, .Some(debug))
+        info.day_time = 24000
+        marrow.sim_set_world_info(sim, 0, info)
+        inspect_block(mut board, .Passive)
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+        overlay(mut board)
+        assert !shown(sim, "panel.0.0.value") && !shown(sim, "panel.0.1.value")
+        assert glyph(sim, "panel.0.2.value") == "06:00" && glyph(sim, "panel.0.3.value") == "2"
+    }
+}
+
+test "fresh FPS windows never report the reciprocal of a single frame or a paused interval" {
+    let rate = FrameRate {}
+    assert fps_sample(mut rate, 0).is_none()
+    for i in 1u64..50 { assert fps_sample(mut rate, i * 20000000).is_none() }
+    assert fps_sample(mut rate, 1000000000) is .Some(.Number(50))
+    assert fps_sample(mut rate, 1200000000) is .Some(.Number(50))
+    assert fps_sample(mut rate, 4000000000).is_none()
+    assert fps_sample(mut rate, 0).is_none()
+    assert fps_sample(mut rate, 1500000000) is .Some(.Number(1))
+    assert local_clock(0, -30) == .Time(1410)
+    assert local_clock(-1, 0) == .Time(1439)
+    assert local_clock(86399, 1) == .Time(0)
+}
+
+test "a missing or clockless world cannot replay the previous frame or invent dawn" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(false)?
+    add_test_panel(mut board, [panel_row("day"), panel_row("time")])
+    provide { marrow.SimHost(sim) } {
+        let info = marrow.world_info_empty()
+        info.day_time = 23999
+        marrow.sim_set_player_vitals(sim, 0, .Some(marrow.player_vitals_empty()))
+        marrow.sim_set_world_info(sim, 0, info)
+        inspect_block(mut board, .Passive)
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+        overlay(mut board)
+        assert glyph(sim, "panel.0.1.value") == "05:59"
+        marrow.sim_advance_frame(sim)
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+        overlay(mut board)
+        assert board.occupied.is_empty() && !shown(sim, "panel.0.0.value")
+        let nether = WorldFrame { player: .Some(marrow.player_vitals_empty()), dimension: .Some(-1), info: .Some(marrow.world_info_empty()) }
+        assert world_reading(nether, .Time).is_none() && world_reading(nether, .Day).is_none()
+    }
+}
+
+test "hidden panels request no samples and exact source versions rebind on return" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(true)?
+    let panel = echo.HudPanel { widget: echo.Widget {}, lines: [panel_row("materials"), panel_row("health")] }
+    assert board.profile.set_panel(panel.clone()).is_ok()
+    resolve_widgets(mut board)
+    provide { marrow.SimHost(sim) } {
+        inspect_block(mut board, .Passive)
+        assert !board.demand.vitals
+        sample_dashboard(mut board, .Passive, { _ => assert false; .Ok(.None) })
+        overlay(mut board)
+        assert board.occupied.is_empty()
+        panel.widget.visible = true
+        panel.lines[0].source.version = 99
+        assert board.profile.set_panel(panel.clone()).is_ok()
+        resolve_widgets(mut board)
+        assert board.demand.vitals
+        assert !board.meters[2].in_panel
+        panel.lines[0].source.version = 1
+        assert board.profile.set_panel(move panel).is_ok()
+        resolve_widgets(mut board)
+        assert board.meters[2].in_panel && !board.meters[2].widget.visible
+    }
+}
+
+test "a player can move a whole panel and recover from a refused save without losing the draft" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(true)?
+    add_test_panel(mut board, [panel_row("timer", "Watch")])
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        for id in ["hud_panels", "panel.position", "panel.move", "panel.at.7"] {
+            panel_click(sim, mut editor, board, id)
+        }
+        let client = Client { screen: .Layout(move editor) }
+        let scope = current_scope()
+        for accept in [false, true] {
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, "hud_apply")
+            dashboard_pass(mut board, mut client, scope, { _ => .Ok(.None) }, { _, _ => accept })
+            assert board.profile.panel(.Start, .Start).is_some() != accept
+            assert board.profile.panel(.Center, .End).is_some() == accept
+            if !accept {
+                assert client.screen is .Layout(draft) && !draft.error.is_empty() && draft.composer.is_some()
+            }
+        }
+        assert client.screen is .Closed
+        marrow.sim_advance_frame(sim)
+        dashboard_pass(mut board, mut client, scope, { _ => assert false; .Ok(.None) }, { _, _ => false })
+        assert glyph(sim, "panel.7.0.label") == "Watch" && !shown(sim, "panel.0.0.label")
+    }
+}
+
+test "the widget editor does not poll the panel palette and a missing binding stays dormant" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(true)?
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_set_player_vitals(sim, 0, .Some(marrow.player_vitals_empty()))
+        inspect_block(mut board, .Widgets)
+        assert board.world.player.is_none()
+        let editor = HudEditor { draft: board.profile.clone() }
+        let client = Client { screen: .Layout(move editor) }
+        dashboard_pass(mut board, mut client, current_scope(), { _ => .Ok(.None) }, { _, _ => false })
+        for i in board.widget_count..board.meters.len() {
+            assert board.meters[i].signal.read(board.frame).is_none()
+        }
+    }
+}
+
+test "eight ordered rows page at minimum scale and a caption cannot cross into another row" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(false)?
+    let lines = Vec.new<echo.HudLine>()
+    for i in 0u64..8u64 { lines.push(panel_row("timer", "Watch $i")) }
+    add_test_panel(mut board, lines)
+    let editor = HudEditor { draft: board.profile.clone() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+    })
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        panel_click(sim, mut editor, board, "hud_panels")
+        assert !shown(sim, "panel.add") && shown(sim, "panel.next")
+        let first = input_ids(sim)[0].clone()
+        panel_click(sim, mut editor, board, "panel.next")
+        assert !shown(sim, "panel.row.0") && glyph(sim, "panel.row.7.name") == "Watch 7"
+        assert !shown(sim, "panel.add") && shown(sim, "panel.prev")
+        let second = input_ids(sim)[0].clone()
+        assert second != first
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert(second.clone(), std.text.repeat("海", 17))
+        })
+        marrow.sim_click(sim, "hud_apply")
+        assert edit_hud(mut editor, board) is .Stay && shown(sim, "panel.error")
+        assert editor.draft.panels()[0].lines[4].caption == "Watch 4"
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert(second.clone(), "Spare")
+        })
+        marrow.sim_click(sim, "panel.up")
+        assert edit_hud(mut editor, board) is .Stay
+        let ordered = editor.draft.panels()[0].lines
+        assert ordered[3].caption == "Spare" && ordered[4].caption == "Watch 3" && ordered[0].caption == "Watch 0"
+    }
+}
+
+test "a narrow panel can drop a caption but never clip a quantity into a smaller number" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(true)?
+    add_test_panel(mut board, [panel_row("materials", "Work still on the bench")])
+    update_meter(mut board.meters[2], board.frame, .Some(.Materials { ready: 111, total: 999 }))
+    provide { marrow.SimHost(sim) } {
+        let exact = width("111 / 999 ready").to_i32() + 32
+        for size in [exact - 1, exact, 500i32] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = size })
+            marrow.sim_advance_frame(sim)
+            overlay(mut board)
+            assert shown(sim, "panel.0.0.value") == (size >= exact)
+            assert board.occupied.len() == (if size >= exact { 1u64 } else { 0u64 })
+            if size >= exact { assert glyph(sim, "panel.0.0.value") == "111 / 999 ready" }
+        }
+    }
+}
+
+test "a full project tally has the same readability floor as a panel value" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(true)?
+    board.meters[2].widget = echo.Widget { visible: true }
+    update_meter(mut board.meters[2], board.frame, .Some(.Materials { ready: 1024, total: 2048 }))
+    provide { marrow.SimHost(sim) } {
+        let need = width("1024 / 2048 ready") + 16.0f32
+        overlay(mut board)
+        assert board.occupied.len() == 1 && board.occupied[0].w >= need
+        assert glyph(sim, "hud.materials") == "1024 / 2048 ready"
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.viewport_w = need.to_i32() + 15 })
+        overlay(mut board)
+        assert !shown(sim, "hud.materials") && board.occupied.is_empty()
+    }
+}
+
+test "first caption keystrokes survive a rebind but a stale Apply cannot commit them" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(false)?
+    add_test_panel(mut board, [panel_row("timer"), panel_row("clock")])
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        panel_click(sim, mut editor, board, "hud_panels")
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "panel.row.1")
+        assert edit_hud(mut editor, board) is .Stay
+        let .Some(binding) = editor.composer else { assert false; return }
+        let input = binding.input.clone()
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert(input.clone(), "W")
+        })
+        marrow.sim_click(sim, "hud_apply")
+        assert edit_hud(mut editor, board) is .Stay
+        marrow.sim_advance_frame(sim)
+        marrow.sim_click(sim, "hud_apply")
+        assert edit_hud(mut editor, board) is .Apply
+        assert editor.draft.panels()[0].lines[1].caption == "W"
+        assert editor.draft.panels()[0].lines[0].caption == ""
+    }
+}
+
+test "an invalid label can be reverted alone without throwing away other pending edits" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(false)?
+    add_test_panel(mut board, [panel_row("timer", "Watch")])
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        panel_click(sim, mut editor, board, "hud_panels")
+        panel_click(sim, mut editor, board, "panel.grow")
+        let id = input_ids(sim)[0].clone()
+        marrow.sim_advance_frame(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.input_values.insert(id.clone(), std.text.repeat("x", 49))
+        })
+        assert edit_hud(mut editor, board) is .Stay && shown(sim, "panel.error")
+        panel_click(sim, mut editor, board, "panel.revert")
+        assert !shown(sim, "panel.error") && input_ids(sim)[0] != id
+        assert editor.draft.panels()[0].widget.scale == 125
+        assert editor.draft.panels()[0].lines[0].caption == "Watch"
+    }
+}
+
+test "starter panels offer only bound readings, never overwrite an occupied anchor and use normal drafts" {
+    for inspection in [false, true] {
+        for saved in [false, true] {
+            let sim = marrow.sim_new()
+            defer marrow.sim_close(move sim)
+            bind_world(sim, "dock")
+            let board = test_dashboard(saved)?
+            let editor = HudEditor { draft: board.profile.clone() }
+            provide { marrow.SimHost(sim) } {
+                if inspection { inspect_block(mut board, .Widgets) }
+                assert edit_hud(mut editor, board) is .Stay
+                panel_click(sim, mut editor, board, "hud_panels")
+                assert shown(sim, "starter.time") && shown(sim, "starter.performance")
+                assert shown(sim, "starter.travel") == inspection && shown(sim, "starter.survival") == inspection
+                assert shown(sim, "starter.build") == saved
+                panel_click(sim, mut editor, board, "starter.time")
+                assert board.profile.is_empty() && !shown(sim, "starter.performance")
+                assert editor.draft.panels().len() == 1 && editor.draft.panels()[0].widget.visible
+                assert editor.draft.panels()[0].lines[0].source.id == "fieldguide:clock"
+                assert editor.draft.panels()[0].lines[1].source.id == "fieldguide:timer"
+                panel_click(sim, mut editor, board, "panel.down")
+                assert editor.draft.panels()[0].lines[0].source.id == "fieldguide:timer"
+                panel_click(sim, mut editor, board, "panel.position")
+                panel_click(sim, mut editor, board, "panel.at.5")
+                panel_click(sim, mut editor, board, if inspection { "starter.survival" } else { "starter.performance" })
+                assert editor.draft.panels().len() == 2 && !shown(sim, "starter.time")
+                if inspection {
+                    let lines = editor.draft.panels()[1].lines
+                    assert lines.len() == 3 && lines[0].style == .Gauge
+                    assert lines[2].source.id == "fieldguide:air" && lines[2].condition == .NotFull
+                }
+                assert board.profile.is_empty()
+            }
+        }
+    }
+}
+
+priv fn click_session(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    assert shown(sim, id)
+    marrow.sim_advance_frame(sim)
+    marrow.sim_click(sim, id)
+    draw_session()
+    marrow.sim_advance_frame(sim)
+    draw_session()
+}
+
+test "pack starters page at minimum size and copy only complete compatible presentations into the draft" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let watch = """
+    {"name":"Night watch","scale":125,"lines":[
+      {"source":{"id":"fieldguide:clock","kind":"fieldguide:readout","version":1},"caption":"Local"},
+      {"source":{"id":"fieldguide:timer","kind":"fieldguide:readout","version":1},"style":"Value"}]}
+    """
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 292
+        st.viewport_h = 228
+        let names = Vec.new<str>()
+        for (id, raw) in [
+            ("a", watch.replace("fieldguide:timer", "fieldguide:food")),
+            ("b", watch.replace("version\":1", "version\":2")),
+            ("c", watch.replace("\"Value\"", "\"Gauge\"")),
+            ("d", watch.replace("\"style\":\"Value\"", "\"condition\":\"Full\"")),
+            ("e", watch.replace("fieldguide:readout", "other:readout")),
+            ("f", watch.replace("Local", "First")), ("g", watch.replace("Local", "Second")),
+            ("h", watch.replace("Local", "Third")), ("i", watch.clone())
+        ] {
+            names.push("$id:watch.json")
+            st.assets.insert(std.hash.xxh64("assets/$id/watch.json", 0), std.bytes.of_str(raw))
+        }
+        let index = echo.index_json([], names)
+        st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), std.bytes.of_str(index))
+    })
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, "edit_hud")
+        click_session(sim, "hud_panels")
+        assert shown(sim, "starter.time") && shown(sim, "starter.next") && !shown(sim, "starter.prev")
+        assert glyph(sim, "starter.pack.f:watch#panel.title") == "Night watch"
+        assert glyph(sim, "starter.pack.f:watch#panel.summary").contains("f:watch")
+        assert shown(sim, "starter.pack.h:watch#panel") && !shown(sim, "starter.pack.i:watch#panel")
+        click_session(sim, "starter.next")
+        assert !shown(sim, "starter.next") && !shown(sim, "starter.time")
+        click_session(sim, "starter.prev")
+        assert shown(sim, "starter.time")
+        click_session(sim, "starter.next")
+        click_session(sim, "starter.pack.i:watch#panel")
+        assert glyph(sim, "panel.row.0.name") == "Local" && glyph(sim, "panel.scale") == "125%"
+        click_session(sim, "panel.row.1")
+        assert glyph(sim, "panel.style.text") == "Value only"
+        click_session(sim, "panel.up")
+        click_session(sim, "hud_apply")
+        assert !captured(sim) && glyph(sim, "panel.0.1.label") == "Local"
+        assert !shown(sim, "panel.0.0.label") && shown(sim, "panel.0.0.value")
+        on_shutdown()
+    }
+}
+
+test "sharing copies only the selected draft after the last edit and never treats stale clicks as consent" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(true)?
+    add_test_panel(mut board, [panel_row("timer", "Old"), panel_row("clock")])
+    add_test_panel(mut board, [panel_row("materials", "Private")], .End)
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        panel_click(sim, mut editor, board, "hud_panels")
+        assert shown(sim, "panel.share")
+        fill_inputs(sim, ["Lunch break"])
+        marrow.sim_click(sim, "panel.share")
+        assert edit_hud(mut editor, board) is .Stay
+        marrow.sim_advance_frame(sim)
+        assert edit_hud(mut editor, board) is .Stay && !shown(sim, "preset.copy")
+        fill_inputs(sim, ["Cafe"])
+        marrow.sim_click(sim, "preset.copy")
+        assert edit_hud(mut editor, board) is .Stay && shown(sim, "preset.copy")
+        assert marrow.sim_clipboard(sim).is_empty()
+        fill_inputs(sim, ["Café"])
+        marrow.sim_click(sim, "preset.copy")
+        assert edit_hud(mut editor, board) is .Stay
+        let raw = marrow.sim_clipboard(sim)
+        let files = Map.new<str, str>()
+        files.insert("kitchen:break.json", raw.clone())
+        let .Ok((_, catalog)) = echo.index_content([], files) else { assert false; return }
+        let snapshot = echo.Catalog.publish(move catalog)
+        let offers = snapshot.hud_presets()
+        assert offers.len() == 1 && offers[0].key.id == "kitchen:break#panel"
+        let expected = echo.HudPreset { name: "Café", lines: [panel_row("timer", "Lunch break"), panel_row("clock")] }
+        assert offers[0].preset == expected && !raw.contains("Private") && !raw.contains("owner")
+        fill_inputs(sim, [std.text.repeat("界", 17)])
+        marrow.sim_click(sim, "preset.copy")
+        assert edit_hud(mut editor, board) is .Stay && !shown(sim, "preset.copy") && shown(sim, "preset.error")
+        assert marrow.sim_clipboard(sim) == raw
+        panel_click(sim, mut editor, board, "panel.back")
+        assert glyph(sim, "panel.row.0.name") == "Lunch break"
+        assert board.profile.panels()[0].lines[0].caption == "Old"
+    }
+}
+
+test "arranging and sharing a panel touch neither live player data nor the notebook" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    let board = test_dashboard(true)?
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        let vitals = marrow.player_vitals_empty()
+        vitals.food = 12
+        marrow.sim_set_player_vitals(sim, 0, .Some(vitals))
+        inspect_block(mut board, .Widgets)
+        assert edit_hud(mut editor, board) is .Stay
+        for (click, live) in [("hud_panels", false), ("panel.add", true), ("panel.source.food", true),
+            ("panel.share", false), ("panel.back", true), ("panel.position", false), ("panel.move", false), ("panel.back", true)] {
+            panel_click(sim, mut editor, board, click)
+            let screen = Screen.Layout(move editor)
+            let pass = hud_pass(screen)
+            inspect_block(mut board, pass)
+            assert board.world.player.is_some() == live
+            board.plans_retry = .Now
+            let reads = 0u64
+            sample_dashboard(mut board, pass, { _ => reads += 1; .Ok(.None) })
+            assert reads == (if live { 1u64 } else { 0u64 })
+            let .Some(slot) = source_index(board.meters.view_of(), panel_row("food").source) else { assert false; return }
+            assert board.meters[slot].signal.read(board.frame).is_some() == live
+            if live { assert board.meters[slot].text == "12 / 20" }
+            let .Layout(next) = move screen else { assert false; return }
+            editor = move next
+        }
+    }
+}
+
+test "a scope change on the copy frame cannot export the previous player's draft" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, "edit_hud")
+        for id in ["hud_panels", "panel.add", "panel.source.timer", "panel.share"] { click_session(sim, id) }
+        assert glyph(sim, "preset.size") == "1 row, 100%"
+        fill_inputs(sim, ["Night"])
+        draw_session()
+        assert shown(sim, "preset.copy")
+        marrow.sim_advance_frame(sim)
+        bind_profile(sim, "crew")
+        marrow.sim_click(sim, "preset.copy")
+        draw_session()
+        assert marrow.sim_clipboard(sim).is_empty() && !shown(sim, "preset.copy")
+        assert marrow.Core.state_handle_get() == 0
+        // The host acknowledges the queued screen close on the next frame.
+        marrow.sim_advance_frame(sim)
+        assert !marrow.Ui.gui_screen_open()
+    }
+}
+
+test "the active guide supplies the current offer even after an earlier HUD lookup" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "dock")
+    install_card(sim)
+    provide { marrow.SimHost(sim) } {
+        press_binding(sim, "edit_hud")
+        click_session(sim, "hud_panels")
+        click_session(sim, "starter.time")
+        click_session(sim, "hud_apply")
+        assert shown(sim, "panel.0.0.value")
+        let subject = echo.Ref { id: "demo:timber", kind: "minecraft:block", version: 1 }
+        let index = echo.index_json([subject], ["mill:shift.json", "trees:logs.json"])
+        let preset = echo.HudPreset { name: "Fresh", lines: [panel_row("timer", "Now")] }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.assets.insert(std.hash.xxh64("assets/fieldguide/catalog.json", 0), std.bytes.of_str(index))
+            st.assets.insert(std.hash.xxh64("assets/mill/shift.json", 0), std.bytes.of_str(std.json.encode(preset)))
+        })
+        press_binding(sim, "open_guide")
+        assert glyph(sim, "error") == ""
+        assert shown(sim, "hud_layout")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.assets.clear() })
+        click_session(sim, "hud_layout")
+        click_session(sim, "hud_panels")
+        assert glyph(sim, "panel.row.0.name") == "Local time"
+        click_session(sim, "panel.position")
+        click_session(sim, "panel.at.4")
+        assert glyph(sim, "starter.pack.mill:shift#panel.title") == "Fresh"
+        click_session(sim, "starter.pack.mill:shift#panel")
+        assert glyph(sim, "panel.row.0.name") == "Now"
+        click_session(sim, "hud_cancel")
+        assert shown(sim, "search")
+        on_shutdown()
+    }
+}

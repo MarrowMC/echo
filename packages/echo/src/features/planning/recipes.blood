@@ -11,7 +11,12 @@ pub fn Catalog.add_recipe(mut c: Catalog, anchor: Ref, recipe: Recipe) -> Result
 
 // The asset decoder can transfer its ingredient list without a second copy.
 priv fn register_recipe(mut c: Catalog, anchor: Ref, move recipe: Recipe) -> Result<(), Issue> {
-    if !valid_recipe(recipe, false) { return .Err(.InvalidRecipe(recipe.key.id.clone())) }
+    if recipe_problem(recipe, false).is_some() { return .Err(.InvalidRecipe(recipe.key.id.clone())) }
+    attach_recipe(mut c, anchor, move recipe)
+}
+
+// Cards validate every fragment together, before the first edge is inserted.
+priv fn attach_recipe(mut c: Catalog, anchor: Ref, move recipe: Recipe) -> Result<(), Issue> {
     c.add(recipe.key, .Some(anchor.clone()))?
     append_group(mut c.recipes, anchor, move recipe)
     .Ok(())

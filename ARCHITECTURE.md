@@ -20,11 +20,12 @@ packages/echo/              One capability-free library
   src/features/             guide/  planning/  rules/  ui/
   src/assembly/             Decode cards, declarations, blueprints and lesson documents
   tests/                    Internal tests by core, feature and assembly boundary
-examples/                   Playable clients and a standalone research program
+examples/                   Playable clients and standalone Blood consumers
   fieldguide/src/           client/  hooks/  hud/  mods/  projects/  reader/  shared/
   inspector/src/            Inspector logic and selectable hooks/
   station/src/              Host events, observations and reports
   research/src/             Standalone rules consumer
+  workshop/                 Exportable developer starter, built and tested in this workspace
   content/  starter/        Authored assets, not library code
 tests/                     Independent consumers and integration inputs
   reader/                   Contract tests by domain; imports public Echo only
@@ -101,7 +102,15 @@ Echo owns how players arrange, read and interact with information. Marrow owns g
 
 **Implemented:** [panels](docs/library.md#place-a-panel), [typed signals and HUD profiles](docs/library.md#share-a-live-value) are pure Blood. The inspector and field guide share placement rules. In the guide, the editor and overlay share one dashboard; the overlay never owns input. Only the world-save entry point reads the saved checklist. A widget resolves against its exact publisher contract, not its position in the editor.
 
+**Player panels:** [The profile](packages/echo/src/features/ui/hud.blood) owns the nine positions, ordered rows and atomic document. [Row conditions](packages/echo/src/base/readout.blood) depend only on a provider's level, not its text. The [editor](examples/fieldguide/src/hud/panel_editor.blood) works on the same draft as the standalone widgets. The [binder](examples/fieldguide/src/hud/panels.blood) resolves exact references into meter indexes only when a catalog or profile changes. It never serializes those indexes. Missing sources remain in the document, not in the draw list.
+
+**Portable presets:** [Publisher documents](packages/echo/src/assembly/presets.blood) are catalog roots. The filename supplies identity. A [preset](packages/echo/src/base/readout.blood) contains a name, rows and scale, never layout ownership or live data. The [picker](examples/fieldguide/src/hud/starters.blood) filters against this client's actual signal contracts before offering a preset. Built-ins and imports use the same empty-position operation. After that, only the player owns the copy.
+
+**Sampling:** [The dashboard](examples/fieldguide/src/hud/dashboard.blood) takes no live samples while browsing presets, positioning panels or sharing. The source picker and row editor still show live values. A [world snapshot](examples/fieldguide/src/hud/world_readings.blood) belongs to one pass, and only the inspection bindings may request it. After sampling, every panel consumes the same current-frame [readings](examples/fieldguide/src/hud/readings.blood). A missing value removes its row before placement. Only the field guide chooses the palette, text, gauges and hotbar reservation.
+
 **Block inspection:** The [optional client adapter](examples/fieldguide/src/shared/inspection.blood) reads Marrow’s crosshair and one loaded state. Echo turns the registry name into the same public subject used by the reader. [Inspection providers](packages/echo/src/features/ui/inspection.blood) are additive: they reuse the validation behind a single typed binding, but deliver every compatible direct offer in ID order. The field guide owns the text and layout; it never treats what a client sees as proof for a quest. No second mod or input binding is required.
+
+**Card authoring:** The in-game [writer](examples/fieldguide/src/client/card_editor.blood) compiles edited bytes through [the same card importer](packages/echo/src/assembly/cards.blood) as the offline preview. Its draft belongs to the active screen, never the world or published catalog. The publisher path determines the final identity. A page, tip and checklist commit together as distinct declarations; a typo or collision rejects all three. The [developer starter](tools/echo_verify/src/packs/starter.blood) copies the tested workshop and library, not a second implementation.
 
 **Input:** The [field guide](examples/fieldguide/src/client/controls.blood) declares the two opening actions. Marrow and Minecraft own key assignment, persistence and conflict display. The guide checks action edges, not raw G or H. The guide, settings, notebook and layout editor share one host screen across nested returns. The background HUD never opens a screen. The client checks its ownership before releasing that screen, never closing an unrelated menu. Ordinary input must reach focused widgets; the native screen isolates gameplay.
 

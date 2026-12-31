@@ -3,6 +3,7 @@ Workspace {
     members: [
         "packages/echo",
         "examples/research",
+        "examples/workshop",
         "tests/reader",
         "tools/echo_index",
         "tools/echo_index_lib",

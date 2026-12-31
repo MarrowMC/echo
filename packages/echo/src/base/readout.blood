@@ -1,0 +1,53 @@
+namespace echo
+
+/// A ratio supplied alongside a signal's display text. Zero capacity means
+/// unknown, not empty. Providers may report overfill without losing the value.
+@derive(Copy, Eq)
+pub struct HudLevel {
+    pub value: u64
+    pub total: u64
+}
+
+/// Presentation hints for a renderer. A gauge still has a readable value.
+@derive(Copy, Eq, std.Json)
+pub enum HudStyle { Pair, Value, Gauge }
+
+/// Applied only after a current-frame reading exists.
+@derive(Copy, Eq, std.Json)
+pub enum HudCondition { Always, BelowHalf, NotFull, Full }
+
+/// One authored row. Bind the exact signal contract, never the translated
+/// label or its position in a provider list. An empty caption uses its label.
+@derive(Eq, std.Json)
+pub struct HudLine {
+    pub source: Ref
+    @std.Json(omit_empty)
+    pub caption: str = ""
+    pub style: HudStyle = .Pair
+    pub condition: HudCondition = .Always
+}
+
+/// Test a present reading without floating-point rounding, even at u64::MAX.
+@budget(max_heap_allocs: 0)
+pub fn HudLine.matches(line: HudLine, level: Option<HudLevel>) -> bool {
+    if line.condition == .Always { return true }
+    let .Some(n) = level else { return false }
+    if n.total == 0 { return false }
+    match line.condition {
+        .BelowHalf => n.value < n.total && n.value < n.total - n.value,
+        .NotFull => n.value < n.total,
+        .Full => n.value >= n.total,
+        .Always => true,
+    }
+}
+
+/// Portable panel content. The player, not the publisher, chooses its position and visibility.
+@derive(Eq, std.Json)
+pub struct HudPreset {
+    pub name: str
+    pub lines: Vec<HudLine>
+    pub scale: u32 = 100
+}
+
+/// The file or Blood publisher owns the key, never the portable content.
+pub struct HudOffer { pub key: Ref, pub preset: HudPreset }

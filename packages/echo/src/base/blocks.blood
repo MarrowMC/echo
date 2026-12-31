@@ -7,7 +7,7 @@ pub struct BlockState {
     priv properties: Map<str, str>
 }
 
-priv fn valid_block_id(id: str) -> bool {
+priv fn valid_registry_id(id: str) -> bool {
     if !qualified(id, false) { return false }
     let path = false
     for c in id.chars() {
@@ -16,6 +16,24 @@ priv fn valid_block_id(id: str) -> bool {
         if !path || c != '/' { return false }
     }
     true
+}
+
+/// Readable fallback for a registry ID, not a translation or a registered name.
+pub fn registry_label(id: str) -> str {
+    let .Ok(colon) = try id.find(":") else { return id.clone() }
+    let text = std.bytes.of_str(id)
+    let initial = true
+    for i in colon + 1..text.len() {
+        let ch = text[i]
+        if ch == '_' || ch == '/' {
+            text[i] = ' '
+            initial = true
+        } else {
+            if initial && ch >= 'a' && ch <= 'z' { text[i] = ch - 32 }
+            initial = false
+        }
+    }
+    (try std.text.from_utf8_slice(text.view_of()[colon + 1..text.len()])).ok() ?? id.clone()
 }
 
 priv fn property_token(text: str) -> bool {
@@ -35,7 +53,7 @@ pub fn BlockState.parse(name: str) -> Option<BlockState> {
     let raw: [u8] = name
     let open = (try name.find("[")).ok() ?? name.len()
     let id: str = name[0..open]
-    if !valid_block_id(id) { return .None }
+    if !valid_registry_id(id) { return .None }
     let properties = Map.new<str, str>()
     if open < name.len() {
         if raw[raw.len() - 1] != ']' || open + 2 >= raw.len() { return .None }

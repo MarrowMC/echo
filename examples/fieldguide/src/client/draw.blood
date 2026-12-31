@@ -20,24 +20,37 @@ priv fn save_layout(draft: echo.HudProfile, scope: SaveScope, write: (u64, str) 
     }
 }
 
+priv fn hud_pass(screen: Screen) -> HudPass {
+    if screen is .Closed { return .Passive }
+    let .Layout(editor) = screen else { return .Widgets }
+    let .Some(edit) = editor.composer else { return .Widgets }
+    match edit.page {
+        .Sources => .Panels,
+        .Rows => if panel_at(editor.draft, edit.anchor).is_some() { .Panels } else { .Presets },
+        .Positions | .Move | .Share(_) => .Arrange,
+    }
+}
+
 priv fn dashboard_pass(
     mut board: Dashboard, mut client: Client, scope: SaveScope,
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool
 ) from { read, write } needs { marrow.Core, marrow.Ui } {
-    if client.screen is .Closed {
+    let pass = hud_pass(client.screen)
+    if pass == .Passive {
         if board.visible {
-            sample_dashboard(mut board, false, read)
+            sample_dashboard(mut board, pass, read)
             overlay(mut board)
         }
         return
     }
     if client.screen is .OpenLayout(_) {
         board.clock = FrameClock {}
+        board.rate = FrameRate {}
         client.screen = .Layout(HudEditor { draft: board.profile.clone() })
     }
     let .Layout(editor) = std.mem.replace(mut client.screen, Screen.Closed) else { return }
     marrow.Ui.capture_mouse()
-    sample_dashboard(mut board, true, read)
+    sample_dashboard(mut board, pass, read)
     match edit_hud(mut editor, board) {
         .Stay => { client.screen = .Layout(move editor); return },
         .Cancel => (),
@@ -87,8 +100,8 @@ priv fn take_dashboard(
 priv fn draw_dashboard(
     mut client: Client, persistent: bool,
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
-    inspection: bool, inspect: (mut Dashboard, bool) -> ()
-) from { read, write, inspect } needs { marrow.Core, marrow.Ui } {
+    inspection: bool, inspect: (mut Dashboard, HudPass) -> ()
+) from { read, write, inspect } needs { marrow.Core, marrow.Ui, marrow.Assets } {
     let scope = current_scope()
     retire_dashboard(mut client, scope)
     if persistent && scope.world.is_empty() {
@@ -100,11 +113,21 @@ priv fn draw_dashboard(
     let .Some(board) = take_dashboard(mut client, scope, persistent, read) else { return }
     if client.paused {
         board.clock = FrameClock {}
+        board.rate = FrameRate {}
         board.lens.card = .None
         board.plans_retry = .Now
         client.paused = false
     }
-    if inspection { inspect(mut board, client.screen is .Closed) }
+    let pass = hud_pass(client.screen)
+    if inspection { inspect(mut board, pass) }
+    // A layout opened from the book belongs to that reader's snapshot, even
+    // when an earlier session of this dashboard had different publishers.
+    if client.screen is .OpenLayout(_) && client.return_to is .Some(app) {
+        bind_hud_content(mut board, app.desk.reader.snapshot(), false)
+    } else if pass == .Presets && board.offers.is_none() {
+        let data = Vec.filled<u8>(echo.ASSET_LIMIT, 0)
+        load_hud_content(mut board, mut data, false)
+    }
     dashboard_pass(mut board, mut client, scope, read, write)
     if keep || !board.profile.is_empty() || client.screen is .Layout(_) {
         client.hud = .Some(HudBinding { scope: move scope, data: .Ok(move board) })
@@ -148,15 +171,15 @@ priv fn guide_pass(mut client: Client, draw_app: (mut App) -> bool) from { draw_
 priv fn draw(
     persistent: bool, draw_app: (mut App) -> bool,
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool
-) from { draw_app, read, write } needs { marrow.Core, marrow.Ui } {
-    draw_client(persistent, draw_app, read, write, false, |mut _: Dashboard, _: bool| {})
+) from { draw_app, read, write } needs { marrow.Core, marrow.Ui, marrow.Assets } {
+    draw_client(persistent, draw_app, read, write, false, |mut _: Dashboard, _: HudPass| {})
 }
 
 priv fn draw_client(
     persistent: bool, draw_app: (mut App) -> bool,
     read: u64 -> Result<Option<str>, ReadFailure>, write: (u64, str) -> bool,
-    inspection: bool, inspect: (mut Dashboard, bool) -> ()
-) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui } {
+    inspection: bool, inspect: (mut Dashboard, HudPass) -> ()
+) from { draw_app, read, write, inspect } needs { marrow.Core, marrow.Ui, marrow.Assets } {
     if marrow.Ui.is_screen_suspended() { return }
     with_client(persistent || inspection, |mut client: Client| {
         if hidden(client) {

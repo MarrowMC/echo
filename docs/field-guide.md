@@ -9,10 +9,12 @@ Load one of the [test packs](../README.md#try-the-field-guide) using the [pinned
 - **Library:** Tab focuses search. Up and Down select a result. Enter opens it. Delete clears the filter. F7 changes language when the book offers more than one. From a related list it restores your original search in the new language. Search checks every word against the public ID, translated title, summary, keywords, captions and section texts.
 - **Quick links:** Page Up follows the redstone lamp. Page Down follows the quest hint. The targets are [book settings](../examples/fieldguide/assets/fieldguide/book.json), not special cases in the reader. With more than one related page, use the arrows and Enter to choose one.
 - **Lesson:** Left and Right step and pause. Space plays or pauses. R restarts playback. Backspace returns from a page or related list. Back always reaches your original search and highlighted result, even after following links in a loop. The reader keeps that starting point and up to 31 more recent stops, including paused frames. Changing the search starts a new history.
-- **Sections:** When a page has [named sections](library.md#write-sections), they follow the diagram or summary in one scrolling column. Use the wheel, Up and Down, or Page Up and Page Down. An embedded build is drawn in place, from one side and without layer controls. Any other subject keeps its text. Click the page title under a section to go there. Back returns to the section you were reading.
+- **Sections:** When a page has [named sections](library.md#write-sections), they follow the diagram or summary in one scrolling column. Use the wheel, Up and Down, or Page Up and Page Down. A build appears beside its caption, with a fixed view and no layer controls. If the build is unavailable, the caption takes the full width. Click the page title under a section to go there. Back returns to the section you were reading.
 - **Links:** From an open article or lesson, choose **Links**. One connection opens directly. Several open a list of related pages. Back restores the paused step, including when another publisher supplied the link. The button disappears when no destination is installed. See [how to add links](library.md#link-pages).
 
 ## Inspect a build
+
+![Harbor signal: power options and a stand beside the materials description](screenshots/sections.png)
 
 Open **Harbor signal** and choose **Next**. Step 2 shows a 15-block stand. **Rotate** turns it a quarter turn around the lamp. **Layer** cycles through the occupied heights: nine stone bricks, then four, then the lamp and power source, then the whole build. The count shows how many blocks are drawn out of the selected set. Each color’s count covers only those drawn blocks. **>** advances a large or widely spaced model by one visible page; **+** cycles extra legend entries. Interacting pauses playback. **F6**, then **Recipes**, offers **Direct power** using those same 13 bricks, one lamp and one redstone block.
 
@@ -50,7 +52,9 @@ Use **Tab** to search settings. Use Up and Down to select a row, Enter to change
 
 ## Player HUD
 
-Press **H** alone in the world, or choose **HUD** in the guide’s library when the header has room. The latter returns to the same search. The ordinary meters start hidden. The optional Block info widget uses the pack’s default. The game continues while editing.
+Press **H** alone in the world, or choose **HUD** in the guide’s library. The latter returns to the same search. The ordinary meters start hidden. The optional Block info widget uses the pack’s default. The game continues while editing.
+
+Choose **Panels** and an empty position to start with a [preset or your own readings](hud.md). Presets become ordinary editable rows, not locked layouts. Choose **Share** to [export one panel for a pack](hud.md#share-a-panel). For the individual widgets:
 
 1. Choose **Frame time** or **Timer** with a click or **Tab**. **Space** toggles visibility. The nine anchor cells and arrow keys position the widget. Use **−** and **+** (keyboard minus and equals) for 25-point steps from 75% to 200%.
 2. **R** resets just the selected widget to its author default. **Enter** or **Apply** accepts the draft. **Cancel**, the close button and **Esc** discard it. If the world refuses a save, the draft stays open.
@@ -119,9 +123,18 @@ A publisher can extend another author’s lesson without changing its files. Add
 
 Use a unique key in your namespace and a nonempty name. Give each ingredient a distinct typed item reference, a name and a positive whole quantity. Omit `ready`: only the player can check a row. The payload defines a planning alternative, not a new Minecraft crafting recipe. The [importer](../tools/echo_index/src/main.blood) validates these declarations in the catalog pass; no recipe registry or second index is necessary.
 
+## Write a card in game
+
+![A ladder card with guide text, an inspection tip and a linked materials checklist](screenshots/card-preview.png)
+
+1. Open **G → Write** in the library. On an empty form, **Try example** starts a ladder card. Opening the guide from a linked inspection can prefill the block ID; clear it to try the example. Or enter a block ID such as `minecraft:oak_log` and some guide text. Leave the title blank for a name derived from the ID. The optional tip is a single inspection line (128 UTF-8 bytes). Enter starts a new line in the guide text.
+2. Check the preview. **Materials** adds an optional checklist. Enter an item registry ID and count (blank means one). Give long item paths a short display name. Press Enter in the ID or count, or click **+ Add**. **Clear** drops only the pending entry, **−** removes one accepted row, and **Done** returns to your page.
+3. Click **Copy JSON**. Paste the result into a file such as `../my-pack/workshop/logs.json`. Only the file path establishes its permanent identity. The editor validates the bytes it offers to the clipboard; it cannot verify that a mod providing a named item is installed.
+4. [Check and build your file](#make-a-block-card). The editor never writes to disk, changes the loaded guide or saves an unfinished draft. **Esc**, **Guide**, a world change or closing the window discards it. The form creates new cards; edit JSON directly for property mappings, translations or links.
+
 ## Make a block card
 
-A block card can add a guide page, an on-screen line, or both. No Blood code, separate page file or list of blocks is required.
+A block card can add a guide page, an on-screen line, or both. A page can also supply a recipe. No Blood code, separate page file or list of blocks is required.
 
 **1. Make a folder next to the Echo checkout.** Create `../my-pack/workshop/logs.json` from the repository root. This keeps your drafts out of the project inventory. The `workshop` folder is your author name. The filename is the permanent name of this entry. Both can match your block, for example `mill/press.json` for `mill:press`. Use lowercase letters, digits, dots, underscores and hyphens. Do not start a name with a dot.
 
@@ -131,7 +144,8 @@ A block card can add a guide page, an on-screen line, or both. No Blood code, se
 {
   "block": "minecraft:oak_log",
   "page": {"title": "Roof beams", "text": "Place a log against the side of another block."},
-  "detail": {"label": "Tip", "text": "Use the side face"}
+  "detail": {"label": "Tip", "text": "Use the side face"},
+  "materials": [{"item":"minecraft:oak_log", "quantity":4}]
 }
 ```
 
@@ -152,7 +166,7 @@ To compare states, pass them to the same command. Echo loads the pack once, prin
 blood run echo_index.main -- --preview examples/starter 'minecraft:oak_log[axis=y]' 'minecraft:oak_log[axis=x]'
 ```
 
-For the workshop example, expect `Tip: Use the side face` and `Roof beams`. For a property with named values, the first command also suggests a sample. A missing property or untranslated value explains why its line stays hidden. A typo such as `page.txet` reports the file and valid fields. Fix the file and run the command again. Preview writes no indexes.
+For the workshop example, expect `Tip: Use the side face`, `Roof beams` and `4 x Oak Log`. For a property with named values, the first command also suggests a sample. A missing property or untranslated value explains why its line stays hidden. A typo such as `page.txet` reports the file and valid fields. Fix the file and run the command again. Preview writes no indexes.
 
 **4. Build just your pack.** Set up the [stable SDK](../README.md#versions-and-upgrades) and choose a new output folder outside your content:
 
@@ -162,7 +176,7 @@ blood run echo_verify.main -- guide --content ../my-pack/workshop/logs.json --pa
 
 Use the file path to leave unfinished neighbors out. For the whole pack, use `--content ../my-pack`, the folder **above** the publisher folders. The card keeps the same ID either way. Neither build adds the sample lamp, links or artwork.
 
-`--content` requires `--pack-only` and cannot be combined with `--extended`. Omit `--inspect` for a guide without crosshair access. `--world-save` is independent. The command verifies `guide.clot` without installing it in a world.
+`--content` requires `--pack-only` and cannot be combined with `--extended`. Omit `--inspect` for a guide without crosshair access. `--world-save` is independent. The command verifies `guide.clot` without installing it in a world. Distribute that file alongside the generated `PLAY.txt` to players with a matching system. Keep the full build folder and locks for future verification.
 
 Players can search for the article and pin it as a project. With inspection enabled, they can also aim at the block and open **About**. Renaming the folder or file changes its saved identity; edit the title or text instead. For translations, timelines and advanced links, use the full format below.
 
@@ -176,7 +190,7 @@ For the full format, add a publisher folder under [examples/content](../examples
 4. Optionally add [exact page links](library.md#link-pages) outside the editions. They resolve in both directions even when the original page is in another mod. If a page is absent, the author tool warns and the guide omits that connection.
 5. For a demonstration add frames with distinct IDs, positive `duration_ms` and a visual key. IDs must be nonblank, at most 256 UTF-8 bytes, and free of ASCII control characters. The reader checks this before publishing a page so the notebook can save the same ID. Shorten incompatible IDs in the source and update their caption keys together. Existing pins never redirect to a renamed step. Every edition needs exactly one nonblank caption per frame ID, not per array position. Reorder the frames without renaming the captions. The [signal lesson](../examples/content/harbor/guide/signal.json) uses the example renderer’s [diagram atlas](../examples/fieldguide/assets/fieldguide/diagrams.json). A missing visual shows “Diagram unavailable” without hiding the caption.
 
-6. For a longer explanation add [named sections](library.md#write-sections): headings, text, bullets, steps, notes and embeds. Give every edition one entry in `texts` per section ID. Reorder the sections without touching the translations. A section may name a `subject`, such as a build or another author’s page. If it is not in the catalog, the author tool warns and the guide shows the text alone. The signal lesson shows its finished stand and leads from a step to the [channel crossing](../examples/content/voyage/guide/channel.json).
+6. For a longer explanation add [named sections](library.md#write-sections): headings, text, bullets, steps, notes and embeds. Give every edition one entry in `section_texts` per section ID. Reorder the sections without touching the translations. A section may name a `subject`, such as a build or another author’s page. If it is not in the catalog, the author tool warns and the guide shows the text alone. The signal lesson shows its finished stand and leads from a step to the [channel crossing](../examples/content/voyage/guide/channel.json).
 
 Follow a direct anchor or a link to it, such as `coast:hint`, and the first page on that path opens. Otherwise the reader checks the subject’s descendants. It opens a single match, offers multiple matches, or reports no match. A broken typed link is an error, not a fuzzy search.
 
@@ -184,8 +198,10 @@ Follow a direct anchor or a link to it, such as `coast:hint`, and the first page
 
 These are choices in the example client, not requirements for an Echo mod. The library supplies the selected page, playback, references and notebook. Your renderer can use those without copying the book, registering its controls or loading any of its art.
 
-- **Restyle the book:** [shared/ui.blood](../examples/fieldguide/src/shared/ui.blood) draws the paper, binding, bookmark, fields and controls. [reader/layout.blood](../examples/fieldguide/src/reader/layout.blood) places them. Leave the widget IDs intact if you want to keep the same keyboard and automation paths.
-- **Illustrate a page:** In [diagrams.json](../examples/fieldguide/assets/fieldguide/diagrams.json), `covers` maps a full anchor ID, including its fragment, to a zero-based strip in [journal.png](../examples/fieldguide/assets/fieldguide/textures/gui/journal.png). The two strips are 384 × 80 pixels each. Put the subject near the middle: a narrow preview can show only the central 139 pixels. The assignment follows the page across translations, not the translated title.
+- **Restyle the book:** [shared/ui.blood](../examples/fieldguide/src/shared/ui.blood) draws the paper, ink, fields and controls. [reader/layout.blood](../examples/fieldguide/src/reader/layout.blood) places them. Keep the control IDs intact for keyboard navigation and automation. A HUD row exposes its current status as `widget.N.on` or `widget.N.off`. Wait for that state before reading the corresponding toggle.
+- **Keep the grid:** The example uses 12 logical pixels around the page, 4 more inside list rows and a 16-pixel gap between the index and preview. The toolbar centers its controls 18 pixels from the top. Below 364 pixels it shortens the settings and language labels to F8 and F7 rather than dropping the HUD button.
+- **Keep the illustration in focus:** Selected rows use a single neutral fill. HUD meters and block details share one translucent backing and an 8-pixel inset at 100% scale. Avoid colored edge strips, pointers and decorative dividers.
+- **Illustrate a page:** In [diagrams.json](../examples/fieldguide/assets/fieldguide/diagrams.json), `covers` maps a full anchor ID, including its fragment, to a zero-based strip in [journal.png](../examples/fieldguide/assets/fieldguide/textures/gui/journal.png). The two strips are 384 × 80 pixels each. Put the subject near the middle: the smallest two-column preview shows the central 124 pixels. The assignment follows the page across translations, not the translated title. In an article with sections, the illustration scrolls with the summary and text.
 - **Leave it out:** Omit `covers` or an individual entry. The library view falls back to the first diagram or plain text. A first-frame blueprint takes priority over cover art, and the guide drops previews that would crowd out the summary. Inside a lesson the actual step always determines the diagram or build.
 
 ## Build the indexes
@@ -268,7 +284,9 @@ The [native screen](https://github.com/MarrowMC/marrow/blob/fba2848a94b8a32784a3
 
 The [stable verification commands](../README.md#run-the-minecraft-proof) check compiled grants for each storage mode, both native bindings and their localized entries. The driver checks the UI tree and captures frames. These Linux ARM64 runs used the separately built, unmodified Marrow host and driver. Marrow’s own `ParallelFeatureAccelTest` intermittently fails during the host build, before Minecraft launches. This is separate from the game results below. [SDK tests](../examples/fieldguide/tests/client/mods_tests.blood) also exercise disabled or quarantined entries, an interrupted settings request, typing while changing pages, and a provider opening a child screen. The live handoff check below exercises a second mod without linking it into Echo.
 
-- **Marrow 0.3.26, Blood 0.0.26:** the default guide passed 460/460 live driver checks. The inspection, Keeper and world-save build passed 600/600 including relaunch. Both opened the native defaults screen, cancelled back to the same filtered list and edited F8 preferences separately. The HUD test waits for the selected widget’s heading before checking its controls.
+- **Portable HUD presets, Marrow 0.3.26, Blood 0.0.26:** The inspection and save build loaded [Site check](../examples/starter/woodshop/site.json) and restored it after relaunch at 390×360 and 1440×810. A separate windowed run reordered its rows and copied **My shift** on an isolated X display. A second pack used the clipboard JSON under a different publisher. Minecraft showed the new row order and 125% scale, read the new player's coordinates and hid the full Air gauge. This tests a rebuild, not hot loading or network sharing.
+- **First-use checks, Marrow 0.3.26, Blood 0.0.26:** The guide scenarios open the writer, inspect its compiled page, tip and seven-stick checklist, and turn the Time preset into an editable panel. The ordinary test never touches the clipboard. A separate windowed Minecraft run used a private X display and verified that the exported ladder JSON reached the system clipboard. The standalone workshop's campfire JSON was built separately and its three material rows were adopted in a live project. Both player packs were staged into new disposable Prism instances, not existing player folders.
+- **Earlier panel checks, Marrow 0.3.26, Blood 0.0.26:** With player panels, the default guide passed 501/501 live checks. The combined inspection, Keeper and local-save build passed 673/673 including relaunch at each of 390 × 360 and 1440 × 810. The driver chooses Middle right, adds Local time, renames Timer to Watch, and checks real values after applying. The combined run additionally checks the conditional Materials gauge and a Hunger row before and after restart. Both opened the native defaults screen, cancelled back to the same filtered list and edited F8 preferences separately. The HUD test waits for the selected widget’s heading before checking its controls.
 - **Marrow 0.3.26 with [Mod Menu 0.0.2](https://github.com/MarrowMC/modmenu/tree/17eee629b71057957736bdd5381355ba314c09f0):** two independently compiled packs ran together on Minecraft 26.4.1, Linux ARM64. From **Mods**, filter to `modmenu`, choose **Settings**, then **Done**. The same filtered list returns. Filter to `fieldguide`, choose **Settings**, change **Result details** from **Type** to **ID** and choose **Done**. The existing guide retains its style; the next guide shows IDs. The driver passed 70/70 checks, including the host-owned controls and the returning search. It did not alter a real player’s installation or test remote server settings.
 - **Earlier browser check, Marrow 0.3.15:** Minecraft 26.4.1 on Linux ARM64, Blood 0.0.23. The default guide passed 455/455 driver checks. Inspection with Keeper and world saves passed 595/595, including the second launch. Both searched the host’s real catalog, distinguished the Echo library from the field guide, opened the guide’s settings and returned to the filtered list. The original guide search survived. These are driver actions, not physical keystrokes.
 - Tab now visits buttons as well as text fields. Registering Close first made the space in a note activate the button. The note, item and quantity now precede buttons. The unchanged test typed all three and verified the saved note after restarting. One run alongside compilation timed out waiting for five frames (594/595); the same pack and script passed when run alone.

@@ -12,9 +12,9 @@ priv const MILL_PAGE: str = """
     {"id":"pace","kind":"Note"}
   ],
   "editions": [
-    {"locale":"en_us","title":"Mill","summary":"Grind grain with water.","keywords":[],"captions":{},"texts":{
+    {"locale":"en_us","title":"Mill","summary":"Grind grain with water.","keywords":[],"captions":{},"section_texts":{
       "pace":"One turn takes {ticks} ticks.","setup":"Set up","dig":"Dig a channel.","wheel":"Hang the wheel.","flour":"One grain gives {flour} flour."}},
-    {"locale":"es_es","title":"Molino","summary":"Muele grano con agua.","keywords":[],"captions":{},"texts":{
+    {"locale":"es_es","title":"Molino","summary":"Muele grano con agua.","keywords":[],"captions":{},"section_texts":{
       "setup":"Montaje","dig":"Cava un canal.","wheel":"Cuelga la rueda.","flour":"Un grano da {flour} de harina.","pace":"Una vuelta dura {ticks} ticks."}}
   ],
   "frames": []
@@ -41,6 +41,29 @@ priv fn mill_book(locale: str) -> Result<echo.Reader, echo.GuideError> {
     let text = echo.Edition { locale: "en_us", title: "Water wheel", summary: "Turns in a stream.", keywords: [], captions: Map.new<str, str>() }
     lessons.push(echo.Lesson { anchor: wheel_page(), editions: [move text], frames: [] })
     echo.Reader.new(echo.Catalog.publish(move catalog), move lessons, locale)
+}
+
+test "section translations read the preview key but write only section_texts" {
+    let current = MILL_PAGE
+    let previous = current.replace("\"section_texts\":", "\"texts\":")
+    assert previous != current
+    for file in [current.clone(), previous] {
+        let .Ok(lessons) = mill_lessons(file) else { assert false; return }
+        let encoded = std.json.encode(lessons[0])
+        let doc = std.json.Value.parse(encoded)?
+        let .Some(editions) = doc.get_view("editions") else { assert false; return }
+        assert editions.len() == 2
+        for (i, title) in [(0u64, "Set up"), (1u64, "Montaje")] {
+            let .Some(edition) = editions.at_view(i) else { assert false; return }
+            assert edition.get_view("texts").is_none()
+            let .Some(words) = edition.get_view("section_texts") else { assert false; return }
+            assert words.get_view("setup") is .Some(value) && value.as_str() == .Some(title.clone())
+        }
+    }
+    for fields in ["\"texts\":{},\"section_texts\":", "\"section_texts\":{},\"texts\":"] {
+        let mixed = current.replace("\"section_texts\":", fields)
+        assert mill_lessons(mixed) is .Err(.Reference(.Malformed("mill:guide/manual.json")))
+    }
 }
 
 test "a mod publishes its own numbers in a page that another consumer can lay out" {
