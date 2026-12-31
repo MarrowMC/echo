@@ -108,6 +108,7 @@ A pack, not Echo, asks for **positive power at the same station for 100 consecut
 - [x] Keep passive widgets out of gameplay input and hide them behind vanilla screens or a hidden HUD. Leave focus and input ownership to the active editor.
 - [x] [Compose information panels](docs/hud.md) from exact readings, custom captions, gauges and visibility conditions. Share a save with independent widgets.
 - [ ] Add editable text expressions and item/effect rows, including an explicit missing-data policy and limits on expression work.
+- [x] **Local:** [Choose In-Game Info or Block info](docs/hud.md#choose-a-layout), customize either draft and use both together without overwriting a saved panel.
 - [x] Start a player panel from [a capability-aware preset](docs/hud.md#start-from-a-preset) and customize it using the same draft.
 - [x] **Local:** [Share one panel](docs/hud.md#share-a-panel) as JSON. Publish presets from Blood or pack files, choose between publishers and keep the player’s copy independent.
 - [ ] Let mods and packs supply reusable widgets, themes and multi-panel layouts. Test competing widgets and returning publishers without erasing player overrides.

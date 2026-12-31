@@ -241,6 +241,12 @@ test "both guide modes teach presets and exercise the visual author path without
             let .Some(steps) = doc.get_view("steps") else { assert false; return }
             assert guide_contains(steps, "save", "card-preview.png")
             assert guide_contains(steps, "save", "hud-starters.png")
+            assert guide_contains(steps, "save", "quick-layouts.png")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.0.1.label")
+            assert guide_contains(steps, "tree_has", "mod:fieldguide/panel.0.0.value")
+            assert guide_contains(steps, "id", "mod:fieldguide/panel.0.0.label")
+            assert guide_contains(steps, "tree_has", "mod:fieldguide/layout.block") == inspection
+            assert guide_contains(steps, "save", "inspection-moved.png") == inspection
             assert guide_contains(steps, "save", "preset-share.png")
             assert guide_contains(steps, "id", "mod:fieldguide/preset.copy.text")
             assert guide_contains(steps, "id", "mod:fieldguide/panel.3.0.label") == inspection

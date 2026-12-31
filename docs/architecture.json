@@ -558,6 +558,8 @@
         "docs/screenshots/panel-editor.png",
         "docs/screenshots/card-preview.png",
         "docs/screenshots/hud-starters.png",
+        "docs/screenshots/hud-presets.png",
+        "docs/screenshots/hud-together.png",
         "docs/screenshots/preset-share.png",
         "docs/library.md",
         "docs/perf-ledger.md",
@@ -1079,6 +1081,16 @@
       "source": "docs/hud.md",
       "target": "docs/screenshots/hud-starters.png",
       "reason": "shows the first page of built-in and publisher presets"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/hud-presets.png",
+      "reason": "shows the two editable layout starting points and their positions"
+    },
+    {
+      "source": "docs/hud.md",
+      "target": "docs/screenshots/hud-together.png",
+      "reason": "shows both layouts active on the same client"
     },
     {
       "source": "docs/hud.md",

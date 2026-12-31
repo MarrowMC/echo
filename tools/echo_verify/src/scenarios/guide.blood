@@ -248,6 +248,7 @@ priv fn GuideRun.compose(mut r: GuideRun, inspect: bool, saved: bool) {
 }
 
 priv fn GuideRun.check_panel(mut r: GuideRun, inspect: bool, progress: str) {
+    r.at("panel.0.1.label", "Local time")
     r.at("panel.5.0.label", "Local time")
     r.at("panel.5.1.label", "Watch")
     if progress != "" { r.at("panel.5.2.value", progress) }
@@ -255,6 +256,27 @@ priv fn GuideRun.check_panel(mut r: GuideRun, inspect: bool, progress: str) {
         r.at(if progress == "" { "panel.5.2.label" } else { "panel.5.3.label" }, "Hunger")
         r.at("panel.3.0.label", "Shift")
     }
+}
+
+// FPS has no sample until the first complete measurement window.
+priv fn GuideRun.wait_for_fps(mut r: GuideRun) {
+    r.observe("panel.0.0.value")
+    r.at("panel.0.0.label", "FPS")
+}
+
+priv fn GuideRun.quick_info(mut r: GuideRun, inspect: bool) {
+    r.click("hud_presets", "layout.info")
+    r.at("layout.info.name", "In-Game Info")
+    if inspect { r.observe("layout.block") }
+    else { r.at("layout.block.hint", "Requires block inspection") }
+    r.capture("quick-layouts")
+    r.click("layout.info", "panel.row.3")
+    r.at("panel.position.text", "Top left")
+    r.at("panel.row.0.name", "FPS")
+    r.at("panel.row.1.name", "Local time")
+    r.at("panel.row.2.name", if inspect { "Day" } else { "Frame time" })
+    r.capture("quick-info")
+    r.click("panel.widgets", "hud_toggle")
 }
 
 priv fn GuideRun.layout(mut r: GuideRun, inspect: bool, progress: str = "") {
@@ -287,11 +309,13 @@ priv fn GuideRun.layout(mut r: GuideRun, inspect: bool, progress: str = "") {
         r.anchor(0, "Top left")
     }
     r.capture("layout")
+    if !inspect { r.quick_info(false) }
     r.compose(inspect, progress != "")
     // Frame time needs two samples after pause, unlike the timer.
     r.key("Enter", "hud.interval")
     r.labels(["Frame time", "Timer"])
     if progress != "" { r.labels(["Materials", progress.clone()]) }
+    if !inspect { r.wait_for_fps() }
     r.check_panel(inspect, progress)
     r.capture("hud")
 }
@@ -650,7 +674,10 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.key("H", "hud_apply")
     r.select_widget(slot)
     r.at("${slot}.off", "Off")
-    r.click("hud_toggle", "${slot}.on")
+    r.quick_info(true)
+    r.click("hud_presets", "layout.block")
+    r.click("layout.block", "${slot}.on")
+    r.at("${slot}.selected", "Editing: Block info")
     r.at("${slot}.on", "On")
     r.anchor(1, "Top center")
     r.click("anchor.2")
@@ -660,6 +687,9 @@ priv fn GuideRun.inspection(mut r: GuideRun, extended: bool, persistent: bool) {
     r.capture("inspection-layout")
     r.key("Enter", "inspect.title")
     r.expect("Light: On")
+    r.wait_for_fps()
+    r.at("panel.0.1.label", "Local time")
+    r.at("inspect.id", "minecraft:redstone_lamp")
     r.capture("inspection-moved")
     r.command("setblock 8 80 8 minecraft:stone", 40)
     r.labels(["Stone", "minecraft:stone"])

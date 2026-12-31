@@ -21,21 +21,25 @@ priv fn offer_preset(mut choices: Vec<Starter>, meters: [Meter], offer: echo.Hud
     choices.push(Starter { id: "starter.pack.${offer.key.id}", summary: move summary, preset: offer.preset.clone() })
 }
 
-priv fn offer_starter(mut choices: Vec<Starter>, meters: [Meter], id: str, name: str, sources: [Source]) {
+priv fn starter(meters: [Meter], id: str, name: str, sources: [Source]) -> Option<Starter> {
     let panel = echo.HudPanel { widget: echo.Widget { visible: true }, lines: [] }
     let summary = ""
     for source in sources {
         let slot = for i in 0..meters.len() {
             if meters[i].source == source { break i }
-        } else { return }
+        } else { return .None }
         let style = if supports_level(source) { echo.HudStyle.Gauge } else { echo.HudStyle.Pair }
         let condition = if source == .Air { echo.HudCondition.NotFull } else { echo.HudCondition.Always }
-        if panel.include(meters[slot].signal, style, condition).is_err() { return }
+        if panel.include(meters[slot].signal, style, condition).is_err() { return .None }
         if !summary.is_empty() { summary.push(", ") }
         summary.push(meters[slot].label)
     }
     let preset = echo.HudPreset { name: name.clone(), lines: move panel.lines }
-    choices.push(Starter { id: "starter.$id", summary: move summary, preset: move preset })
+    .Some(Starter { id: "starter.$id", summary: move summary, preset: move preset })
+}
+
+priv fn offer_starter(mut choices: Vec<Starter>, meters: [Meter], id: str, name: str, sources: [Source]) {
+    if starter(meters, id, name, sources) is .Some(choice) { choices.push(move choice) }
 }
 
 priv fn starters(board: Dashboard) -> Vec<Starter> {
@@ -109,4 +113,57 @@ priv fn share_panel(mut form: PresetForm, panel: echo.HudPanel, body: marrow.Rec
         form.status = if marrow.Ui.set_clipboard(form.json) { "Copied" } else { "Copy failed" }
     }
     if !form.status.is_empty() { clipped("preset.status", form.status, x, bottom - 16.0f32, w, MUTED) }
+}
+
+// Only identical rows count as the same panel. A customized copy belongs to
+// the player and can never be replaced by a later preset selection.
+priv enum InfoPlan {
+    New { cell: u64, preset: echo.HudPreset }
+    Existing { cell: u64 }
+    Full
+    Unavailable
+}
+
+priv fn info_plan(board: Dashboard, draft: echo.HudProfile) -> InfoPlan {
+    let meters = board.meters.view_of()
+    let info = if board.lens.slot.is_some() {
+        starter(meters, "info", "In-Game Info", [.FPS, .Clock, .Day, .Time, .Position, .Chunk, .Weather])
+    } else { starter(meters, "info", "In-Game Info", [.FPS, .Clock, .FrameTime, .Timer]) }
+    let .Some(choice) = move info else { return .Unavailable }
+    for panel in draft.panels() {
+        if panel.lines == choice.preset.lines { return .Existing(anchor_index(panel.widget)) }
+    }
+    for cell in [0u64, 3, 2, 5, 6, 8, 1, 7, 4] {
+        if draft.panel(hud_align(cell % 3), hud_align(cell / 3)).is_none() {
+            return .New { cell, preset: move choice.preset }
+        }
+    }
+    .Full
+}
+
+// A miniature screen shows the actual proposed position, not a sample
+// reading that could be mistaken for a value from the current world.
+priv fn layout_option(id: str, name: str, hint: str, at: Option<u64>, area: marrow.Rect) -> bool needs { marrow.Ui } {
+    let x = area.x
+    let y = area.y + std.f32.floor((area.h - 32.0f32) / 2.0f32)
+    let active = at.is_some()
+    let hit = false
+    if active {
+        let event = marrow.Ui.sense(id, .Button, name, area)
+        list_row(area, false, event.hovered)
+        hit = event.clicked
+    }
+    framed(marrow.rect(x + 4.0f32, y, 50.0f32, 32.0f32), if active { CLOTH } else { LEAF }, MUTED)
+    fill(x + 18.0f32, y + 27.0f32, 22.0f32, 2.0f32, if active { SILVER } else { RULE })
+    if at is .Some(cell) {
+        let px = x + 8.0f32 + (cell % 3).to_f32() * 13.0f32
+        let py = y + 4.0f32 + (cell / 3).to_f32() * 7.0f32
+        fill(px, py, 16.0f32, 2.0f32, BRASS)
+        fill(px, py + 4.0f32, 11.0f32, 1.0f32, CHALK)
+        fill(px, py + 7.0f32, 14.0f32, 1.0f32, CHALK)
+        label("${id}.open", ">", x + area.w - 12.0f32, y + 12.0f32, INK)
+    }
+    marrow.Ui.glyph_run("${id}.name", name, x + 66.0f32, y + 4.0f32, 0, 1.0f32, if active { INK } else { MUTED }, marrow.GLYPH_FLAG_BOLD)
+    clipped("${id}.hint", hint, x + 66.0f32, y + 20.0f32, area.w - 84.0f32, MUTED)
+    hit
 }

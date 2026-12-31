@@ -10,7 +10,7 @@
 
 ## Start here
 
-- **Playing?** [Install one field guide pack](#install-a-player-pack). In a world, press **H**, choose **Panels**, pick **Time** and press **Apply**. Press **G** to read the guide.
+- **Playing?** [Install one field guide pack](#install-a-player-pack). In a world, press **H**, choose [**Presets**](docs/hud.md#choose-a-layout), then **In-Game Info** or **Block info (WAILA)**. Edit the draft and press **Apply**. Block info requires inspection. Press **G** to read the guide.
 - **Writing a pack?** Choose **G → Write → Try example**. Edit the page and materials, check the preview, and **Copy JSON**. [Build your card](docs/field-guide.md#make-a-block-card).
 - **Building a mod?** [Create the sample workspace](#use-the-library) and run its tests with Blood. No Minecraft or Marrow SDK needed for this first step.
 

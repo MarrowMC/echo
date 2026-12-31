@@ -54,7 +54,7 @@ Use **Tab** to search settings. Use Up and Down to select a row, Enter to change
 
 Press **H** alone in the world, or choose **HUD** in the guide’s library. The latter returns to the same search. The ordinary meters start hidden. The optional Block info widget uses the pack’s default. The game continues while editing.
 
-Choose **Panels** and an empty position to start with a [preset or your own readings](hud.md). Presets become ordinary editable rows, not locked layouts. Choose **Share** to [export one panel for a pack](hud.md#share-a-panel). For the individual widgets:
+Choose [**Presets**](hud.md#choose-a-layout) for In-Game Info or the WAILA-style inspector. Choose **Panels** and an empty position to start with a [smaller preset or your own readings](hud.md#start-from-a-preset). Presets become ordinary editable rows, not locked layouts. Choose **Share** to [export one panel for a pack](hud.md#share-a-panel). For the individual widgets:
 
 1. Choose **Frame time** or **Timer** with a click or **Tab**. **Space** toggles visibility. The nine anchor cells and arrow keys position the widget. Use **−** and **+** (keyboard minus and equals) for 25-point steps from 75% to 200%.
 2. **R** resets just the selected widget to its author default. **Enter** or **Apply** accepts the draft. **Cancel**, the close button and **Esc** discard it. If the world refuses a save, the draft stays open.

@@ -23,7 +23,8 @@ priv fn save_layout(draft: echo.HudProfile, scope: SaveScope, write: (u64, str) 
 priv fn hud_pass(screen: Screen) -> HudPass {
     if screen is .Closed { return .Passive }
     let .Layout(editor) = screen else { return .Widgets }
-    let .Some(edit) = editor.composer else { return .Widgets }
+    if editor.view is .Presets(_) { return .Arrange }
+    let .Panels(edit) = editor.view else { return .Widgets }
     match edit.page {
         .Sources => .Panels,
         .Rows => if panel_at(editor.draft, edit.anchor).is_some() { .Panels } else { .Presets },

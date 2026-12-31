@@ -10,9 +10,11 @@ priv enum HudAction {
     Anchor { cell: u64 }
 }
 
+priv enum HudView { Widgets, Presets { info: InfoPlan }, Panels { editor: PanelEditor } }
+
 priv struct HudEditor {
     draft: echo.HudProfile
-    composer: Option<PanelEditor> = .None
+    view: HudView = .Widgets
     selected: u64 = 0
     pending: HudAction = .Idle
     error: str = ""
@@ -20,7 +22,7 @@ priv struct HudEditor {
 }
 
 priv fn hud_keys(mut editor: HudEditor) needs { marrow.Input, marrow.Ui } {
-    if !editor.visible || editor.composer.is_some() || !(editor.pending is .Idle) { return }
+    if !editor.visible || !(editor.view is .Widgets) || !(editor.pending is .Idle) { return }
     let (sw, sh) = marrow.Ui.viewport()
     if bounds(sw, sh).is_none() { return }
     if marrow.Input.key_just_pressed(marrow.KEY_TAB) { editor.pending = .Next }
@@ -127,6 +129,51 @@ priv fn hud_grid(widget: echo.Widget, area: marrow.Rect) -> HudAction needs { ma
     action
 }
 
+priv fn open_panels(mut editor: HudEditor, anchor: u64) needs { marrow.Ui, marrow.Core } {
+    let panel = PanelEditor { anchor }
+    select_line(mut panel, editor.draft, 0)
+    editor.view = .Panels(move panel)
+    editor.visible = false
+    editor.error = ""
+}
+
+priv fn edit_presets(mut editor: HudEditor, board: Dashboard, move plan: InfoPlan, r: marrow.Rect, ready: bool) -> HudExit needs { marrow.Ui, marrow.Core } {
+    let body = page_body(r)
+    let y = r.y + r.h - FOOTER
+    let height = std.f32.floor((y - body.y - 24.0f32) / 2.0f32)
+    let (anchor, hint): (Option<u64>, str) = match plan {
+        .Full => (.None, "All nine positions are filled"),
+        .Unavailable => (.None, "Required readings unavailable"),
+        .Existing(cell) => (.Some(cell), "Edit at ${ANCHOR_NAMES[cell]}"),
+        .New { cell, .. } => (.Some(cell), if board.lens.slot.is_some() { "FPS, time, XYZ, chunk and weather" } else { "FPS, clock, frame time and timer" }),
+    }
+    let info = layout_option("layout.info", "In-Game Info", hint, anchor, marrow.rect(body.x, body.y, body.w, height))
+    let at: Option<u64> = .None
+    if board.lens.slot is .Some(slot) { at = .Some(anchor_index(hud_widget(editor, board, slot))) }
+    let detail = if at.is_some() { "Block name, ID and live details" } else { "Requires block inspection" }
+    let block = layout_option("layout.block", "Block info (WAILA)", detail, at, marrow.rect(body.x, body.y + height, body.w, height))
+    let note = if at.is_some() { "Use either or both. Edit before applying." } else { "Choose a preset, then edit its rows." }
+    clipped("layout.note", note, body.x, y - 17.0f32, body.w, MUTED)
+    let back = button("layout.back", "< Widgets", body.x, y, 64.0f32, false)
+    let close = close_button(r)
+    if ready && close { return .Cancel }
+    if ready && (back || info || block) {
+        marrow.Ui.set_focus(0)
+        editor.visible = false
+        if info && anchor is .Some(cell) {
+            if plan is .New { preset, .. } && editor.draft.start_panel(preset, hud_align(cell % 3), hud_align(cell / 3)).is_err() {
+                editor.error = "Cannot start this panel."
+                return .Stay
+            }
+            open_panels(mut editor, cell)
+        } else if block && board.lens.slot is .Some(slot) {
+            editor.selected = slot
+            if !hud_widget(editor, board, slot).visible { return hud_command(mut editor, board, .Toggle) }
+        }
+    } else { editor.view = .Presets(move plan) }
+    .Stay
+}
+
 priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { marrow.Ui, marrow.Core } {
     let pending = editor.pending
     editor.pending = .Idle
@@ -137,32 +184,42 @@ priv fn edit_hud(mut editor: HudEditor, board: Dashboard) -> HudExit needs { mar
         return if small_window() { .Cancel } else { .Stay }
     }
     let interactive = std.mem.replace(mut editor.visible, true)
-    if std.mem.replace(mut editor.composer, .None) is .Some(edit) {
-        let title = match edit.page {
-            .Rows => "HUD panels", .Sources => "Add a reading",
-            .Positions => "Choose position", .Move => "Move to an empty position",
-            .Share(_) => "Share a preset",
-        }
-        paint_window(r, title, sw, sh)
-        let action = draw_composer(mut edit, mut editor.draft, board, r, interactive, mut editor.error)
-        if action is .Cancel { return .Cancel }
-        if action is .Widgets {
-            marrow.Ui.set_focus(0)
-            editor.visible = false
-            return .Stay
-        }
-        if !(action is .Idle || action is .Apply) { editor.visible = false }
-        editor.composer = .Some(move edit)
-        return if action is .Apply { .Apply } else { .Stay }
+    match std.mem.replace(mut editor.view, .Widgets) {
+        .Widgets => (),
+        .Presets(info) => {
+            paint_window(r, "HUD presets", sw, sh)
+            return edit_presets(mut editor, board, move info, r, interactive)
+        },
+        .Panels(edit) => {
+            let title = match edit.page {
+                .Rows => "HUD panels", .Sources => "Add a reading",
+                .Positions => "Choose position", .Move => "Move to an empty position",
+                .Share(_) => "Share a preset",
+            }
+            paint_window(r, title, sw, sh)
+            let action = draw_composer(mut edit, mut editor.draft, board, r, interactive, mut editor.error)
+            if action is .Cancel { return .Cancel }
+            if action is .Widgets {
+                marrow.Ui.set_focus(0)
+                editor.visible = false
+                return .Stay
+            }
+            if !(action is .Idle || action is .Apply) { editor.visible = false }
+            editor.view = .Panels(move edit)
+            return if action is .Apply { .Apply } else { .Stay }
+        },
     }
     if window(r, "HUD layout", sw, sh) && interactive { return .Cancel }
-    let panels_x = r.x + if r.w < WIDE_PAGE { 92.0f32 } else { 132.0f32 }
-    if tab("hud_panels", "Panels", panels_x, r.y + HEADER_Y, 48.0f32) && interactive {
-        let composer = PanelEditor {}
-        select_line(mut composer, editor.draft, 0)
-        editor.composer = .Some(move composer)
+    let x = r.x + if r.w < WIDE_PAGE { 78.0f32 } else { 120.0f32 }
+    if tab("hud_presets", "Presets", x, r.y + HEADER_Y, 46.0f32) && interactive {
+        marrow.Ui.set_focus(0)
+        editor.view = .Presets(info_plan(board, editor.draft))
         editor.visible = false
         editor.error = ""
+        return .Stay
+    }
+    if tab("hud_panels", "Panels", x + 50.0f32, r.y + HEADER_Y, 40.0f32) && interactive {
+        open_panels(mut editor, 0)
         return .Stay
     }
     let scope = if board.persistent { "Local world" } else { "Session only" }

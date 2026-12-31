@@ -243,7 +243,7 @@ test "a player can move a whole panel and recover from a refused save without lo
             assert board.profile.panel(.Start, .Start).is_some() != accept
             assert board.profile.panel(.Center, .End).is_some() == accept
             if !accept {
-                assert client.screen is .Layout(draft) && !draft.error.is_empty() && draft.composer.is_some()
+                assert client.screen is .Layout(draft) && !draft.error.is_empty() && draft.view is .Panels(_)
             }
         }
         assert client.screen is .Closed
@@ -364,7 +364,7 @@ test "first caption keystrokes survive a rebind but a stale Apply cannot commit 
         marrow.sim_advance_frame(sim)
         marrow.sim_click(sim, "panel.row.1")
         assert edit_hud(mut editor, board) is .Stay
-        let .Some(binding) = editor.composer else { assert false; return }
+        let .Panels(binding) = editor.view else { assert false; return }
         let input = binding.input.clone()
         marrow.sim_advance_frame(sim)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -633,5 +633,101 @@ test "the active guide supplies the current offer even after an earlier HUD look
         click_session(sim, "hud_cancel")
         assert shown(sim, "search")
         on_shutdown()
+    }
+}
+
+test "the In-Game Info preset is an editable copy fitted to the actual client" {
+    for inspection in [false, true] {
+        let sim = marrow.sim_new()
+        defer marrow.sim_close(move sim)
+        bind_world(sim, "dock")
+        resize(sim, 292, 228)
+        let board = test_dashboard(false)?
+        let editor = HudEditor { draft: board.profile.clone() }
+        provide { marrow.SimHost(sim) } {
+            if inspection { inspect_block(mut board, .Widgets) }
+            assert edit_hud(mut editor, board) is .Stay
+            assert shown(sim, "hud_presets")
+            panel_click(sim, mut editor, board, "hud_presets")
+            assert glyph(sim, "layout.info.name") == "In-Game Info"
+            assert shown(sim, "layout.block") == inspection
+            if !inspection { assert glyph(sim, "layout.block.hint") == "Requires block inspection" }
+            assert hud_pass(Screen.Layout(editor.clone())) == .Arrange
+            panel_click(sim, mut editor, board, "layout.info")
+            let .Some(panel) = editor.draft.panel(.Start, .Start) else { assert false; return }
+            let expected: Vec<str> = if inspection { ["fps", "clock", "day", "time", "position", "chunk", "weather"] }
+                else { ["fps", "clock", "interval", "timer"] }
+            assert panel.lines.len() == expected.len() && panel.widget.visible
+            for i in 0..expected.len() { assert panel.lines[i] == panel_row(expected[i]) }
+            assert glyph(sim, "panel.row.0.name") == "FPS"
+            panel_click(sim, mut editor, board, "panel.down")
+            panel_click(sim, mut editor, board, "panel.grow")
+            assert editor.draft.panels()[0].lines[0] == panel_row("clock")
+            assert editor.draft.panels()[0].widget.scale == 125
+            assert board.profile.is_empty()
+            marrow.sim_advance_frame(sim)
+            marrow.sim_click(sim, "hud_cancel")
+            assert edit_hud(mut editor, board) is .Cancel && board.profile.is_empty()
+        }
+    }
+}
+
+test "WAILA uses the original inspector and preserves position, scale and other panels" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(true)?
+    provide { marrow.SimHost(sim) } {
+        inspect_block(mut board, .Widgets)
+        let .Some(slot) = board.lens.slot else { assert false; return }
+        let prior = echo.Widget { horizontal: .End, vertical: .Center, scale: 150 }
+        assert board.profile.set(board.meters[slot].signal.key(), prior).is_ok()
+        let editor = HudEditor { draft: board.profile.clone() }
+        assert edit_hud(mut editor, board) is .Stay
+        for id in ["hud_presets", "layout.info", "panel.widgets", "hud_presets", "layout.block"] {
+            panel_click(sim, mut editor, board, id)
+        }
+        assert editor.selected == slot && editor.view is .Widgets
+        assert hud_widget(editor, board, slot) == echo.Widget { visible: true, ..prior }
+        assert glyph(sim, "widget.3.selected") == "Editing: Block info"
+        panel_click(sim, mut editor, board, "anchor.1")
+        panel_click(sim, mut editor, board, "hud_shrink")
+        panel_click(sim, mut editor, board, "hud_presets")
+        panel_click(sim, mut editor, board, "layout.block")
+        assert hud_widget(editor, board, slot) == echo.Widget { visible: true, horizontal: .Center, scale: 125 }
+        assert editor.draft.panels().len() == 1 && editor.draft.panels()[0].lines[0] == panel_row("fps")
+        assert board.profile.get(board.meters[slot].signal.key(), echo.Widget {}) == prior
+        assert board.profile.panels().is_empty()
+    }
+}
+
+test "quick start reopens a matching panel rather than stacking copies or replacing occupied positions" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    bind_world(sim, "pier")
+    let board = test_dashboard(false)?
+    let hidden = echo.HudPanel { widget: echo.Widget {}, lines: [panel_row("timer", "Private")] }
+    assert board.profile.set_panel(hidden.clone()).is_ok()
+    let editor = HudEditor { draft: board.profile.clone() }
+    provide { marrow.SimHost(sim) } {
+        assert edit_hud(mut editor, board) is .Stay
+        for _ in 0..2 {
+            panel_click(sim, mut editor, board, "hud_presets")
+            panel_click(sim, mut editor, board, "layout.info")
+            assert glyph(sim, "panel.position.text") == "Middle left"
+            assert editor.draft.panels().len() == 2 && editor.draft.panels()[0] == hidden
+            panel_click(sim, mut editor, board, "panel.widgets")
+        }
+        for i in 1u64..9u64 {
+            let panel = hidden.clone()
+            panel.widget.horizontal = hud_align(i % 3)
+            panel.widget.vertical = hud_align(i / 3)
+            assert editor.draft.set_panel(move panel).is_ok()
+        }
+        let snapshot = editor.draft.panels().to_vec()
+        panel_click(sim, mut editor, board, "hud_presets")
+        assert !shown(sim, "layout.info") && glyph(sim, "layout.info.hint") == "All nine positions are filled"
+        panel_click(sim, mut editor, board, "layout.back")
+        assert editor.draft.panels().to_vec() == snapshot
     }
 }

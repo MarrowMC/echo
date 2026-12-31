@@ -1,6 +1,21 @@
 # Build an information panel
 
-In the [field guide](field-guide.md#player-hud), press **H**, then **Panels**. Choose **Time** at an empty position for a working panel, or start from **+ Reading**. You do not need to write a config file. The standard widgets still work on their own.
+## Choose a layout
+
+![In-Game Info in the upper left and Block info above the crosshair](screenshots/hud-presets.png)
+
+Press **H** in a world and choose **Presets**. The small screen beside each choice shows where it will appear. Nothing changes in play until you press **Apply**.
+
+- **In-Game Info** starts at the top left, or the next empty position. The inspection build shows FPS, local time, day, world time, coordinates, chunk and weather. Without world access you get FPS, local time, frame time and a timer. Change the order, labels, position or scale in **Panels**. Picking the same rows again opens the existing panel. If you customized the rows, a new copy needs an empty position.
+- **Block info (WAILA)** turns on the [crosshair inspector](field-guide.md#block-inspection) and selects it in **Widgets**. It shows the block name, registry ID and available tips or properties. It starts at the pack’s position (top center in the example). Moving or resizing it is a player preference. Choosing it again preserves that preference. Without inspection this choice is unavailable.
+
+**Want both?** Start with **In-Game Info**, choose **< Widgets**, reopen **Presets**, select **Block info (WAILA)** and press **Apply**. To use just the panel, hide the Block info widget. **Cancel** discards the entire draft. These are Echo layouts inspired by the two mods, not imports of their configs or providers.
+
+![In-Game Info at the top left and the current redstone lamp at the top center](screenshots/hud-together.png)
+
+## Build your own
+
+Choose **H → Panels**. Select **Time** at an empty position or start from **+ Reading**. No config file is required.
 
 <a href="screenshots/panel-readings.png"><img src="screenshots/panel-readings.png" alt="The reading picker with inspection and world saves enabled" width="49%"></a> <a href="screenshots/panel-editor.png"><img src="screenshots/panel-editor.png" alt="Editing the Hunger gauge below time, Watch and Materials" width="49%"></a>
 

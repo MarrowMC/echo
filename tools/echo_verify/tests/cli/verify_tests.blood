@@ -130,6 +130,8 @@ test "guide handoff uses the pinned release and only offers the capabilities act
             assert note.contains("marrow install --prism ${policy.latest.mc} --create --name EchoGuide --pack guide.clot")
             assert note.contains("WorldRead") == inspection && note.contains("Save:") == saved
             assert note.contains("H > Panels") && note.contains("G > Write")
+            assert note.contains("H > Presets") && note.contains("In-Game Info")
+            assert note.contains("WAILA") == inspection
             assert note.contains("Share > Copy JSON") && note.contains("captions")
             assert !note.contains("--force") && !note.contains("--build-pack")
         }

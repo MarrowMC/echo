@@ -56,6 +56,10 @@ priv fn guide_handoff(release: Release, binding: Binding) -> str {
     note.push("Open a terminal in this folder and run:\n\nmarrow install --prism ${release.mc} --create --name EchoGuide --pack guide.clot\n\n")
     note.push("Launch that instance in Prism and create a fresh world. Do not put the file in mods or mix loaders.\n")
     note.push("G opens the guide. G > Write previews and copies a pack card. H > Panels opens the panel editor.\n")
+    note.push("H > Presets > In-Game Info starts an editable panel. Press Apply to keep your changes.\n")
+    if binding.extra.contains("WorldRead") {
+        note.push("Choose Block info (WAILA) to show details about the block you point at. Both can run together.\n")
+    }
     note.push("To share one panel, choose Share > Copy JSON after naming it. Check your captions before sharing.\n")
     move note
 }
