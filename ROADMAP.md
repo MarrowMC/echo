@@ -4,7 +4,7 @@
 
 ## Current results and next work
 
-**30 December 2026** · Echo 0.4.0 preview · Minecraft 26.4.1 · Blood 0.0.29
+**30 December 2026** · Echo 0.4.0 preview · Minecraft 26.4.1 · Blood 0.0.30
 
 [PR #16](https://github.com/MarrowMC/echo/pull/16) moved new builds to Marrow 0.3.25. The [local build](versions.json) targets 0.3.26. This is not a published release.
 
